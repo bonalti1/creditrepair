@@ -100,7 +100,7 @@ export const ALTI_HELP_TEXT = defineText({
       },
       live_review: {
         title: "A first reading of a lead's report",
-        desc: "When someone from a webinar or an ad uploads their report on /live, I read it and the overview counts what it shows, the time limits and what the data checks noticed. I don't decide anything: you check what I wasn't sure about, record the video and they decide.",
+        desc: "When someone from a webinar (the keyword, or “Fix my credit” on the class page) or an ad uploads their report on /live, I read it and the overview counts what it shows, the time limits and what the data checks noticed. I don't decide anything: you check what I wasn't sure about, record the video and they decide.",
       },
       client_draft: {
         title: "Draft replies to clients' questions",
@@ -181,7 +181,7 @@ export const ALTI_HELP_TEXT = defineText({
       },
       live_review: {
         title: "Una primera lectura del reporte de un prospecto",
-        desc: "Cuando alguien de un webinar o de un anuncio sube su reporte en /live, lo leo y el resumen cuenta lo que muestra, los plazos de la ley y lo que notaron las revisiones de datos. No decido nada: tú revisas en lo que no estuve seguro, grabas el video y la persona decide.",
+        desc: "Cuando alguien de un webinar (la palabra clave, o «Arreglar mi crédito» en la página de la clase) o de un anuncio sube su reporte en /live, lo leo y el resumen cuenta lo que muestra, los plazos de la ley y lo que notaron las revisiones de datos. No decido nada: tú revisas en lo que no estuve seguro, grabas el video y la persona decide.",
       },
       client_draft: {
         title: "Borradores para las preguntas de clientes",

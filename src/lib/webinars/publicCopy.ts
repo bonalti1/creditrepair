@@ -68,6 +68,12 @@ export const WEBINAR_PUBLIC_COPY = {
     notFound: "We couldn't find this class.",
     startReview: "Want to start your review? It's a short chat with Alti.",
     startReviewCta: "Start my review",
+    // «Fix my credit» (docs/WEBINARS.md): live and under the replay. Credalti Complete only (owner, 2026-12).
+    offerTitle: "Want help with your credit report?",
+    offerBody: "Share your report and a person on our team explains it to you in a short private video. Then you decide whether to start Credalti Complete, or not. Texas only.",
+    offerCta: "Fix my credit — see the next steps",
+    offerKnown: (name: string) => `${name}, we'll use what you gave when you registered.`,
+    offerSample: "Sample: the button works, and nothing you do is sent.",
     problems: {
       firstName: "Write your first name.",
       phone: "Write a WhatsApp number with its area code.",
@@ -133,6 +139,11 @@ export const WEBINAR_PUBLIC_COPY = {
     notFound: "No encontramos esta clase.",
     startReview: "¿Quieres empezar tu revisión? Es un chat corto con Alti.",
     startReviewCta: "Empezar mi revisión",
+    offerTitle: "¿Quieres ayuda con tu reporte de crédito?",
+    offerBody: "Comparte tu reporte y una persona del equipo te lo explica en un video privado corto. Luego tú decides si empiezas Credalti Complete, o no. Solo en Texas.",
+    offerCta: "Arreglar mi crédito — ver los siguientes pasos",
+    offerKnown: (name: string) => `${name}, usamos lo que diste al registrarte.`,
+    offerSample: "Muestra: el botón funciona y nada de lo que hagas se envía.",
     problems: {
       firstName: "Escribe tu nombre.",
       phone: "Escribe un número de WhatsApp con su código de área.",

@@ -102,6 +102,8 @@ export async function ensureFunnelLead(db: SupabaseClient, input: EnsureLeadInpu
       at,
       ...(input.origin.campaign ? { campaign: input.origin.campaign } : {}),
       funnel: { tag: input.origin.tag, keyword: input.origin.keyword, src: input.origin.src, platform: input.origin.platform },
+      // «Fix my credit» on a class page: the webinar it came from (webinars/live.ts leadTags reads first_touch.webinarId).
+      ...(input.origin.webinarId ? { webinarId: input.origin.webinarId } : {}),
       ...(input.utm && Object.keys(input.utm).length ? { utm: input.utm } : {}),
       ...(input.ad && Object.keys(input.ad).length ? { ad: input.ad } : {}),
     };

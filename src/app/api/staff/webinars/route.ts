@@ -24,6 +24,7 @@ import {
   voidCost,
   voidPurchase,
 } from "@/lib/webinars/server";
+import { setOfferShown } from "@/lib/webinars/offerServer";
 import { texasToIso } from "@/lib/webinars/time";
 import { COST_KINDS, PURCHASE_KINDS, WEBINAR_LANGUAGES } from "@/lib/webinars/types";
 
@@ -38,6 +39,7 @@ import { COST_KINDS, PURCHASE_KINDS, WEBINAR_LANGUAGES } from "@/lib/webinars/ty
 //   POST save_webinar | publish | cancel | attendance (preview or import) |
 //        mark_attended                                         webinars.manage
 //   POST save_campaign | add_cost | void_cost | add_purchase | void_purchase   campaigns.view
+//   POST set_offer: «Show the offer now» on or off (recorded each time)        webinars.view
 //
 // Reads go through the member's own connection (row level security);
 // writes use the service role after the capability check.
@@ -92,6 +94,7 @@ const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("void_cost"), id: uuid }).strict(),
   z.object({ action: z.literal("add_purchase"), clientId: uuid, kind: z.enum(PURCHASE_KINDS), amountCents: z.number().int().min(0).max(100_000_000).nullable(), day: dayKey, note: z.string().max(300).nullable().optional() }).strict(),
   z.object({ action: z.literal("void_purchase"), id: uuid }).strict(),
+  z.object({ action: z.literal("set_offer"), id: uuid, shown: z.boolean() }).strict(),
 ]);
 
 type Action = z.infer<typeof bodySchema>["action"];
@@ -106,6 +109,8 @@ const CAPABILITY: Record<Action, Capability> = {
   void_cost: "campaigns.view",
   add_purchase: "campaigns.view",
   void_purchase: "campaigns.view",
+  // Whoever runs the live console may show «Fix my credit» prominently (docs/WEBINARS.md).
+  set_offer: "webinars.view",
 };
 
 export async function GET(req: Request) {
@@ -209,6 +214,12 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true });
       case "void_purchase":
         return (await voidPurchase(db, input.id)) ? NextResponse.json({ ok: true }) : NextResponse.json({ error: "Not found" }, { status: 404 });
+      case "set_offer": {
+        const { data: row } = await db.from("webinars").select("status").eq("id", input.id).maybeSingle();
+        if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+        if ((row as { status: string }).status !== "published") return NextResponse.json({ error: "Only a published webinar shows the offer.", code: "locked" }, { status: 409 });
+        return NextResponse.json({ ok: true, offer: await setOfferShown(db, input.id, input.shown, actor) });
+      }
     }
   } catch (error) {
     await reportError(error, { where: `api/staff/webinars:${input.action}`, userId: member.userId });

@@ -22,6 +22,8 @@ import {
 } from "./demo";
 import { demoLiveFunnelEvents } from "../live/data";
 import { leadFromWebinar } from "./live";
+import { demoOfferTaps, startLinks, type OfferState } from "./offer";
+import { demoOfferState, demoTapsHere, resetDemoOffer, setDemoOffer } from "./offerDemo";
 import { TEXAS_TZ, texasToIso } from "./time";
 import type { Campaign, CampaignCost, ClientPurchase, CostKind, PurchaseKind, Registration, Webinar, WebinarLanguage, WebinarPlatform } from "./types";
 import { countersFor, liveLeadViews, registrantView, reminderStats, scorecardsFor, summarize, webinarLinks, type CampaignsView, type LiveView, type WebinarDetail, type WebinarSummary } from "./views";
@@ -62,6 +64,7 @@ function writeState(state: DemoState) {
 }
 
 export function resetDemoWebinars(): void {
+  resetDemoOffer();
   try {
     window.localStorage.removeItem(KEY);
   } catch {
@@ -173,7 +176,7 @@ export function useWebinarsData(viewer: Viewer | null) {
             registrants: regs.map((r) => registrantView(r, contact)),
             contact,
             reminders: role === "admin" ? reminderStats(demoReminderLog(webinar, regs, now)) : null,
-            counters: countersFor(webinar, regs, leads, demoReportClients(now), demoVideos(now)),
+            counters: countersFor(webinar, regs, leads, demoReportClients(now), demoVideos(now), demoTaps(w.webinars, now)),
             sample: true,
           };
         }
@@ -190,7 +193,16 @@ export function useWebinarsData(viewer: Viewer | null) {
           const phones = new Set(regs.map((r) => r.phone));
           // The live demo's keyword messages arrive as the minutes pass.
           const leads = demoFunnelLeads(now).filter((l) => leadFromWebinar(l, webinar, phones) && Date.parse(l.createdAt) <= now.getTime());
-          return { webinar, phase: summarize([webinar], regs, now)[0]!.phase, links: webinarLinks(webinar, origin()), counters: countersFor(webinar, regs, leads, demoReportClients(now), demoVideos(now)), leads: liveLeadViews(leads), sample: true };
+          return {
+            webinar,
+            phase: summarize([webinar], regs, now)[0]!.phase,
+            links: webinarLinks(webinar, origin()),
+            offer: demoOfferState(webinar.id),
+            startLinks: startLinks(webinar, origin()),
+            counters: countersFor(webinar, regs, leads, demoReportClients(now), demoVideos(now), demoTaps(w.webinars, now)),
+            leads: liveLeadViews(leads),
+            sample: true,
+          };
         }
         return getJson(`?live=${encodeURIComponent(id)}`);
       },
@@ -210,6 +222,7 @@ export function useWebinarsData(viewer: Viewer | null) {
             videos: demoVideos(now),
             values: demoValues(now),
             dayOf: (at) => dayInZone(at, TEXAS_TZ),
+            taps: demoTaps(w.webinars, now),
           });
           return {
             campaigns: w.campaigns,
@@ -354,6 +367,14 @@ export function useWebinarsData(viewer: Viewer | null) {
         }
         return post({ action: "add_purchase", ...input });
       },
+      /** «Show the offer now» on the class page, for everyone watching (recorded each time). */
+      async setOffer(id: string, shown: boolean): Promise<ActResult & { offer?: OfferState }> {
+        const no = denied("webinars.view");
+        if (no) return no;
+        if (!live) return { ok: true, body: {}, offer: setDemoOffer(id, shown, viewer?.name ?? "Demo") };
+        const out = await post({ action: "set_offer", id, shown });
+        return out.ok ? { ...out, offer: out.body.offer as OfferState } : out;
+      },
       async voidPurchase(id: string): Promise<ActResult> {
         const no = denied("campaigns.view");
         if (no) return no;
@@ -370,6 +391,11 @@ export function useWebinarsData(viewer: Viewer | null) {
 }
 
 export type WebinarsData = ReturnType<typeof useWebinarsData>;
+
+/** «Fix my credit» in the demo: the sample's taps, and the one made in this browser. */
+function demoTaps(webinars: readonly Webinar[], now: Date) {
+  return [...demoOfferTaps(webinars, now), ...demoTapsHere()];
+}
 
 /** The live funnel's facts in the demo: the sample's, and what a member did in this browser (a video sent, the video page watched, «Get started»). */
 function demoVideos(now: Date) {

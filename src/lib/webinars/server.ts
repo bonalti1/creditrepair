@@ -24,6 +24,9 @@ import { planReminder, type PlannedReminder } from "./reminders";
 import { TEXAS_TZ } from "./time";
 import { PLATFORMS, type Campaign, type CampaignCost, type ClientPurchase, type CostKind, type PurchaseKind, type Registration, type ReminderKind, type Webinar, type WebinarPlatform } from "./types";
 import { webinarUnsubscribeUrl } from "./unsubscribe";
+import { registrantSecret, registrantToken } from "./offerToken";
+import { startLinks, type OfferTap } from "./offer";
+import { loadOfferState, loadOfferTaps } from "./offerServer";
 import { clientValueFacts } from "./value";
 import { countersFor, liveLeadViews, registrantView, reminderStats, scorecardsFor, summarize, webinarLinks, webinarsSignal, type CampaignsView, type LiveView, type WebinarDetail, type WebinarSummary } from "./views";
 import type { WebinarsSignalInput } from "../ideas/signals";
@@ -389,6 +392,16 @@ async function videoEvents(leadIds: readonly string[]): Promise<VideoEvents | nu
   }
 }
 
+/** «Fix my credit» taps, or null ("No data yet") when they cannot be read (migration 0045 not applied yet). */
+async function offerTaps(reader: SupabaseClient, webinarIds: readonly string[]): Promise<OfferTap[] | null> {
+  try {
+    return await loadOfferTaps(reader, webinarIds);
+  } catch (error) {
+    await reportError(error, { where: "webinars:offer-taps" });
+    return null;
+  }
+}
+
 // ── What the screens receive ────────────────────────────────────────────
 
 export async function loadSummaries(reader: SupabaseClient, db: SupabaseClient, contact: boolean, now: Date): Promise<WebinarSummary[]> {
@@ -414,7 +427,7 @@ export async function loadDetail(reader: SupabaseClient, db: SupabaseClient, id:
     registrants: regs.map((r) => registrantView(r, who.contact)),
     contact: who.contact,
     reminders: messages ? reminderStats(messages.map((m) => ({ kind: m.kind as ReminderKind, status: String(m.status) }))) : null,
-    counters: countersFor(webinar, regs, leads, reportClients, await videoEvents(leads.map((l) => l.id))),
+    counters: countersFor(webinar, regs, leads, reportClients, await videoEvents(leads.map((l) => l.id)), await offerTaps(reader, [id])),
     sample: false,
   };
 }
@@ -435,11 +448,17 @@ export async function loadLive(reader: SupabaseClient, db: SupabaseClient, id: s
   const regs = who.contact ? await loadRegistrations(reader, [id]) : await loadRegistrations(db, [id]);
   const leads = await webinarLeads(who.contact ? reader : db, webinar, regs);
   const reportClients = await loadReportClients(who.contact ? reader : db, leads.map((l) => l.clientUserId).filter((v): v is string => Boolean(v)));
+  const offer = await loadOfferState(db, id).catch(async (error) => {
+    await reportError(error, { where: "webinars:offer-state" });
+    return { shown: false, since: null, history: [] };
+  });
   return {
     webinar,
     phase: summarize([webinar], regs, now)[0]!.phase,
     links: webinarLinks(webinar, origin),
-    counters: countersFor(webinar, regs, leads, reportClients, await videoEvents(leads.map((l) => l.id))),
+    offer,
+    startLinks: startLinks(webinar, origin),
+    counters: countersFor(webinar, regs, leads, reportClients, await videoEvents(leads.map((l) => l.id)), await offerTaps(db, [id])),
     leads: liveLeadViews(leads),
     sample: false,
   };
@@ -485,7 +504,8 @@ export async function loadCampaignsView(reader: SupabaseClient, now: Date): Prom
   };
   const values = clientValueFacts({ clients, chargeMeta, commissions: commissions.map(commissionLineFromRow), purchases, households: countBy(households, "primary_user_id"), loanOfficer: countBy(loanOfficer, "user_id"), upgrades });
   const adDays = (snapshot?.days ?? []).map((d) => ({ campaignId: d.campaignId, day: d.day, spendCents: d.spendCents }));
-  const scorecards = scorecardsFor({ campaigns, costs, adDays, webinars, registrations, leads, reportClients, videos: await videoEvents(leads.map((l) => l.id)), values, dayOf: (at) => dayInZone(at, TEXAS_TZ) });
+  const taps = await offerTaps(reader, webinars.map((w) => w.id));
+  const scorecards = scorecardsFor({ campaigns, costs, adDays, webinars, registrations, leads, reportClients, videos: await videoEvents(leads.map((l) => l.id)), values, dayOf: (at) => dayInZone(at, TEXAS_TZ), taps });
   return {
     campaigns,
     costs,
@@ -656,7 +676,10 @@ export async function runWebinarReminders(
     for (const reg of regs) {
       summary.registrations += 1;
       const lead = leadBy.get(reg.phone);
-      const plan = planReminder(webinar, reg, { page: `${links.page}?lang=${reg.locale}`, signup: links.signup }, {
+      // The class page's link carries the registrant's signed token (offerToken.ts), so «Fix my credit» on the phone that opens it is prefilled.
+      const secret = registrantSecret(env);
+      const page = `${links.page}?lang=${reg.locale}${secret ? `&r=${registrantToken(reg.id, secret)}` : ""}`;
+      const plan = planReminder(webinar, reg, { page, signup: links.signup }, {
         now,
         optedOut: currentOptOut(optsBy.get(reg.phone) ?? []) !== null,
         written: writtenBy.get(reg.id) ?? new Set(),

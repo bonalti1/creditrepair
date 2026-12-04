@@ -1,16 +1,21 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import { AltiWaveLoop, CharacterAvatar } from "@/components/Character";
 import SiteShell from "@/components/site/SiteShell";
 import { Container, Eyebrow } from "@/components/site/ui";
+import WebinarOffer from "@/components/site/WebinarOffer";
 import WebinarRegistration from "@/components/site/WebinarRegistration";
+import { stateLaw } from "@/lib/compliance/states";
 import { BRAND } from "@/lib/brand";
 import { requestLocale } from "@/lib/i18n/server";
 import { siteUrl } from "@/lib/site/routes";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { demoWebinars } from "@/lib/webinars/demo";
 import { PLATFORM_NAMES, WEBINAR_PUBLIC_COPY } from "@/lib/webinars/publicCopy";
+import { offerFor, offerPhase, platformParam, REGISTRANT_COOKIE, startPath } from "@/lib/webinars/offer";
+import { loadOfferState, resolveRegistrant } from "@/lib/webinars/offerServer";
 import { loadPublicWebinar } from "@/lib/webinars/server";
 import { phaseOf, webinarWhen } from "@/lib/webinars/time";
 import { PLATFORMS, type Webinar } from "@/lib/webinars/types";
@@ -21,6 +26,11 @@ import { PLATFORMS, type Webinar } from "@/lib/webinars/types";
 // "Live class · 45 minutes · Register". While the class is live it shows
 // where to watch; afterwards, the replay. A draft is never shown. In the demo
 // (no database) the sample webinars are shown, and registering stores nothing.
+// While live and under the replay: «Fix my credit» (WebinarOffer), which a
+// Texas registrant or anyone we don't know sees; a registrant from another
+// state sees why not. Who registered comes from the httpOnly cookie set at
+// registration or the signed ?r= of their reminder's link, never from a name
+// or number in the URL.
 
 export const dynamic = "force-dynamic";
 
@@ -47,8 +57,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   };
 }
 
-export default async function WebinarPage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function WebinarPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { slug } = await params;
+  const sp = await searchParams;
   const { locale } = await requestLocale();
   const c = WEBINAR_PUBLIC_COPY[locale];
   const { webinar, demo } = await findWebinar(slug);
@@ -72,6 +83,33 @@ export default async function WebinarPage({ params }: { params: Promise<{ slug: 
   const title = (locale === "es" ? webinar.title.es : webinar.title.en) || webinar.title.en;
   const platforms = PLATFORMS.filter((p) => webinar.links[p]);
   const signup = `/registro?utm_source=webinar&utm_medium=page&utm_campaign=${encodeURIComponent(webinar.campaignTag ?? webinar.slug)}`;
+
+  // «Fix my credit»: live and under the replay.
+  const offerAt = offerPhase(phase);
+  const db = getAdminClient();
+  const fromLink = typeof sp.r === "string" ? sp.r.slice(0, 600) : null;
+  const platform = platformParam(typeof sp.p === "string" ? sp.p : null);
+  const registrant = offerAt ? await resolveRegistrant(db, fromLink ?? (await cookies()).get(REGISTRANT_COOKIE)?.value ?? null).catch(() => null) : null;
+  const offer = offerAt ? offerFor(registrant?.served ?? null) : null;
+  const initialShown = offerAt && db ? await loadOfferState(db, webinar.id).then((o) => o.shown).catch(() => false) : false;
+  const offerBlock =
+    offerAt === null ? null : offer === "out_of_state" ? (
+      <p id="offer" className="mt-6 rounded-2xl bg-blue-50 px-4 py-3 text-[15px] leading-snug text-blue-900" data-testid="webinar-offer-out-of-state">
+        {c.outOfState(stateLaw(registrant?.known.state ?? "")?.name ?? registrant?.known.state ?? "")}
+      </p>
+    ) : (
+      <WebinarOffer
+        slug={webinar.slug}
+        webinarId={webinar.id}
+        href={startPath(webinar.slug, platform, registrant && fromLink ? fromLink : null)}
+        phase={offerAt}
+        locale={locale}
+        initialShown={initialShown}
+        demo={demo}
+        knownName={registrant?.known.firstName ?? null}
+        platform={platform}
+      />
+    );
 
   return (
     <SiteShell>
@@ -135,16 +173,21 @@ export default async function WebinarPage({ params }: { params: Promise<{ slug: 
                       </a>
                     ))}
                   </div>
+                  {offerBlock}
                 </div>
               )}
-              {phase === "ended" &&
-                (webinar.replayUrl ? (
+              {phase === "ended" && (
+                <div data-testid="webinar-ended">
+                {webinar.replayUrl ? (
                   <a href={webinar.replayUrl} target="_blank" rel="noopener noreferrer" className="pressable inline-flex h-12 items-center rounded-full bg-amber-400 px-6 text-[16px] font-semibold text-blue-900 hover:bg-amber-500" data-testid="webinar-replay">
                     {c.replay}
                   </a>
                 ) : (
                   <p className="text-[16px] text-slate-700">{c.replaySoon}</p>
-                ))}
+                )}
+                {offerBlock}
+                </div>
+              )}
               {phase === "cancelled" && <p className="text-[16px] text-slate-700">{c.cancelled}</p>}
             </Container>
           </section>

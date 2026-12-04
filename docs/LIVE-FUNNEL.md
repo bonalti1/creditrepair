@@ -244,6 +244,30 @@ engines (a campaign page).
   `src/lib/ads/capture.ts`), go into the lead's first touch.
 - The word "free" is never used: the review is "at no cost".
 
+### From a class («Fix my credit», docs/WEBINARS.md)
+
+A class page's «Fix my credit» button and its short link
+(`/webinar/<slug>/empezar`) land here with `from=class`, `w=<webinar id>`,
+`src=webinar`, `c=<campaign tag>`, `p=<platform>` and the `utm_*` tags. Then:
+
+- **«What happens next»** comes first, above the form (no "home" choice): share
+  your report → a person on our team records a short video explaining it →
+  you decide whether to start Credalti Complete (charged each month right
+  after your letters are mailed), or not; with "you decide what is
+  inaccurate… results vary". A "Chat with our team on WhatsApp" link stays
+  under it. Credalti Complete only on this page, for now.
+- **A Texas registrant is not asked again**: known by the httpOnly cookie
+  (`offerToken.ts`), the form shows their first name and "your WhatsApp
+  number ending in 0142" (and hides the email field when they gave one),
+  with «Use a different number». It sends `fromRegistration: true` instead of a
+  number; `/api/live` reads the cookie and uses the registration's number and
+  email. A missing or expired cookie answers `code: "registration"` and the
+  number field shows. The two consents are asked as always, never pre-ticked.
+- **Credited to the webinar**: `w` goes into the lead's first touch as
+  `webinarId` (`keywords.ts` `originFromParams`, `server.ts`
+  `ensureFunnelLead`), which the Webinars section reads (`leadTags`).
+- In the demo the tap is counted in the browser (`webinars/offerDemo.ts`).
+
 ## Step 4: report intake and the review overview
 
 - The files go to the private **live-reports** bucket (administrators and

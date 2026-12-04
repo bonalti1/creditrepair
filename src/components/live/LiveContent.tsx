@@ -7,6 +7,9 @@ import { useOpenStates } from "@/lib/compliance/useOpenStates";
 import { useLocale } from "@/lib/i18n";
 import { CONSENT_TEXT, LIVE_COPY } from "@/lib/live/copy";
 import { LIVE_SOURCES } from "@/lib/live/text";
+import type { KnownRegistrant } from "@/lib/webinars/offer";
+import { recordDemoTap } from "@/lib/webinars/offerDemo";
+import type { WebinarPlatform } from "@/lib/webinars/types";
 import { AltiWaveLoop, CharacterAvatar } from "@/components/Character";
 import Icon from "@/components/Icon";
 import LocaleToggle from "@/components/LocaleToggle";
@@ -18,6 +21,11 @@ import Logo from "@/components/Logo";
 // here asks for a Social Security number, a date of birth or a card number,
 // and nothing is called free: the review is at no cost, and
 // annualcreditreport.com is where the law lets people get their reports.
+//
+// From a class («Fix my credit», docs/WEBINARS.md): the form comes first with
+// «What happens next» above it, and a Texas registrant the server recognised
+// sees their first name and "your WhatsApp ending in 0142": their number is
+// sent by the server from the registration, never shown or put in a link.
 
 type Step = "home" | "form" | "report" | "done" | "later";
 type Goal = "mortgage" | "auto" | "card" | "general";
@@ -32,23 +40,30 @@ export default function LiveContent({
   whatsapp,
   smsEnabled,
   identityIq,
+  fromClass = null,
+  known = null,
+  demo = false,
 }: {
-  origin: { src: string | null; kw: string | null; c: string | null; p: string | null };
+  origin: { src: string | null; kw: string | null; c: string | null; p: string | null; w?: string | null };
   prefill: string;
   whatsapp: string | null;
   smsEnabled: boolean;
   identityIq: { url: string | null; disclosure: { en: string; es: string } };
+  fromClass?: { webinarId: string | null; platform: WebinarPlatform | null } | null;
+  known?: KnownRegistrant | null;
+  demo?: boolean;
 }) {
   const { locale, setLocale } = useLocale();
   const c = LIVE_COPY[locale];
   const consent = CONSENT_TEXT[locale];
   const openStates = useOpenStates();
-  const [step, setStep] = useState<Step>("home");
-  const [firstName, setFirstName] = useState("");
+  const [step, setStep] = useState<Step>(fromClass ? "form" : "home");
+  const [useKnown, setUseKnown] = useState(Boolean(known));
+  const [firstName, setFirstName] = useState(known?.firstName ?? "");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [state, setState] = useState("TX");
-  const [goal, setGoal] = useState<Goal>("general");
+  const [state, setState] = useState(known?.state ?? "TX");
+  const [goal, setGoal] = useState<Goal>(known?.goal ?? "general");
   const [okMessages, setOkMessages] = useState(false);
   const [okReport, setOkReport] = useState(false);
   const [okSms, setOkSms] = useState(false);
@@ -65,16 +80,27 @@ export default function LiveContent({
   const chatHref = whatsapp ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(prefill)}` : null;
   const status = openStates.status(state);
 
+  const firstStep = useRef(true);
   useEffect(() => {
+    // Not on arrival (a class link opens on the form): only when the person moves on.
+    if (firstStep.current) {
+      firstStep.current = false;
+      return;
+    }
     if (step !== "home") top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [step]);
+
+  useEffect(() => {
+    // The demo stores nothing on the server: a class's short link counts its tap in this browser (once per webinar).
+    if (demo && fromClass?.webinarId) recordDemoTap(fromClass.webinarId, { phase: "live", platform: fromClass.platform });
+  }, [demo, fromClass]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const next: Record<string, string> = {};
     if (!firstName.trim()) next.firstName = c.form.errors.firstName;
     const digits = phone.replace(/\D/g, "");
-    if (!/^1?[2-9]\d{2}[2-9]\d{6}$/.test(digits)) next.phone = c.form.errors.phone;
+    if (!useKnown && !/^1?[2-9]\d{2}[2-9]\d{6}$/.test(digits)) next.phone = c.form.errors.phone;
     if (email.trim() && !/^[^@\s]+@[^@\s]+\.[a-z]{2,24}$/i.test(email.trim())) next.email = c.form.errors.email;
     if (!okMessages) next.messages = c.form.errors.consent;
     if (!okReport) next.report = c.form.errors.consent;
@@ -87,7 +113,7 @@ export default function LiveContent({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           firstName: firstName.trim(),
-          phone,
+          ...(useKnown ? { fromRegistration: true } : { phone }),
           email: email.trim() || null,
           state,
           goal,
@@ -99,8 +125,12 @@ export default function LiveContent({
           attribution: readAttribution(),
         }),
       });
-      const body = (await res.json().catch(() => ({}))) as { uploadToken?: string; error?: string };
-      if (res.ok && body.uploadToken) {
+      const body = (await res.json().catch(() => ({}))) as { uploadToken?: string; error?: string; code?: string };
+      if (body.code === "registration") {
+        // The registration could not be read (the cookie expired): they type their number.
+        setUseKnown(false);
+        setErrors({ phone: c.form.errors.phone });
+      } else if (res.ok && body.uploadToken) {
         setToken(body.uploadToken);
         setStep("report");
       } else {
@@ -175,7 +205,7 @@ export default function LiveContent({
             <AltiWaveLoop height={150} heightClassName="h-[120px] sm:h-[150px]" priority />
             <div className="mb-3 min-w-0 rounded-2xl rounded-bl-[6px] bg-white px-4 py-3 text-slate-900 shadow-lg">
               <p className="text-[12px] font-semibold text-slate-500">{c.altiTag}</p>
-              <p className="mt-0.5 text-[16px] font-medium leading-snug">{c.altiHello}</p>
+              <p className="mt-0.5 text-[16px] font-medium leading-snug">{fromClass ? c.fromClass.altiHello : c.altiHello}</p>
             </div>
           </div>
         </div>
@@ -220,18 +250,61 @@ export default function LiveContent({
           </div>
         )}
 
+        {step === "form" && fromClass && (
+          <section className="card relative mb-4 px-5 py-5" aria-labelledby="live-next-title" data-testid="live-next">
+            <p className="text-[12.5px] font-semibold uppercase tracking-[0.12em] text-amber-700">{c.fromClass.kicker}</p>
+            <h2 id="live-next-title" className="mt-1 font-display text-[24px] font-bold text-blue-800">{c.fromClass.title}</h2>
+            <ol className="mt-3 space-y-3">
+              {c.fromClass.steps.map(([title, body], index) => (
+                <li key={title} className="flex gap-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 font-display text-[15px] font-semibold text-blue-800">{index + 1}</span>
+                  <span className="min-w-0">
+                    <span className="block text-[16px] font-semibold leading-snug text-slate-900">{title}</span>
+                    <span className="block text-[14.5px] leading-snug text-slate-600">{body}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-3 rounded-2xl bg-slate-100 px-3 py-2 text-[13.5px] leading-snug text-slate-700">{c.fromClass.note}</p>
+            {chatHref && (
+              <a href={chatHref} className="pressable mt-2 inline-flex min-h-11 items-center gap-1.5 text-[14.5px] font-semibold text-blue-700 underline underline-offset-2">
+                <Icon name="chat" size={16} />
+                {c.fromClass.chatInstead}
+              </a>
+            )}
+          </section>
+        )}
+
         {step === "form" && (
           <form onSubmit={submit} noValidate className="card relative space-y-4 px-5 py-5" data-testid="live-form">
             <h2 className="font-display text-[24px] font-bold text-blue-800">{c.form.title}</h2>
             <Field id="live-first" label={c.form.firstName} error={errors.firstName}>
               <input id="live-first" value={firstName} onChange={(e) => setFirstName(e.target.value)} autoComplete="given-name" maxLength={40} className={FIELD} aria-invalid={Boolean(errors.firstName)} />
             </Field>
-            <Field id="live-phone" label={c.form.phone} hint={c.form.phoneHint} error={errors.phone}>
-              <input id="live-phone" value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" inputMode="tel" autoComplete="tel-national" maxLength={20} className={FIELD} aria-invalid={Boolean(errors.phone)} />
-            </Field>
-            <Field id="live-email" label={c.form.email} error={errors.email}>
-              <input id="live-email" value={email} onChange={(e) => setEmail(e.target.value)} type="email" inputMode="email" autoComplete="email" maxLength={200} className={FIELD} aria-invalid={Boolean(errors.email)} />
-            </Field>
+            {useKnown && known ? (
+              <div className="rounded-2xl bg-blue-50 px-4 py-3" data-testid="live-known">
+                <p className="text-[15px] font-semibold text-blue-900">{c.known.hello(known.firstName)}</p>
+                <p className="mt-1 flex items-start gap-2 text-[14.5px] text-slate-700">
+                  <Icon name="check" size={18} className="mt-0.5 shrink-0 text-blue-700" />
+                  <span>
+                    {c.known.phone(known.phoneLast4)}
+                    {known.hasEmail ? ` ${c.known.email}` : ""}
+                  </span>
+                </p>
+                <button type="button" onClick={() => setUseKnown(false)} className="pressable mt-1 min-h-11 text-[14.5px] font-semibold text-blue-700 underline underline-offset-2" data-testid="live-known-other">
+                  {c.known.other}
+                </button>
+              </div>
+            ) : (
+              <Field id="live-phone" label={c.form.phone} hint={c.form.phoneHint} error={errors.phone}>
+                <input id="live-phone" value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" inputMode="tel" autoComplete="tel-national" maxLength={20} className={FIELD} aria-invalid={Boolean(errors.phone)} />
+              </Field>
+            )}
+            {!(useKnown && known?.hasEmail) && (
+              <Field id="live-email" label={c.form.email} error={errors.email}>
+                <input id="live-email" value={email} onChange={(e) => setEmail(e.target.value)} type="email" inputMode="email" autoComplete="email" maxLength={200} className={FIELD} aria-invalid={Boolean(errors.email)} />
+              </Field>
+            )}
             <Field id="live-state" label={c.form.state}>
               <select id="live-state" value={state} onChange={(e) => setState(e.target.value)} className={FIELD}>
                 {ALL_STATES.map((s) => (

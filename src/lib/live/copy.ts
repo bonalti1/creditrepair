@@ -72,6 +72,25 @@ export const LIVE_COPY = {
       },
     },
     stateBlocked: "Georgia's law restricts credit services companies like ours, so we cannot offer the service there.",
+    // Arriving from a live class («Fix my credit», docs/WEBINARS.md): what happens next, above the form. Credalti Complete only (owner, 2026-12).
+    fromClass: {
+      kicker: "From the live class",
+      altiHello: "Hi! Here is what happens next, step by step.",
+      title: "What happens next",
+      steps: [
+        ["Share your credit report", "A short form, then the report you get yourself from annualcreditreport.com. We show you how."],
+        ["A person on our team records a short video for you", "They explain what your report shows and what the law lets you dispute. Only you get the link."],
+        ["You decide", "Start Credalti Complete, where our team prepares and mails your letters, or don't. With Complete, you're charged each month right after your letters are mailed."],
+      ],
+      note: "You decide what is inaccurate on your report. Nobody can promise a result: the bureaus decide, and results vary.",
+      chatInstead: "Rather write to us first? Chat with our team on WhatsApp",
+    },
+    known: {
+      hello: (name: string) => `Hi ${name}! We have what you gave when you registered for the class.`,
+      phone: (last4: string) => `Your WhatsApp number ending in ${last4}`,
+      email: "and the email you gave us",
+      other: "Use a different number",
+    },
     report: {
       title: "Your credit report",
       intro: "Upload the report you got yourself: a PDF, or the page saved from your browser. Up to 3 files, one per bureau.",
@@ -161,6 +180,24 @@ export const LIVE_COPY = {
       },
     },
     stateBlocked: "La ley de Georgia restringe a las empresas de servicios de crédito como la nuestra, así que no podemos ofrecer el servicio ahí.",
+    fromClass: {
+      kicker: "De la clase en vivo",
+      altiHello: "¡Hola! Aquí está lo que sigue, paso a paso.",
+      title: "Lo que sigue",
+      steps: [
+        ["Comparte tu reporte de crédito", "Un formulario corto y luego el reporte que tú sacas en annualcreditreport.com. Te mostramos cómo."],
+        ["Una persona del equipo te graba un video corto", "Te explica lo que muestra tu reporte y lo que la ley te deja disputar. Solo tú recibes el enlace."],
+        ["Tú decides", "Empezar Credalti Complete, donde nuestro equipo prepara y envía tus cartas, o no. Con Complete, se te cobra cada mes justo después de que se envían tus cartas."],
+      ],
+      note: "Tú decides qué es inexacto en tu reporte. Nadie puede prometer un resultado: los burós deciden y los resultados varían.",
+      chatInstead: "¿Prefieres escribirnos primero? Habla con el equipo por WhatsApp",
+    },
+    known: {
+      hello: (name: string) => `¡Hola, ${name}! Ya tenemos lo que diste al registrarte a la clase.`,
+      phone: (last4: string) => `Tu WhatsApp que termina en ${last4}`,
+      email: "y el correo que nos diste",
+      other: "Usar otro número",
+    },
     report: {
       title: "Tu reporte de crédito",
       intro: "Sube el reporte que sacaste tú: un PDF o la página guardada desde tu navegador. Hasta 3 archivos, uno por buró.",

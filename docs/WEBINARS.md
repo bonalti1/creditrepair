@@ -17,6 +17,7 @@ organic posts do the same. English first, Spanish one tap away; Texas only.
 | Host script and run of show (printable) | `/equipo/webinars/<id>/guion` | `webinars.view` |
 | Campaigns and cost per client (the scorecard) | `/equipo/webinars?vista=campanas` (a tab inside Webinars) | `campaigns.view` |
 | The public registration page | `/webinar/<slug>` (and `/webinar/baja`, the reminders' unsubscribe) | anyone |
+| «Fix my credit»'s short link (for any stream chat) | `/webinar/<slug>/empezar` (`?p=facebook`…) → `/live` | anyone |
 | Live chats (a person joins Alti's signup chat) | `/equipo/chats` (Lead Manager) | `leads.work` (see `docs/SIGNUP-CHAT.md`) |
 | The Overview's «Next webinar» card | `/equipo/control` | `webinars.view` |
 
@@ -28,12 +29,15 @@ would have been one more menu entry for one person.
 Code: `src/lib/webinars/` (`types.ts`, `time.ts`, `register.ts`,
 `publicCopy.ts`, `reminders.ts`, `unsubscribe.ts`, `attendance.ts`,
 `scripts.ts`, `live.ts`, `packages.ts`, `scorecard.ts`, `value.ts`,
-`views.ts`, `check.ts`, `text.ts`, `demo.ts`, `data.ts`, `server.ts`),
+`views.ts`, `check.ts`, `text.ts`, `demo.ts`, `data.ts`, `server.ts`, and for
+«Fix my credit» `offer.ts`, `offerToken.ts`, `offerServer.ts`, `offerDemo.ts`),
 `src/components/staff/webinars/`, `src/components/site/WebinarRegistration.tsx`,
-the pages above, `POST /api/webinars`, `POST /api/webinars/unsubscribe`,
-`/api/staff/webinars`, `POST /api/cron/webinars`. Database:
-`supabase/migrations/0044_webinars.sql`. Tests:
-`src/lib/__tests__/webinars.test.ts` and `src/lib/__tests__/db/webinars.test.ts`.
+`src/components/site/WebinarOffer.tsx`, the pages above, `POST /api/webinars`,
+`GET /api/webinars/offer`, `POST /api/webinars/unsubscribe`,
+`/api/staff/webinars`, `POST /api/cron/webinars`, `GET /webinar/<slug>/empezar`.
+Database: `supabase/migrations/0044_webinars.sql` and
+`0045_webinar_offer.sql`. Tests: `src/lib/__tests__/webinars.test.ts`,
+`webinarOffer.test.ts`, `db/webinars.test.ts` and `db/webinarOffer.test.ts`.
 
 ## The roles
 
@@ -115,7 +119,13 @@ stored with the registration, with the time, IP and browser.
 
 While the class is live the page shows a "Watch on Zoom / Facebook / …"
 button per platform; afterwards, the replay (or "the replay shows here once
-it's ready"); a cancelled one says so.
+it's ready"); a cancelled one says so. Live and under the replay it also shows
+**«Fix my credit — see the next steps»** (below).
+
+A **new** registration also sets an httpOnly cookie with a signed token
+(`offerToken.ts`), so «Fix my credit» on that device opens `/live` already
+knowing the person. A number that was already registered gets no cookie
+(typing someone else's number shows nothing of theirs).
 
 ## Reminders
 
@@ -192,13 +202,15 @@ phone):
 - **The navy band**: the timer (counting down before the start, then the
   time live), where the show is now, and the **next call to action** with a
   countdown.
+- **«Show the offer now»** and the short link (below).
 - **The counters**, refreshed every 5 seconds: registered, attended, keyword
-  messages, reports uploaded, videos sent, videos watched, signups started,
-  signed. Videos read "Comes with the keyword funnel" until the live funnel
+  messages, **tapped Fix my credit**, reports uploaded, videos sent, videos
+  watched, signups started, signed. Videos read "Comes with the keyword funnel" until the live funnel
   says (below).
 - **The moderator's messages**, in English or Spanish (a switch), each with
   «Copy»: welcome, "don't post personal info", the class link, the keyword
-  (call to action 1), the two packages (call to action 2), sign up yourself,
+  (call to action 1), «Fix my credit» with the short link, the two packages
+  (call to action 2), sign up yourself,
   the question prompt, the home-buyer prompt, and the close with the replay
   (call to action 3).
 - **The run of show**, compact, with the three call-to-action moments in gold.
@@ -208,7 +220,69 @@ phone):
   members who work leads).
 
 Nothing in the console sends anything: the moderator pastes the messages in
-the stream's chat, and the brother answers the leads in Lead Manager.
+the stream's chat, and the brother answers the leads in Lead Manager. The one
+thing it changes for viewers is «Show the offer now».
+
+### The «Fix my credit» button
+
+The owner's ask: whoever wants to fix their credit taps a button in the live
+link and lands on a page that shows them what to do, so the class brings
+clients. Credalti Complete only, for now (owner, 2026-12): the attendee pages
+name no other package.
+
+- **Where**: on `/webinar/<slug>` while the class is live (under the "Watch
+  on …" buttons) and after it (under the replay): «Fix my credit — see the
+  next steps» / «Arreglar mi crédito — ver los siguientes pasos», with one
+  line on what happens (share your report, a person explains it in a short
+  private video, you decide whether to start Credalti Complete, or not; Texas
+  only). Never before the class, never on a cancelled one.
+- **Who**: a Texas registrant and anyone we don't know see it. A registrant
+  from **another state** sees the existing "we only serve Texas" explanation
+  instead, and no button; their short link sends them back to the class page.
+  **Georgia** never registers (and `/live` refuses it too).
+- **The short link** for viewers who never registered (Facebook, YouTube,
+  TikTok, Instagram): `/webinar/<slug>/empezar`, and one per platform
+  (`?p=facebook`…) so the scorecard knows where the tap came from. The live
+  console shows them with «Copy»; the moderator's messages include one with
+  the link ("fixMyCredit", `scripts.ts`).
+- **Where it lands**: `/webinar/<slug>/empezar` counts the tap and redirects
+  (303) to `/live?src=webinar&c=<tag>&w=<webinar id>&p=<platform>&from=class&utm_source=webinar&utm_medium=<platform>&utm_campaign=<tag>`.
+  `/live` shows **«What happens next»** above the form (three steps: share
+  your report → a person on our team records a short video explaining it →
+  you decide whether to start Credalti Complete, charged each month right
+  after your letters are mailed, or not; and "you decide what is
+  inaccurate… results vary"), then the usual form and consents. The lead's
+  first touch carries the campaign, the platform and `webinarId`, so the
+  report, the video, «Get started» and the signature are credited to this
+  webinar in the console and the scorecard.
+- **The registrant is not asked again**: the class page and `/live` know them
+  from the httpOnly cookie set at registration, or from the signed `?r=` token
+  that every reminder's link to the class page now carries (the phone that
+  opens the WhatsApp reminder is often not the browser that registered). The
+  token is the registration's id and an HMAC (`UNSUBSCRIBE_SECRET`, under its
+  own prefix); it never holds a name, a phone or an email. `/live` shows
+  "Hi Rosa! … your WhatsApp number ending in 0142" with «Use a different
+  number»; the form sends `fromRegistration` and the server uses the number
+  (and the email, unless they type another) from the registration. The
+  consents are never pre-ticked. Without `UNSUBSCRIBE_SECRET` there is no
+  prefill and the normal form shows.
+- **«Show the offer now»** (live console, anyone with `webinars.view`): when
+  on, the class page's button becomes prominent for everyone watching: a
+  gentle gold highlight, and on a phone a bar fixed at the bottom of the
+  screen. The page asks `GET /api/webinars/offer?slug=` every 5 seconds while
+  the class is live (cached 3–4 seconds, so many phones cost the database one
+  read per few seconds). When off, the button stays, quiet. Each on and off
+  is recorded with who and when (`webinar_offer_switches`, append-only) and
+  shown under the switch.
+- **«Tapped Fix my credit»**: people, not leads. One per browser per webinar
+  (a random id in an httpOnly cookie; only the SHA-256 of it with the
+  webinar's id is stored), with the phase (live, replay), the platform the
+  link named, whether the offer was being shown and whether they had
+  registered. No IP, no browser string, nothing personal. Link previews
+  (Facebook, WhatsApp, X, Slack… fetching a pasted link) are not counted. It
+  sits before «Reports uploaded» in the console and in the scorecard's funnel
+  (the campaign's webinars' taps in its dates); "No data yet" when the table
+  cannot be read.
 
 ### The run of show (45 minutes) and the host's script
 
@@ -350,6 +424,7 @@ under the first that matches:
 | Other costs | the costs recorded on the campaign (not voided) |
 | Registered, attended | registrations of the campaign's webinars |
 | Leads | the campaign's leads (above) |
+| Tapped Fix my credit | taps on the campaign's webinars' «Fix my credit» in its dates (people, once each; not leads) |
 | Reports uploaded | of those, the ones whose client has a report on file (only the client id is read, never the report) |
 | Reports uploaded | (also) the report the lead uploaded on `/live` (the live funnel) |
 | Videos sent / watched | the live funnel (above); "No data yet" if it cannot be read |
@@ -431,8 +506,14 @@ plus about $130 of other costs, a $1,200 budget), the leads it brought (ad
 leads from the Ads Manager's sample account, keyword leads arriving during
 the live class and under an organic post, organic), some signed and matched to the
 demo's sample clients (so their value comes from the demo's own books, with
-sample DIY clients and one upgrade), two later purchases, and two signup
-chats waiting. Every screen says "Sample". What a member changes stays in
+sample DIY clients and one upgrade), two later purchases, two signup
+chats waiting, and sample «Fix my credit» taps (the live class's keep arriving
+with the minutes; the ended one's include the replay's). «Show the offer now»
+and a tap on the button or the short link are kept in this browser
+(`offerDemo.ts`), so the class page (another tab hears it at once), the
+console and the scorecard move together. Registering in the demo sets a demo
+token carrying the typed first name and last 4 digits (signed, accepted only
+without a database), so `/live` shows the prefill. Every screen says "Sample". What a member changes stays in
 this browser («Reset the example»); nothing is sent. The public page shows
 the sample webinars at `/webinar/reporte-explicado`, `/webinar/credito-en-vivo`
 and `/webinar/primera-casa-texas`; registering stores nothing.
@@ -454,6 +535,12 @@ administrators. Writes: the server only, with the service role. In
 `supabase/setup.sql` (`npm run db:setup-sql`) and Launch readiness's
 migration check (sentinel `signup_chat_messages`).
 
+**Migration 0045** adds `webinar_offer_switches` (the host's switch: each on
+and off, who, when; append-only) and `webinar_offer_taps` (one per visitor
+hash per webinar; the phase, the platform, whether the offer was shown and
+whether they had registered; append-only). Both readable by every member of
+staff, nobody else; written only by the server. Sentinel `webinar_offer_taps`.
+
 ## What the owner must do
 
 1. **Get the seven WhatsApp templates approved** in Meta (above) and add
@@ -467,9 +554,18 @@ migration check (sentinel `signup_chat_messages`).
    Webinars or a meeting's participants list).
 5. **Budgets and costs**: create the campaign with its budget, and record the
    non-Meta costs as they happen.
-6. **Offer the two packages' plans** (named with "Complete" and "DIY") so
+6. **Apply migration 0045** (or the whole `supabase/setup.sql`), and keep
+   `UNSUBSCRIBE_SECRET` set: it also signs the registrant's token that lets
+   «Fix my credit» skip retyping.
+7. **During each class**: turn on «Show the offer now» when the host invites
+   people to start, paste the short link (per platform) in each stream's
+   chat, turn it off at the end. On Instagram and TikTok lives, where links
+   in comments are not clickable, put the short link in the bio.
+8. **Offer the two packages' plans** (named with "Complete" and "DIY") so
    the script reads their prices instead of "[price]".
-7. Ask the attorney whether the class's sign-up invitation (call to action 2)
+9. Ask the attorney whether «Fix my credit» as the button's words is fine in
+   Texas (the guardrails pass it; it promises no result, and the page says
+   nobody can), and whether the class's sign-up invitation (call to action 2)
    and the follow-ups need anything more in Texas (the same questions as the
    sales flow in `docs/SALES-FLOW.md`).
 

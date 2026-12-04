@@ -416,7 +416,7 @@ describe("webinars: the live funnel's tags, read generically", () => {
     expect(leadFromWebinar({ ...base, keyword: null, source: "whatsapp", phone: "+17135550142", createdAt: new Date(S - 3 * DAY).toISOString() }, w, new Set(["+17135550142"]))).toBe(true);
     expect(leadFromWebinar({ ...base, keyword: null, source: "whatsapp", campaign: "WEBINAR-TEST-1" }, w, new Set())).toBe(true);
     const counters = liveCounters({ registrations: [reg({ attended: true }), reg()], leads: [{ ...base, clientUserId: "c1", signupStarted: true }], keyword: "credit", reportClients: new Set(["c1"]), videos: null });
-    expect(counters).toEqual({ registered: 2, attended: 1, keywordMessages: 1, reportsUploaded: 1, videosSent: null, videosWatched: null, signupsStarted: 1, signed: 0 });
+    expect(counters).toEqual({ registered: 2, attended: 1, keywordMessages: 1, tapped: null, reportsUploaded: 1, videosSent: null, videosWatched: null, signupsStarted: 1, signed: 0 });
   });
 });
 
@@ -521,7 +521,7 @@ describe("webinars: the scorecard and its formulas", () => {
   it("counts the funnel of the leads that arrived in the dates, once each, by the first channel that matches", () => {
     const card = buildScorecard(input());
     expect(card.spend).toEqual({ metaCents: 60_000, otherCents: 20_000, totalCents: 80_000, budgetCents: 100_000, leftCents: 20_000 });
-    expect(card.funnel).toEqual({ registered: 2, attended: 1, leads: 6, reportsUploaded: 2, videosSent: 1, videosWatched: 0, signupsStarted: 5, signed: 5 });
+    expect(card.funnel).toEqual({ registered: 2, attended: 1, leads: 6, tapped: null, reportsUploaded: 2, videosSent: 1, videosWatched: 0, signupsStarted: 5, signed: 5 });
     expect(card.byChannel).toEqual({ ads: { leads: 3, signed: 3 }, webinar: { leads: 1, signed: 1 }, keyword: { leads: 1, signed: 1 }, organic: { leads: 1, signed: 0 } });
   });
 

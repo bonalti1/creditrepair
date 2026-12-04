@@ -154,7 +154,9 @@ describe("the keyword on WhatsApp, through the real webhook", () => {
 
   it("in quiet hours: a reply to a message just sent goes; a late delivery waits for a person", async () => {
     const match = matchKeyword("CREDIT", parseKeywords(""))!;
-    const night = new Date("2026-12-03T08:00:00.000Z"); // 2 a.m. in Texas
+    // 2 a.m. in Texas (3 a.m. in summer) within the last day, so the Webinars test below still counts this keyword lead.
+    const today8 = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 8 * 3_600_000;
+    const night = new Date(today8 <= Date.now() ? today8 : today8 - 86_400_000);
     const send = vi.fn(async () => ({ sent: true }));
     const late = await replyToKeyword(h.service, { channel: "whatsapp", phone: "+17135550315", match, inboundRef: "late-1", inboundAt: new Date(night.getTime() - 40 * 60_000).toISOString(), isClient: false, savedLocale: null, appUrl: "https://credalti.test", now: night }, { send });
     expect(late).toMatchObject({ sent: false, skipped: "quiet_hours" });

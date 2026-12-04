@@ -18,6 +18,8 @@ export interface ScriptVars {
   signupLink: string;
   /** The webinar's own page (join links and the replay). */
   pageLink: string;
+  /** «Fix my credit»'s short link (offer.ts), for any stream chat. Without it, that message is left out. */
+  startLink?: string;
   /** The team's WhatsApp number, as people should type it, or null. */
   whatsapp: string | null;
   /**
@@ -44,7 +46,7 @@ export function packagePrices(plans: ReadonlyArray<{ name: string; terms: readon
   return { complete: priceOf(/complete/i), diy: priceOf(/\bdiy\b|do it yourself|hazlo t[uú]/i) };
 }
 
-export const MODERATOR_MESSAGE_KEYS = ["welcome", "noPersonalInfo", "link", "keyword", "packages", "signUpYourself", "questionPrompt", "homeBuyer", "replay"] as const;
+export const MODERATOR_MESSAGE_KEYS = ["welcome", "noPersonalInfo", "link", "keyword", "fixMyCredit", "packages", "signUpYourself", "questionPrompt", "homeBuyer", "replay"] as const;
 export type ModeratorMessageKey = (typeof MODERATOR_MESSAGE_KEYS)[number];
 
 export interface ModeratorMessage {
@@ -86,6 +88,18 @@ export function moderatorMessages(v: ScriptVars): ModeratorMessage[] {
         es: `¿Quieres las notas de la clase y un video corto sobre cómo leer tu reporte? Escribe ${v.keyword} aquí${wa.es}, y el equipo te los manda.`,
       },
     },
+    ...(v.startLink
+      ? [
+          {
+            key: "fixMyCredit" as const,
+            when: { en: "When the host shows the offer (turn on «Show the offer now»), and again at the close", es: "Cuando se presenta la oferta (enciende «Mostrar la oferta ahora»), y otra vez al cierre" },
+            text: {
+              en: `Ready to work on your credit? Tap “Fix my credit” on the class page, or here: ${v.startLink}. You share your report, a person on our team explains it in a short private video, and you decide whether to start Credalti Complete (Texas only).`,
+              es: `¿Listo para trabajar en tu crédito? Toca «Arreglar mi crédito» en la página de la clase, o aquí: ${v.startLink}. Compartes tu reporte, una persona del equipo te lo explica en un video privado corto y tú decides si empiezas Credalti Complete (solo Texas).`,
+            },
+          },
+        ]
+      : []),
     {
       key: "packages",
       when: { en: "Call to action 2 (minute 35), as the host presents the packages", es: "Invitación 2 (minuto 35), mientras se presentan los paquetes" },
