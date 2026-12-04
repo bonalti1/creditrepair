@@ -3,7 +3,7 @@ import { containsTaxpayerNumber } from "../aftercare/itin";
 import { checkClaimGuardrails, checkMarketingCopy } from "../compliance/guardrails";
 import type { Locale } from "../i18n/dictionaries";
 import { similarity } from "../staff/answers";
-import { SITE_COPY } from "./copy";
+import { SITE_COPY, siteCopy } from "./copy";
 
 // "Ask Alti", the website's public chat (docs/WEBSITE.md, "Ask Alti"). Anyone
 // can type here, so everything is defensive:
@@ -24,6 +24,10 @@ import { SITE_COPY } from "./copy";
 //  - Without a model key, the answer comes from the library (the site's FAQ
 //    and the extra entries in live.ts) by word overlap.
 //  - Nothing is stored: only counts of how each answer was made (ASK_COUNTS).
+//  - Credalti DIY: while it is not offered to the public (the switch on
+//    /equipo/planes, src/lib/service/diyLaunch.ts), the library, the prompt
+//    and the reply check know only Credalti Complete, and a model reply that
+//    mentions DIY is replaced. The route reads the switch per request.
 
 export const ASK_LIMITS = {
   /** Messages of the conversation sent with each question (the last ones). */
@@ -122,9 +126,9 @@ export interface LibraryMatch {
   score: number;
 }
 
-/** The FAQ and the extra entries, in one language. */
-export function askLibrary(locale: Locale): Array<{ q: string; a: string; keys: string }> {
-  const c = SITE_COPY[locale];
+/** The FAQ and the extra entries, in one language (with Credalti DIY only when it is offered). */
+export function askLibrary(locale: Locale, diy = false): Array<{ q: string; a: string; keys: string }> {
+  const c = siteCopy(locale, diy);
   return [...c.faq.items.map((item) => ({ q: item.q, a: item.a, keys: "" })), ...c.live.ask.library];
 }
 
@@ -132,9 +136,9 @@ export function askLibrary(locale: Locale): Array<{ q: string; a: string; keys: 
 export const LIBRARY_MIN_SCORE = 0.34;
 
 /** The closest library answer to a question, if it is close enough. */
-export function libraryAnswer(question: string, locale: Locale): LibraryMatch | null {
+export function libraryAnswer(question: string, locale: Locale, diy = false): LibraryMatch | null {
   let best: LibraryMatch | null = null;
-  for (const entry of askLibrary(locale)) {
+  for (const entry of askLibrary(locale, diy)) {
     const score = Math.max(similarity(question, entry.q).score, entry.keys ? similarity(question, `${entry.q} ${entry.keys}`).score : 0);
     if (!best || score > best.score) best = { q: entry.q, a: entry.a, score };
   }
@@ -153,8 +157,11 @@ export function suggestionsAfter(question: string, locale: Locale): string[] {
 const SAYS_HUMAN = /\b(i am|i'm|i’m) (a )?(real )?(person|human)\b|(?<!\bno\s)\bsoy (una |un )?(persona|humano|humana)\b|(?<!\bno\s)\bsoy parte del equipo humano\b/i;
 const MONEY = /\$\s?\d|\b\d+\s?(dollars|d[oó]lares|usd)\b/i;
 
+/** Credalti DIY by name, or the Spanish "hazlo tú": never said while DIY is not offered. */
+export const DIY_WORDS = /\bDIY\b|do[- ]it[- ]yourself|hazlo t[uú]\b/i;
+
 /** Why a model reply may not go out, or null when it may. */
-export function replyProblem(reply: string): string | null {
+export function replyProblem(reply: string, { diy = false }: { diy?: boolean } = {}): string | null {
   const text = reply.trim();
   if (!text) return "empty";
   if (/\bOFF_TOPIC\b/.test(text)) return "off_topic";
@@ -165,14 +172,15 @@ export function replyProblem(reply: string): string | null {
   if (/\bfree\b|\bgratis\b|\bgratuit/i.test(text)) return "free";
   if (text.split(/\s+/).length > ASK_LIMITS.maxReplyWords) return "too_long";
   if (new RegExp(`\\b${BRAND.cameo}\\b`).test(text)) return "cameo";
+  if (!diy && DIY_WORDS.test(text)) return "diy_not_offered";
   return null;
 }
 
 /** The answer when there is no model, or the model's reply could not go out. */
-export function answerWithoutModel(question: string, locale: Locale, reason: "no_key" | "rejected" = "no_key"): AskReply {
+export function answerWithoutModel(question: string, locale: Locale, reason: "no_key" | "rejected" = "no_key", diy = false): AskReply {
   const ask = SITE_COPY[locale].live.ask;
   if (isGreeting(question)) return { reply: ask.intro, source: "greeting" };
-  const match = libraryAnswer(question, locale);
+  const match = libraryAnswer(question, locale, diy);
   if (match) return { reply: match.a, source: "library" };
   if (!onTopic(question)) return { reply: ask.offTopic, source: "off_topic" };
   return { reply: ask.noMatch, source: reason === "rejected" ? "fallback" : "no_match" };
@@ -187,11 +195,11 @@ export function offTopicReply(locale: Locale): AskReply {
  * What to answer before any model: personal data, greetings, and questions
  * that are plainly off topic. Null: the question may go to the model.
  */
-export function answerBeforeModel(question: string, locale: Locale): AskReply | null {
+export function answerBeforeModel(question: string, locale: Locale, diy = false): AskReply | null {
   const ask = SITE_COPY[locale].live.ask;
   if (containsPersonalData(question)) return { reply: ask.personal, source: "personal" };
   if (isGreeting(question)) return { reply: ask.intro, source: "greeting" };
-  if (!onTopic(question) && !libraryAnswer(question, locale)) return { reply: ask.offTopic, source: "off_topic" };
+  if (!onTopic(question) && !libraryAnswer(question, locale, diy)) return { reply: ask.offTopic, source: "off_topic" };
   return null;
 }
 
@@ -202,12 +210,18 @@ export function answerBeforeModel(question: string, locale: Locale): AskReply | 
  * and both languages, so it is cached (the route marks it with cache_control).
  * Nothing that changes per request goes in here.
  */
-export function askSystemPrompt(): string {
+export function askSystemPrompt(diy = false): string {
   const facts = (locale: Locale) =>
-    askLibrary(locale)
+    askLibrary(locale, diy)
       .map((e) => `Q: ${e.q}\nA: ${e.a}`)
       .join("\n\n");
-  return `You are ${BRAND.assistant}, the AI assistant on ${BRAND.name}'s public website. ${BRAND.name} is a credit services company in Texas with two options the client chooses between: Credalti Complete (the client says what is inaccurate on their credit report, and the team prepares and mails the dispute letters and shows every step in the app) and Credalti DIY (the client says what is inaccurate, ${BRAND.assistant} prepares the letters from the same approved templates, and the client prints and mails them). You may explain the difference; never push either one, never call one better, and never use urgency.
+  const service = diy
+    ? `${BRAND.name} is a credit services company in Texas with two options the client chooses between: Credalti Complete (the client says what is inaccurate on their credit report, and the team prepares and mails the dispute letters and shows every step in the app) and Credalti DIY (the client says what is inaccurate, ${BRAND.assistant} prepares the letters from the same approved templates, and the client prints and mails them). You may explain the difference; never push either one, never call one better, and never use urgency.`
+    : `${BRAND.name} is a credit services company in Texas. Its service is Credalti Complete: the client says what is inaccurate on their credit report, and the team prepares and mails the dispute letters and shows every step in the app. It is the only service offered: never mention or suggest any other option, package, plan or a cheaper way to work with ${BRAND.name}. Never use urgency.`;
+  const pay = diy
+    ? "that with Credalti Complete the client is charged each month right after their letters are mailed (never before the work), that Credalti DIY is a simple monthly subscription charged after the 3 business days to cancel,"
+    : "that with Credalti Complete the client is charged each month right after their letters are mailed (never before the work),";
+  return `You are ${BRAND.assistant}, the AI assistant on ${BRAND.name}'s public website. ${service}
 
 Who you are:
 - You are artificial intelligence, not a person and not a lawyer. Never say or suggest you are a person, an employee or part of the human team. If asked, say you are an AI assistant. Every message you write is labelled "${BRAND.assistant} · AI assistant" on screen.
@@ -218,7 +232,7 @@ What you answer:
 
 Rules you never break:
 - Never promise or suggest a result: nothing about items coming off a report, scores going up, approvals, or how long results take. The bureaus decide, and results vary.
-- Never quote a price, fee, amount or number of dollars. Say the team explains the plan before anyone signs, that with Credalti Complete the client is charged each month right after their letters are mailed (never before the work), that Credalti DIY is a simple monthly subscription charged after the 3 business days to cancel, and that the pricing page shows how every charge works.
+- Never quote a price, fee, amount or number of dollars. Say the team explains the plan before anyone signs, ${pay} and that the pricing page shows how every charge works.
 - The client decides what is inaccurate. Never tell anyone what to dispute, and never suggest disputing information they know is accurate.
 - Never ask for personal information. If someone shares any (a Social Security number, an ITIN, an account number, a birth date), ask them not to share it here.
 - You cannot see anyone's credit report or case.

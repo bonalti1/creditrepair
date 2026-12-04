@@ -2,6 +2,7 @@ import { listPlans } from "../billing/planStore";
 import type { Locale } from "../i18n/dictionaries";
 import type { ServiceOption } from "../service/options";
 import { getAdminClient } from "../supabase/admin";
+import { diyOffered } from "../service/diyLaunchServer";
 import { optionPricesFrom, publicPlansFrom, type OptionPrice, type PublicPlan } from "./planText";
 
 export { monitoringNote, optionPricesFrom, publicPlansFrom, type OptionPrice, type PublicPlan } from "./planText";
@@ -30,11 +31,13 @@ export async function optionPrices(locale: Locale): Promise<Record<ServiceOption
  * "no longer reported" reads as a result, and the public site makes no
  * result claims. The team can still offer it in person, with the contract.
  */
-export async function publicPlans(locale: Locale): Promise<PublicPlan[]> {
+export async function publicPlans(locale: Locale, diy?: boolean): Promise<PublicPlan[]> {
   const db = getAdminClient();
   if (!db) return [];
   try {
-    return publicPlansFrom(await listPlans(db), locale);
+    // Credalti DIY's plans only once DIY is offered to the public (the switch, src/lib/service/diyLaunch.ts).
+    const offered = diy ?? (await diyOffered());
+    return publicPlansFrom(await listPlans(db), locale).filter((p) => offered || p.option !== "diy");
   } catch {
     return [];
   }

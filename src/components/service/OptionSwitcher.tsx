@@ -6,12 +6,19 @@ import OptionComparison, { type ComparisonPrice } from "@/components/service/Opt
 import { useLocale } from "@/lib/i18n";
 import { OPTION_NAME, type ServiceOption } from "@/lib/service/options";
 import { useServiceOption } from "@/lib/service/useServiceOption";
+import { offeredOptions } from "@/lib/service/diyLaunch";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 
 type Prices = Record<ServiceOption, ComparisonPrice | null>;
 
 // The client's own option, and changing it: before signing, the choice is
 // simply recorded; after signing, choosing the other option opens its
 // agreement at /acuerdo (the current one stays in force until they sign).
+//
+// While Credalti DIY is not offered to the public (src/lib/service/diyLaunch.ts),
+// a client on Credalti Complete (or who has not chosen) sees only Complete:
+// their package, nothing to switch to. A client who already signed DIY keeps
+// it, and can still move to Complete.
 
 export default function OptionSwitcher({
   prices,
@@ -27,15 +34,22 @@ export default function OptionSwitcher({
   const { option, signed, chosen, switchPending, hydrated, choose } = useServiceOption();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const diy = useDiyOffered();
   if (!hydrated) return null;
 
-  const current = signed ?? chosen;
+  const options = offeredOptions(diy || signed === "diy" || option === "diy");
+  const single = options.length === 1;
+  const current = single ? "full_service" : (signed ?? chosen);
   return (
     <main className="animate-rise space-y-5">
       <header className="px-1">
-        <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-slate-900">{es ? "Mi opción" : "My option"}</h1>
+        <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-slate-900">{single ? (es ? "Mi servicio" : "My service") : es ? "Mi opción" : "My option"}</h1>
         <p className="mt-2 text-[15px] leading-relaxed text-slate-500">
-          {current
+          {single
+            ? es
+              ? `Tienes ${OPTION_NAME.full_service.es}: tú decides qué es inexacto, y nuestro equipo prepara y envía tus cartas.`
+              : `You have ${OPTION_NAME.full_service.en}: you decide what is inaccurate, and our team prepares and mails your letters.`
+            : current
             ? es
               ? `Hoy tienes ${OPTION_NAME[option].es}. Puedes cambiar cuando quieras: conservas todo lo que ya hiciste.`
               : `Today you have ${OPTION_NAME[option].en}. You can change anytime: you keep everything you've done.`
@@ -43,7 +57,7 @@ export default function OptionSwitcher({
               ? "Elige cómo quieres trabajar con nosotros. Las dos opciones empiezan con tu revisión."
               : "Choose how you want to work with us. Both options start with your review."}
         </p>
-        {signed && (
+        {signed && !single && (
           <p className="mt-2 text-[14px] leading-relaxed text-slate-500">
             {es
               ? "Si cambias, firmas el acuerdo de la otra opción, con sus propios 3 días hábiles para cancelar sin costo. Tu acuerdo actual sigue vigente hasta que firmes, y no se cobra dos veces el mismo periodo."
@@ -66,7 +80,8 @@ export default function OptionSwitcher({
         chosen={current}
         busy={busy}
         headingLevel={2}
-        onChoose={async (next) => {
+        options={options}
+        onChoose={single ? undefined : async (next) => {
           setError(null);
           setBusy(true);
           const ok = await choose(next, "app");

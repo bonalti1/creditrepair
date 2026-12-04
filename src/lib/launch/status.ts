@@ -71,7 +71,7 @@ export function launchReport(facts: LaunchFacts, options: { sample?: boolean } =
     return {
       key: item.key,
       group: item.group,
-      needed: item.needed,
+      needed: item.neededWhen?.(facts) ?? item.needed,
       who: item.who,
       kind: item.kind,
       state: e.state,

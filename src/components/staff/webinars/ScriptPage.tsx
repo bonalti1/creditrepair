@@ -14,7 +14,7 @@ import ScriptView from "./ScriptView";
 
 const WHATSAPP = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || null;
 
-export default function ScriptPage({ prices }: { prices: { complete: string; diy: string } }) {
+export default function ScriptPage({ prices, diy = false }: { prices: { complete: string; diy: string }; diy?: boolean }) {
   const t = useTx();
   const { locale } = useStaffLocale();
   const { id } = useParams<{ id: string }>();
@@ -44,7 +44,7 @@ export default function ScriptPage({ prices }: { prices: { complete: string; diy
       <h1 className="page-title mt-2">{t("Guion y orden del show", "Script & run of show")}</h1>
       <p className="mt-1 text-[14px] text-slate-600">{webinarWhen(w.startsAt, locale)} · {w.host}</p>
       <div className="mt-4">
-        <ScriptView vars={{ keyword: w.keyword, signupLink: detail.links.signup, pageLink: detail.links.page, startLink: detail.links.start, whatsapp: WHATSAPP, prices }} lang={lang} setLang={setLang} title={lang === "es" ? w.title.es : w.title.en} />
+        <ScriptView vars={{ keyword: w.keyword, signupLink: detail.links.signup, pageLink: detail.links.page, startLink: detail.links.start, whatsapp: WHATSAPP, prices, diy }} lang={lang} setLang={setLang} title={lang === "es" ? w.title.es : w.title.en} />
       </div>
     </main>
   );

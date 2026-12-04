@@ -42,7 +42,7 @@ function clock(minutes: number): string {
   return `${h > 0 ? `${h}:` : ""}${String(m).padStart(h > 0 ? 2 : 1, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export default function LiveConsole({ prices }: { prices: { complete: string; diy: string } }) {
+export default function LiveConsole({ prices, diy = false }: { prices: { complete: string; diy: string }; diy?: boolean }) {
   const t = useTx();
   const { locale } = useStaffLocale();
   const text = useText(WEBINARS_TEXT);
@@ -94,7 +94,7 @@ export default function LiveConsole({ prices }: { prices: { complete: string; di
   if (view === null) return <p className="card px-5 py-4 text-[14px] text-slate-600">{t("No encontramos este webinar.", "We couldn't find this webinar.")}</p>;
 
   const w = view.webinar;
-  const vars: ScriptVars = { keyword: w.keyword, signupLink: view.links.signup, pageLink: view.links.page, startLink: view.links.start, whatsapp: WHATSAPP, prices };
+  const vars: ScriptVars = { keyword: w.keyword, signupLink: view.links.signup, pageLink: view.links.page, startLink: view.links.start, whatsapp: WHATSAPP, prices, diy };
   const mins = minutesIn(w, now);
   const show = runOfShow(vars);
   const current = [...show].reverse().find((s) => mins >= s.at) ?? null;

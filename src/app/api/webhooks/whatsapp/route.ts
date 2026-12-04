@@ -5,6 +5,7 @@ import { recordOptChange } from "@/lib/autopilot/store";
 import { BRAND } from "@/lib/brand";
 import { replyLanguage } from "@/lib/coach/language";
 import { coachSystemPrompt, replyLanguageLine } from "@/lib/coach/systemPrompt";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { checkClaimGuardrails } from "@/lib/compliance/guardrails";
 import { clientOption } from "@/lib/service/server";
 import { loadWhatsAppThread, storeMessage, toE164, toModelMessages } from "@/lib/chat/history";
@@ -291,7 +292,7 @@ export async function POST(req: Request) {
           model: "claude-sonnet-5",
           max_tokens: 600,
           system:
-            coachSystemPrompt(db && userId ? await clientOption(db, userId) : undefined, savedLocale === "es" ? "es" : "en") +
+            coachSystemPrompt(db && userId ? await clientOption(db, userId) : undefined, savedLocale === "es" ? "es" : "en", { diyOffered: await diyOffered() }) +
             `\n\n${replyLanguageLine(language)}` +
             "\n\nContexto: estás respondiendo por WhatsApp. Sé breve (máximo ~4 oraciones) y cálido." +
             (isLead

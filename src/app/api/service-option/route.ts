@@ -3,6 +3,7 @@ import { z } from "zod";
 import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { loadClientOption, recordOptionChoice } from "@/lib/service/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { getSessionUser } from "@/lib/supabase/server";
@@ -49,6 +50,12 @@ export async function POST(req: Request) {
   const parsed = bodySchema.safeParse(body.data);
   if (!parsed.success) return NextResponse.json({ error: z.flattenError(parsed.error) }, { status: 400 });
   try {
+    // Credalti DIY is chosen only while it is offered to the public (the switch on /equipo/planes). A client who
+    // already signed DIY keeps it; nobody else can start it while it is off.
+    if (parsed.data.option === "diy" && !(await diyOffered())) {
+      const before = await loadClientOption(db, user.id);
+      if (before.signed !== "diy") return NextResponse.json({ error: "Credalti DIY is not offered.", code: "diy_not_offered" }, { status: 409 });
+    }
     const result = await recordOptionChoice(db, user.id, parsed.data.option, parsed.data.via);
     if (!result.ok) throw new Error(result.error);
     return NextResponse.json({ authenticated: true, ok: true, ...result.state });

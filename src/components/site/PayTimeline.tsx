@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Icon, { type IconName } from "@/components/Icon";
-import { LIVE_COPY } from "@/lib/site/live";
+import { liveCopy } from "@/lib/site/live";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import { eventsThrough, TIMELINE_DAYS, TIMELINE_MONTHS, timelineCounts, type PayEvent } from "@/lib/site/payTimelineShared";
 
 // "When would I pay?" on /precios: drag through months 1 to 6 and see the
@@ -22,7 +23,7 @@ export interface PayTimelineSet {
 const ICON: Record<PayEvent["kind"], IconName> = { signed: "doc", cancelEnds: "clock", mailed: "mail", charge: "calc", quiet: "info" };
 
 export default function PayTimeline({ locale, sets }: { locale: "es" | "en"; sets: PayTimelineSet[] }) {
-  const c = LIVE_COPY[locale].timeline;
+  const c = liveCopy(locale, useDiyOffered()).timeline;
   const [months, setMonths] = useState(2);
   const [setId, setSetId] = useState(sets[0]!.id);
   const current = sets.find((s) => s.id === setId) ?? sets[0]!;

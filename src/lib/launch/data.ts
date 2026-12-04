@@ -5,6 +5,7 @@ import { demoErrorTimes, demoLaunchFacts, readDemoTicks, writeDemoTick } from ".
 import { systemHealth, type SystemHealth } from "./health";
 import type { ProbeOutcome } from "./probes";
 import { launchReport, type LaunchReport } from "./status";
+import { DIY_DEMO_COOKIE, parseDemoDiyCookie } from "../service/diyLaunch";
 
 // Where Launch readiness reads and writes. With a database: /api/staff/launch
 // (administrators only, checked again on the server). In the demo: the sample
@@ -23,8 +24,19 @@ export interface LaunchData {
   probe(service: ProbeService): Promise<{ ok: true; outcome: ProbeOutcome } | { ok: false; code: string }>;
 }
 
+function readDemoDiyOffered(): boolean {
+  if (typeof document === "undefined") return false;
+  const raw = document.cookie
+    .split("; ")
+    .find((c) => c.startsWith(`${DIY_DEMO_COOKIE}=`))
+    ?.slice(DIY_DEMO_COOKIE.length + 1);
+  return parseDemoDiyCookie(raw).offered;
+}
+
 export function demoLaunchView(now: Date = new Date()): LaunchView {
   const facts = demoLaunchFacts(now, readDemoTicks());
+  // The demo's «Offer Credalti DIY to the public» (this browser's cookie, set on /equipo/planes). No DIY plan is approved in the demo.
+  facts.diy = { offered: readDemoDiyOffered(), planApproved: false };
   const report = launchReport(facts, { sample: true });
   return { report, health: systemHealth(facts, report, demoErrorTimes(now)) };
 }

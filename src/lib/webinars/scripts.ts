@@ -27,6 +27,12 @@ export interface ScriptVars {
    * plans; "[price]" when none is offered yet (the demo, and before launch).
    */
   prices: { complete: string; diy: string };
+  /**
+   * Credalti DIY is offered to the public (the switch on /equipo/planes,
+   * src/lib/service/diyLaunch.ts). Off (the launch, the default): the scripts
+   * present Credalti Complete alone and never mention another package.
+   */
+  diy?: boolean;
 }
 
 /** Before a plan is offered, the scripts say "[price]": the host reads the offered plan's price. */
@@ -100,7 +106,16 @@ export function moderatorMessages(v: ScriptVars): ModeratorMessage[] {
           },
         ]
       : []),
-    {
+    v.diy !== true
+      ? {
+          key: "packages",
+          when: { en: "Call to action 2 (minute 35), as the host presents Credalti Complete", es: "Invitación 2 (minuto 35), mientras se presenta Credalti Complete" },
+          text: {
+            en: `Credalti Complete: our team prepares and mails your letters (${v.prices.complete} a month). You're charged each month right after your letters are mailed, never before the work. You decide what's wrong on your report. Credit monitoring (IdentityIQ) is a separate monthly subscription.`,
+            es: `Credalti Complete: nuestro equipo prepara y envía tus cartas (${v.prices.complete} al mes). Se te cobra cada mes justo después de que se envían tus cartas, nunca antes del trabajo. Tú decides qué está mal en tu reporte. El monitoreo de crédito (IdentityIQ) es una suscripción mensual aparte.`,
+          },
+        }
+      : {
       key: "packages",
       when: { en: "Call to action 2 (minute 35), as the host presents the packages", es: "Invitación 2 (minuto 35), mientras se presentan los paquetes" },
       text: {
@@ -112,8 +127,8 @@ export function moderatorMessages(v: ScriptVars): ModeratorMessage[] {
       key: "signUpYourself",
       when: { en: "Right after the packages message", es: "Justo después del mensaje de los paquetes" },
       text: {
-        en: `You can sign up yourself, for either package, in a short chat with Alti, our AI assistant (Texas only for now): ${v.signupLink}. You decide what's wrong on your report, and nobody can honestly promise results.`,
-        es: `Puedes registrarte tú mismo, en cualquiera de los dos paquetes, en un chat corto con Alti, nuestro asistente con IA (por ahora solo Texas): ${v.signupLink}. Tú decides qué está mal en tu reporte, y nadie puede prometerte resultados con honestidad.`,
+        en: `You can sign up yourself${v.diy === true ? ", for either package," : ""} in a short chat with Alti, our AI assistant (Texas only for now): ${v.signupLink}. You decide what's wrong on your report, and nobody can honestly promise results.`,
+        es: `Puedes registrarte tú mismo${v.diy === true ? ", en cualquiera de los dos paquetes," : ""} en un chat corto con Alti, nuestro asistente con IA (por ahora solo Texas): ${v.signupLink}. Tú decides qué está mal en tu reporte, y nadie puede prometerte resultados con honestidad.`,
       },
     },
     {
@@ -128,8 +143,8 @@ export function moderatorMessages(v: ScriptVars): ModeratorMessage[] {
       key: "homeBuyer",
       when: { en: "During the questions", es: "Durante las preguntas" },
       text: {
-        en: "Thinking about buying a home soon? Tell us in the chat. We'll cover what lenders look at on a report and which questions to ask a loan officer. If your purchase is close, Complete is the faster path: our team prepares and mails every round for you. Every lender decides for itself.",
-        es: "¿Piensas comprar casa pronto? Dinos en el chat. Vemos qué miran los prestamistas en un reporte y qué preguntarle a un oficial de préstamos. Si tu compra está cerca, Complete es el camino más rápido: nuestro equipo prepara y envía cada ronda por ti. Cada prestamista decide por su cuenta.",
+        en: `Thinking about buying a home soon? Tell us in the chat. We'll cover what lenders look at on a report and which questions to ask a loan officer. ${v.diy === true ? "If your purchase is close, Complete is the faster path: our team prepares and mails every round for you." : "With Credalti Complete, our team prepares and mails every round for you."} Every lender decides for itself.`,
+        es: `¿Piensas comprar casa pronto? Dinos en el chat. Vemos qué miran los prestamistas en un reporte y qué preguntarle a un oficial de préstamos. ${v.diy === true ? "Si tu compra está cerca, Complete es el camino más rápido: nuestro equipo prepara y envía cada ronda por ti." : "Con Credalti Complete, nuestro equipo prepara y envía cada ronda por ti."} Cada prestamista decide por su cuenta.`,
       },
     },
     {
@@ -159,7 +174,7 @@ export interface ShowSegment {
   cta?: 1 | 2 | 3;
 }
 
-export function runOfShow(v: Pick<ScriptVars, "keyword" | "prices">): ShowSegment[] {
+export function runOfShow(v: Pick<ScriptVars, "keyword" | "prices" | "diy">): ShowSegment[] {
   return [
     {
       at: 0,
@@ -177,8 +192,8 @@ export function runOfShow(v: Pick<ScriptVars, "keyword" | "prices">): ShowSegmen
       minutes: 3,
       title: { en: "Who we are", es: "Quiénes somos" },
       host: {
-        en: `${BRAND.name} is a credit repair company in Texas. You tell us what is wrong on your report; our team prepares and mails the dispute letters, or Alti guides you to do it yourself. Alti is an AI, and he says so. People like me answer your questions.`,
-        es: `${BRAND.name} es una empresa de reparación de crédito en Texas. Tú nos dices qué está mal en tu reporte; nuestro equipo prepara y envía las cartas de disputa, o Alti te guía para hacerlo tú mismo. Alti es una IA, y lo dice. Personas como yo responden tus preguntas.`,
+        en: `${BRAND.name} is a credit repair company in Texas. You tell us what is wrong on your report; our team prepares and mails the dispute letters${v.diy === true ? ", or Alti guides you to do it yourself" : ""}. Alti is an AI, and he says so. People like me answer your questions.`,
+        es: `${BRAND.name} es una empresa de reparación de crédito en Texas. Tú nos dices qué está mal en tu reporte; nuestro equipo prepara y envía las cartas de disputa${v.diy === true ? ", o Alti te guía para hacerlo tú mismo" : ""}. Alti es una IA, y lo dice. Personas como yo responden tus preguntas.`,
       },
       moderator: { en: "Paste the reminder about personal information.", es: "Pega el recordatorio de los datos personales." },
       paste: "noPersonalInfo",
@@ -228,8 +243,13 @@ export function runOfShow(v: Pick<ScriptVars, "keyword" | "prices">): ShowSegmen
     {
       at: 35,
       minutes: 2,
-      title: { en: "Call to action 2: the two packages", es: "Invitación 2: los dos paquetes" },
-      host: {
+      title: v.diy === true ? { en: "Call to action 2: the two packages", es: "Invitación 2: los dos paquetes" } : { en: "Call to action 2: Credalti Complete", es: "Invitación 2: Credalti Complete" },
+      host: v.diy !== true
+        ? {
+            en: `Here is how to work with us: Credalti Complete. Our team prepares and mails your letters every round, ${v.prices.complete} a month. You're charged each month right after your letters are mailed, never before the work. You decide what's wrong on your report, and nobody can honestly promise results. Credit monitoring with IdentityIQ is a separate monthly subscription. You can sign up yourself in a short chat with Alti, in Texas for now, and read the agreement before you decide.`,
+            es: `Así trabajamos contigo: Credalti Complete. Nuestro equipo prepara y envía tus cartas en cada ronda, ${v.prices.complete} al mes. Se te cobra cada mes justo después de que se envían tus cartas, nunca antes del trabajo. Tú decides qué está mal en tu reporte, y nadie puede prometerte resultados con honestidad. El monitoreo de crédito con IdentityIQ es una suscripción mensual aparte. Puedes registrarte tú mismo en un chat corto con Alti, por ahora en Texas, y leer el acuerdo antes de decidir.`,
+          }
+        : {
         en: `There are two ways to work with us. First, Credalti Complete: our team prepares and mails your letters every round, ${v.prices.complete} a month. Then Credalti DIY: Alti guides you step by step and you mail your own letters, ${v.prices.diy} a month. With Complete, you're charged each month right after your letters are mailed; DIY is a simple monthly subscription. Not sure? Start with DIY. If it gets to be too much, switch to Complete anytime and keep everything you've done. Either way, you decide what's wrong on your report, and nobody can honestly promise results. Credit monitoring with IdentityIQ is a separate monthly subscription. You can sign up yourself in a short chat with Alti, in Texas for now, and read the agreement before you decide.`,
         es: `Hay dos formas de trabajar con nosotros. Primero, Credalti Complete: nuestro equipo prepara y envía tus cartas en cada ronda, ${v.prices.complete} al mes. Luego, Credalti DIY: Alti te guía paso a paso y tú envías tus propias cartas, ${v.prices.diy} al mes. Con Complete, se te cobra cada mes justo después de que se envían tus cartas; DIY es una suscripción mensual sencilla. ¿No sabes cuál? Empieza con DIY. Si se vuelve demasiado, cámbiate a Complete cuando quieras y conservas todo lo que ya hiciste. En los dos, tú decides qué está mal en tu reporte, y nadie puede prometerte resultados con honestidad. El monitoreo de crédito con IdentityIQ es una suscripción mensual aparte. Puedes registrarte tú mismo en un chat corto con Alti, por ahora en Texas, y leer el acuerdo antes de decidir.`,
       },

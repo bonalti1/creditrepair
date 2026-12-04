@@ -383,7 +383,16 @@ sample leads (Rosa, the 210 number) typed the keyword during the live class
 
 Owner's decision, 2026-11-25: "Credalti Complete", done for you, monthly,
 charged right after each month's letters are mailed; "Credalti DIY", do it
-yourself guided by Alti, a simple monthly subscription. The scorecard reads
+yourself guided by Alti, a simple monthly subscription. **At launch only Credalti
+Complete is sold** (owner, 2026-12-04): while "Offer Credalti DIY to the
+public" (`/equipo/planes`) is Off, the class scripts present Complete alone
+(the moderator's "packages" message, the host's call to action 2, "Who we
+are", the home-buyer prompt and "sign up yourself" never name DIY or a
+second package), the class page, its reminders and `/live` say nothing about
+DIY, and the video page offers only «Get started · Complete». The scripts
+read the switch on the server (`ScriptVars.diy`). The scorecard keeps its
+Complete/DIY split either way: it counts what clients signed
+(`docs/SERVICE-OPTIONS.md`, «Launch: only Credalti Complete»). The scorecard reads
 them from the service options module (`docs/SERVICE-OPTIONS.md`), through
 `src/lib/webinars/packages.ts`:
 

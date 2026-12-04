@@ -44,6 +44,8 @@ import type { PublicPlan } from "@/lib/site/plans";
 import OptionComparison, { type ComparisonPrice } from "@/components/service/OptionComparison";
 import type { ServiceOption } from "@/lib/service/options";
 import { useServiceOption } from "@/lib/service/useServiceOption";
+import { offerableOption } from "@/lib/service/diyLaunch";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import AgreementFlow, { type SheetKind } from "./AgreementSheets";
 import { AltiRun, Transcript, TypingDots, YouBubble } from "./Bubbles";
 import LivePerson, { livePersonOpen, rememberLivePerson } from "./LivePerson";
@@ -245,6 +247,8 @@ function ReportStep({ locale, softPullProvider, onDone }: { locale: "en" | "es";
 export default function SignupChat({ plans, rules, callsEnabled, softPullProvider, optionPrices, monitoringNote }: SignupChatProps) {
   const { locale } = useLocale();
   const serviceOption = useServiceOption();
+  // Credalti DIY offered to the public (the switch on /equipo/planes, read by the server per request). Off: Complete only.
+  const diy = useDiyOffered();
   const c = SIGNUP_COPY[locale];
   const live = isSupabaseConfigured();
   const openStates = useOpenStates();
@@ -270,7 +274,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
   useEffect(() => {
     let cancelled = false;
     // A link's option (option=complete|diy from the video page, o= from the website or an invitation): preselected, never chosen for them.
-    const preset = linkOption(new URLSearchParams(window.location.search));
+    const preset = linkOption(new URLSearchParams(window.location.search), diy);
     const saved = parseProgress(read(SIGNUP_STORAGE_KEY));
     if (saved) {
       if (preset && !saved.option && saved.presetOption !== preset) {
@@ -318,7 +322,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
       setProgress((current) => {
         if (!current) return current;
         const next = typeof patch === "function" ? patch(current) : { ...current, ...patch, answers: { ...current.answers, ...(patch.answers ?? {}) } };
-        const stage = stageOf(currentQuestion(next));
+        const stage = stageOf(currentQuestion(next, diy));
         const withStage = { ...next, stage: next.stage === "done" ? "done" : stage } as SignupProgress;
         save(SIGNUP_STORAGE_KEY, JSON.stringify(withStage));
         void fetch("/api/signup", {
@@ -339,10 +343,10 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
         return withStage;
       });
     },
-    [locale],
+    [locale, diy],
   );
 
-  const question = progress ? currentQuestion(progress) : "choose";
+  const question = progress ? currentQuestion(progress, diy) : "choose";
 
   // Keep the newest message in view (instantly for people who asked for reduced motion).
   useEffect(() => {
@@ -351,8 +355,8 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
   }, [question, qa.length, asking, talk, thinking]);
 
   const lines = useMemo(
-    () => (progress ? transcript(progress, locale, { demo: !live, monitoring: { provider: MONITORING_OFFER.providerName, price: MONITORING_OFFER.priceLabel } }) : []),
-    [progress, locale, live],
+    () => (progress ? transcript(progress, locale, { demo: !live, monitoring: { provider: MONITORING_OFFER.providerName, price: MONITORING_OFFER.priceLabel }, diy }) : []),
+    [progress, locale, live, diy],
   );
 
   if (!progress) return null;
@@ -378,7 +382,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
         .catch(() => undefined);
     }
     // An option chosen on the website before signing in ("Start with Credalti DIY"): now on the account too.
-    if (progress.option) await serviceOption.choose(progress.option, "signup_chat");
+    if (progress.option) await serviceOption.choose(offerableOption(progress.option, diy), "signup_chat");
     markMilestone("details_done");
     update({ signedIn: true });
   };
@@ -396,8 +400,9 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     ]);
   };
 
-  // Only the chosen option's plans (Credalti Complete or Credalti DIY).
-  const planList = plans[locale].filter((p) => !progress.option || p.option === progress.option);
+  // Only the chosen option's plans (Credalti Complete or Credalti DIY); while DIY is not offered, Complete's.
+  const planFor = diy ? progress.option : "full_service";
+  const planList = plans[locale].filter((p) => !planFor || p.option === planFor);
   const stateStatus = openStates.status(stateChoice);
 
   /** The answer widget under Alti's latest question. */
@@ -682,7 +687,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                     <Icon name="chevron" size={18} className="shrink-0 text-slate-400" />
                   </button>
                 </div>
-                <p className="px-1 text-[13px] leading-relaxed text-slate-500">{c.choose.lead}</p>
+                <p className="px-1 text-[13px] leading-relaxed text-slate-500">{diy ? c.choose.leadWithDiy : c.choose.lead}</p>
               </>
             ) : (
               <>

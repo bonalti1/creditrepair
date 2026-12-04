@@ -1,4 +1,5 @@
 import { publicPlans } from "@/lib/site/plans";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { packagePrices } from "@/lib/webinars/scripts";
 import LiveConsole from "@/components/staff/webinars/LiveConsole";
 
@@ -8,6 +9,8 @@ import LiveConsole from "@/components/staff/webinars/LiveConsole";
 // laptop beside the stream; it works on a phone too.
 
 export default async function WebinarLive() {
-  const prices = packagePrices(await publicPlans("en"));
-  return <LiveConsole prices={prices} />;
+  // Credalti DIY offered to the public (the switch on /equipo/planes): until then the scripts present Complete only.
+  const diy = await diyOffered();
+  const prices = packagePrices(await publicPlans("en", diy));
+  return <LiveConsole prices={prices} diy={diy} />;
 }

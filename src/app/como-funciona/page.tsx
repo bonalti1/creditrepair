@@ -5,7 +5,8 @@ import { ONLINE_START } from "@/lib/site/cta";
 import SiteShell from "@/components/site/SiteShell";
 import { CheckList, Container, CtaGroup, Lead, PageHero, SectionTitle } from "@/components/site/ui";
 import { requestLocale } from "@/lib/i18n/server";
-import { SITE_COPY } from "@/lib/site/copy";
+import { siteCopy } from "@/lib/site/copy";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { siteMetadata } from "@/lib/site/seo";
 import OptionsSection from "@/components/site/OptionsSection";
 
@@ -15,7 +16,7 @@ import OptionsSection from "@/components/site/OptionsSection";
 // on any of the screens.
 
 export async function generateMetadata() {
-  return siteMetadata("how", (await requestLocale()).locale);
+  return siteMetadata("how", (await requestLocale()).locale, undefined, await diyOffered());
 }
 
 /** The real app screens of the story, one per stage (public/screens/site/<name>-<locale>@1x/@2x.webp). */
@@ -24,8 +25,8 @@ const SCREENS = ["welcome", "case", "review", "letters", "build"] as const;
 const SHOT = { width: 390, height: 844 };
 
 export default async function HowItWorks() {
-  const { locale } = await requestLocale();
-  const c = SITE_COPY[locale];
+  const [{ locale }, diy] = await Promise.all([requestLocale(), diyOffered()]);
+  const c = siteCopy(locale, diy);
   const h = c.how;
 
   return (
@@ -68,7 +69,7 @@ export default async function HowItWorks() {
         </section>
 
         {/* The two options: who does what, help, price and when you pay (docs/SERVICE-OPTIONS.md). */}
-        <OptionsSection locale={locale} />
+        <OptionsSection locale={locale} diy={diy} />
 
         {/* After the letters: the after-care features (docs/AFTERCARE.md), truthfully: general guidance in the app. */}
         <section aria-labelledby="after" className="py-14 sm:py-20">
@@ -88,7 +89,7 @@ export default async function HowItWorks() {
             <SectionTitle id="start">{c.home.final.title}</SectionTitle>
             <Lead className="mx-auto mt-4 max-w-xl">{c.home.final.lead}</Lead>
             <div className="mx-auto mt-8 max-w-2xl">
-              <CtaGroup locale={locale} onNavy={false} secondary={false} align="center" />
+              <CtaGroup locale={locale} diy={diy} onNavy={false} secondary={false} align="center" />
             </div>
           </Container>
         </section>

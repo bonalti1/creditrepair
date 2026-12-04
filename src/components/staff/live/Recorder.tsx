@@ -10,6 +10,7 @@ import { CharacterAvatar } from "@/components/Character";
 import Icon from "@/components/Icon";
 import { PRIMARY_BUTTON, QUIET_BUTTON, SECONDARY_BUTTON } from "@/components/staff/ui";
 import ReviewOverview from "./ReviewOverview";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 
 // The screen-and-camera recorder (docs/LIVE-FUNNEL.md, step 4). It opens a
 // recording view that covers the whole console and shows ONLY this person's
@@ -53,6 +54,8 @@ export default function Recorder({
 }) {
   const t = useTx();
   const x = useText(LIVE_TEXT);
+  // Credalti DIY offered to the public: the script presents both packages; until then, Complete only.
+  const diy = useDiyOffered();
   const [phase, setPhase] = useState<Phase>("setup");
   const [camera, setCamera] = useState(true);
   const [mic, setMic] = useState(true);
@@ -349,7 +352,7 @@ export default function Recorder({
             {showScript && (
               <>
                 <ol className="mt-1 list-decimal space-y-1.5 pl-5 text-[13.5px] leading-snug text-slate-700">
-                  {x.script.steps.map((step) => (
+                  {(diy ? x.script.steps : [...x.script.steps.slice(0, -3), ...x.script.stepsComplete]).map((step) => (
                     <li key={step}>{step}</li>
                   ))}
                 </ol>

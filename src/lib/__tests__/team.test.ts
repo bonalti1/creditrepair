@@ -719,7 +719,8 @@ describe("team: what the staff routes accept", () => {
     expect(read("src/app/api/staff/webinars/route.ts")).toMatch(/requireCapability\(campaigns \? "campaigns\.view" : "webinars\.view"\)/);
     expect(read("src/app/api/staff/webinars/route.ts")).toMatch(/requireCapability\(CAPABILITY\[input\.action\]\)/);
     expect(read("src/app/api/staff/signup-chats/route.ts")).toMatch(/requireCapability\("leads\.work"\)/);
-    expect(staffRoutes.length).toBe(54);
+    expect(read("src/app/api/staff/diy-launch/route.ts")).toMatch(/requireCapability\("billing\.plans"\)/);
+    expect(staffRoutes.length).toBe(55);
   });
 });
 

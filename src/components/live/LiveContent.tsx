@@ -6,6 +6,7 @@ import { ALL_STATES, NOT_OPEN_COPY, stateLaw } from "@/lib/compliance/states";
 import { useOpenStates } from "@/lib/compliance/useOpenStates";
 import { useLocale } from "@/lib/i18n";
 import { CONSENT_TEXT, LIVE_COPY } from "@/lib/live/copy";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import { LIVE_SOURCES } from "@/lib/live/text";
 import type { KnownRegistrant } from "@/lib/webinars/offer";
 import { recordDemoTap } from "@/lib/webinars/offerDemo";
@@ -55,6 +56,8 @@ export default function LiveContent({
 }) {
   const { locale, setLocale } = useLocale();
   const c = LIVE_COPY[locale];
+  // Credalti DIY offered to the public (the switch on /equipo/planes): only then is it named here.
+  const diy = useDiyOffered();
   const consent = CONSENT_TEXT[locale];
   const openStates = useOpenStates();
   const [step, setStep] = useState<Step>(fromClass ? "form" : "home");
@@ -246,7 +249,7 @@ export default function LiveContent({
               ))}
             </ol>
             <p className="px-1 text-[14px] leading-snug text-slate-600">{c.privacy}</p>
-            <p className="px-1 text-[14px] leading-snug text-slate-600">{c.charges}</p>
+            <p className="px-1 text-[14px] leading-snug text-slate-600">{diy ? c.withDiy.charges : c.charges}</p>
           </div>
         )}
 

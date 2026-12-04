@@ -112,6 +112,10 @@ export const LAUNCH_TEXT = defineText({
       not_audited: "Until TikTok's audit passes, posts are private.",
       demo_provider: "Everyone sees the sample report until IdentityIQ report access exists.",
       provider_set: "A report provider is set.",
+      diy_not_launched: "Not needed for launch while Credalti DIY is not offered to the public.",
+      diy_hidden: "Off: only Credalti Complete is offered. Credalti DIY is hidden from the public and clients.",
+      diy_offered: "On: Credalti DIY is offered to the public.",
+      diy_gate_missing: (what: string) => `Nobody can sign DIY yet. Missing: ${what}.`,
     },
     probeCodes: { ok: "working", refused: "the key was refused", unreachable: "the service could not be reached", off: "turned off", not_configured: "not set up", error: "an unexpected answer", cooldown: "checked less than a minute ago" },
     demoProbe: "In the demo nothing is checked. With the database, this asks the service one harmless question.",
@@ -167,7 +171,7 @@ export const LAUNCH_TEXT = defineText({
       ),
       diy_agreement_approved: item(
         "Credalti DIY agreement approved by the attorney",
-        "Only to offer Credalti DIY: it has its own agreement text. Nobody can sign DIY until this exact version is approved.",
+        "Not for launch: only Credalti Complete is sold while «Offer Credalti DIY to the public» is off. Once it is on, this is required: nobody can sign DIY until this exact version is approved.",
         "After the attorney approves it, set NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION to the DIY version shown on /acuerdo/copia.",
       ),
       statutes_verified: item(
@@ -490,6 +494,11 @@ export const LAUNCH_TEXT = defineText({
         "New clients are offered the default plan.",
         "In /equipo/planes, pick the default among the approved plans.",
       ),
+      diy_public: item(
+        "«Offer Credalti DIY to the public» (the switch)",
+        "Off at launch: the website, the signup and Alti show only Credalti Complete. Turned on, DIY appears everywhere at once, so the DIY agreement and an approved DIY plan become required.",
+        "Leave it off for launch. On announcement day: approve the DIY agreement and a DIY plan, then turn it on in /equipo/planes.",
+      ),
       fee_estimates: item(
         "Processing fee estimates",
         "Only for the dashboard's fee estimates; the defaults are used until set.",
@@ -620,6 +629,10 @@ export const LAUNCH_TEXT = defineText({
       not_audited: "Hasta que TikTok apruebe la auditoría, las publicaciones son privadas.",
       demo_provider: "Todos ven el reporte de ejemplo hasta que haya acceso a los reportes de IdentityIQ.",
       provider_set: "Hay un proveedor de reportes configurado.",
+      diy_not_launched: "No hace falta para el lanzamiento mientras Credalti DIY no se ofrezca al público.",
+      diy_hidden: "Apagado: solo se ofrece Credalti Complete. Credalti DIY está oculto para el público y los clientes.",
+      diy_offered: "Encendido: Credalti DIY se ofrece al público.",
+      diy_gate_missing: (what: string) => `Nadie puede firmar DIY todavía. Falta: ${what}.`,
     },
     probeCodes: { ok: "funciona", refused: "rechazó la clave", unreachable: "no se pudo conectar con el servicio", off: "apagado", not_configured: "sin configurar", error: "una respuesta inesperada", cooldown: "se revisó hace menos de un minuto" },
     demoProbe: "En la demo no se revisa nada. Con la base de datos, esto le hace al servicio una pregunta inofensiva.",
@@ -675,7 +688,7 @@ export const LAUNCH_TEXT = defineText({
       ),
       diy_agreement_approved: item(
         "Acuerdo de Credalti DIY aprobado por el abogado",
-        "Solo para ofrecer Credalti DIY: tiene su propio texto de acuerdo. Nadie puede firmar DIY hasta que se apruebe esta versión exacta.",
+        "No es para el lanzamiento: solo se vende Credalti Complete mientras «Ofrecer Credalti DIY al público» está apagado. Encendido, es obligatorio: nadie puede firmar DIY hasta que se apruebe esta versión exacta.",
         "Cuando el abogado lo apruebe, pon en NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION la versión DIY que muestra /acuerdo/copia.",
       ),
       statutes_verified: item(
@@ -997,6 +1010,11 @@ export const LAUNCH_TEXT = defineText({
         "Un plan predeterminado elegido",
         "A los clientes nuevos se les ofrece el plan predeterminado.",
         "En /equipo/planes, elige el predeterminado entre los planes aprobados.",
+      ),
+      diy_public: item(
+        "«Ofrecer Credalti DIY al público» (el interruptor)",
+        "Apagado en el lanzamiento: el sitio, el registro y Alti muestran solo Credalti Complete. Al encenderlo, DIY aparece en todas partes al momento, así que el acuerdo DIY y un plan DIY aprobado pasan a ser obligatorios.",
+        "Déjalo apagado para el lanzamiento. El día del anuncio: aprueba el acuerdo DIY y un plan DIY, y enciéndelo en /equipo/planes.",
       ),
       fee_estimates: item(
         "Estimados de comisiones del procesador",

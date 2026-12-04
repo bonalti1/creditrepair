@@ -8,12 +8,14 @@ import { startHref, videoForToken, type VideoPage } from "@/lib/live/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { isDemoMode } from "@/lib/supabase/config";
 import VideoView from "@/components/live/VideoView";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 
 // A person's private video (/v/<token>, docs/LIVE-FUNNEL.md): the video the
 // team recorded about the report they sent, and nothing else from it: no
 // report data on the page, only their first name. «Get started» opens the
 // signup with their invitation and the package they pick preselected
-// (option=complete|diy); «Chat with us» opens WhatsApp. The link expires after
+// (option=complete|diy; only Complete while Credalti DIY is not offered to the
+// public, src/lib/service/diyLaunch.ts); «Chat with us» opens WhatsApp. The link expires after
 // 14 days; it is never indexed (noindex, and /v/ is in robots' disallow list),
 // and link previews get a generic title with no name. The video itself is a
 // short-lived signed link to the private bucket.
@@ -53,6 +55,8 @@ export default async function VideoLinkPage({ params }: { params: Promise<{ toke
     const db = getAdminClient();
     page = db ? await videoForToken(db, token, now) : { state: "gone", locale: "en" };
   }
+  // While Credalti DIY is not offered to the public (the switch on /equipo/planes), the page carries only Complete's link.
+  if (page.state === "ok" && !(await diyOffered())) page = { ...page, startHref: { complete: page.startHref.complete, diy: page.startHref.complete } };
   return (
     <RequestLocaleProvider>
       <VideoView page={page} token={token} whatsapp={process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || null} />

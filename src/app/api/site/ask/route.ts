@@ -5,6 +5,7 @@ import { replyLanguage } from "@/lib/coach/language";
 import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import {
   answerBeforeModel,
   answerWithoutModel,
@@ -40,7 +41,7 @@ const bodySchema = z.object({
 });
 
 /** The system prompt: the same for everyone, so it is built once and cached by the API. */
-let SYSTEM: string | null = null;
+const SYSTEM: Record<string, string> = {};
 
 export async function POST(req: Request) {
   const limited = rateLimit(req, "site-ask", { limit: ASK_LIMITS.perIp, windowMs: ASK_LIMITS.windowMs });
@@ -71,11 +72,13 @@ export async function POST(req: Request) {
   };
 
   // Personal data, greetings and off-topic questions never reach a model.
-  const early = answerBeforeModel(question.content, locale);
+  // Credalti DIY is mentioned only while it is offered to the public (the switch, read per request).
+  const diy = await diyOffered();
+  const early = answerBeforeModel(question.content, locale, diy);
   if (early) return answer(early);
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return answer(answerWithoutModel(question.content, locale));
+  if (!apiKey) return answer(answerWithoutModel(question.content, locale, "no_key", diy));
 
   // Earlier turns that carried personal data are dropped, never forwarded.
   // (Earlier "assistant" turns come from the browser and could be forged; the
@@ -88,18 +91,18 @@ export async function POST(req: Request) {
   let text = "";
   try {
     const client = new Anthropic({ apiKey, timeout: 25_000, maxRetries: 1 });
-    SYSTEM ??= askSystemPrompt();
+    SYSTEM[String(diy)] ??= askSystemPrompt(diy);
     const params: Anthropic.MessageCreateParamsNonStreaming = {
       model: ASK_MODEL,
       max_tokens: 2_000,
       // The prompt and the library are identical for every visitor: cached.
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
+      system: [{ type: "text", text: SYSTEM[String(diy)]!, cache_control: { type: "ephemeral" } }],
       messages: turns,
     };
     // Effort: a short, factual chat answer needs little thinking. The installed
     // SDK (0.56) does not type output_config yet, so it is added untyped.
     const response = await client.messages.create({ ...params, output_config: { effort: "low" } } as Anthropic.MessageCreateParamsNonStreaming);
-    if ((response.stop_reason as string) === "refusal") return answer(answerWithoutModel(question.content, locale, "rejected"));
+    if ((response.stop_reason as string) === "refusal") return answer(answerWithoutModel(question.content, locale, "rejected", diy));
     text = response.content
       .filter((b): b is Anthropic.TextBlock => b.type === "text")
       .map((b) => b.text)
@@ -107,14 +110,14 @@ export async function POST(req: Request) {
       .trim();
   } catch (error) {
     await reportError(error, { where: "api/site/ask" });
-    return answer(answerWithoutModel(question.content, locale, "rejected"));
+    return answer(answerWithoutModel(question.content, locale, "rejected", diy));
   }
 
-  const problem = replyProblem(text);
+  const problem = replyProblem(text, { diy });
   if (problem === "off_topic") return answer(offTopicReply(locale));
   if (problem) {
     console.warn("Ask Alti reply replaced:", problem);
-    return answer(answerWithoutModel(question.content, locale, "rejected"));
+    return answer(answerWithoutModel(question.content, locale, "rejected", diy));
   }
   return answer({ reply: text, source: "model" });
 }

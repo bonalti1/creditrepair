@@ -6,6 +6,8 @@ import { agreementFromRow } from "@/lib/agreement/record";
 import { AGREEMENT_TABLE, loadAgreementRow, loadSigningState } from "@/lib/agreement/server";
 import { resolveTerms, withOption, withPlan } from "@/lib/agreement/terms";
 import { optionOfTerms } from "@/lib/service/options";
+import { offerableOption } from "@/lib/service/diyLaunch";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { loadClientOption } from "@/lib/service/server";
 import { offeredSnapshot } from "@/lib/billing/planStore";
 import { reportError } from "@/lib/observability/errors";
@@ -51,7 +53,8 @@ export async function POST(req: Request) {
   // The plan the client is offered is part of the text (the Texas statement prints its costs).
   // The option they chose decides which agreement (Credalti Complete or Credalti DIY, migration 0042).
   const choice = await loadClientOption(db, user.id);
-  const option = choice.chosen ?? choice.option;
+  // A DIY choice is a new offer: only while Credalti DIY is offered to the public (the switch); a client who signed DIY keeps it.
+  const option = offerableOption(choice.chosen ?? choice.option, await diyOffered(), choice.signed);
   const AGREEMENT_VERSION = agreementVersionFor(option);
   const terms = withOption(withPlan(resolveTerms(), await offeredSnapshot(db, user.id, option).catch(() => null)), option);
   // The client's state: opened by Credalti (migration 0030), and with its own agreement documents (stateDocuments.ts).

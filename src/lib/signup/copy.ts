@@ -31,7 +31,9 @@ export const SIGNUP_COPY = {
     progressAria: "Signup progress",
     choose: {
       title: "How would you like to start?",
-      lead: "Either way, Credalti Complete is charged each month right after your letters are mailed. Credalti DIY is a simple monthly subscription.",
+      lead: "Either way, Credalti Complete is charged each month right after your letters are mailed, never before the work.",
+      /** Once Credalti DIY is offered to the public (src/lib/service/diyLaunch.ts). */
+      leadWithDiy: "Either way, Credalti Complete is charged each month right after your letters are mailed. Credalti DIY is a simple monthly subscription.",
       alti: `Sign up now with ${A}`,
       altiSub: `About 10 minutes, in a chat. ${A} is an AI assistant, not a person.`,
       person: "Talk to a person first",
@@ -93,7 +95,8 @@ export const SIGNUP_COPY = {
       optionPreset: (name: string) => `You picked ${name} on your link, so it's marked below. Tap it to continue, or choose the other one: it's your choice.`,
       optionAsk: "What is the difference between Credalti Complete and Credalti DIY?",
       optionAskButton: "Ask Alti about the difference",
-      planRule: "With Credalti Complete, nothing is charged before the work it pays for. Credalti DIY is a simple monthly subscription. Your plan is written in the agreement, so you read it before you sign.",
+      planRule: "With Credalti Complete, nothing is charged before the work it pays for. Your plan is written in the agreement, so you read it before you sign.",
+      planRuleWithDiy: "With Credalti Complete, nothing is charged before the work it pays for. Credalti DIY is a simple monthly subscription. Your plan is written in the agreement, so you read it before you sign.",
       disclosuresIntro: "Before the contract, the law asks that you read your rights, as their own document. Take your time.",
       questionPrompt: "Of course. What would you like to ask? I'll answer here, then we go back to the same spot.",
       backToSheet: "Whenever you're ready, we go back to where you were.",
@@ -153,7 +156,9 @@ export const SIGNUP_COPY = {
     progressAria: "Avance del registro",
     choose: {
       title: "¿Cómo quieres empezar?",
-      lead: "De cualquier forma, Credalti Complete se cobra cada mes justo después de enviar tus cartas. Credalti DIY es una suscripción mensual sencilla.",
+      lead: "De cualquier forma, Credalti Complete se cobra cada mes justo después de enviar tus cartas, nunca antes del trabajo.",
+      /** Once Credalti DIY is offered to the public (src/lib/service/diyLaunch.ts). */
+      leadWithDiy: "De cualquier forma, Credalti Complete se cobra cada mes justo después de enviar tus cartas. Credalti DIY es una suscripción mensual sencilla.",
       alti: `Regístrate ahora con ${A}`,
       altiSub: `Unos 10 minutos, en un chat. ${A} es un asistente con IA, no una persona.`,
       person: "Hablar primero con una persona",
@@ -215,7 +220,8 @@ export const SIGNUP_COPY = {
       optionPreset: (name: string) => `Elegiste ${name} en tu enlace, así que está marcada abajo. Tócala para seguir, o elige la otra: la decisión es tuya.`,
       optionAsk: "¿Qué diferencia hay entre Credalti Complete y Credalti DIY?",
       optionAskButton: "Preguntarle a Alti la diferencia",
-      planRule: "Con Credalti Complete, nada se cobra antes del trabajo que paga. Credalti DIY es una suscripción mensual sencilla. Tu plan está escrito en el acuerdo, así lo lees antes de firmar.",
+      planRule: "Con Credalti Complete, nada se cobra antes del trabajo que paga. Tu plan está escrito en el acuerdo, así lo lees antes de firmar.",
+      planRuleWithDiy: "Con Credalti Complete, nada se cobra antes del trabajo que paga. Credalti DIY es una suscripción mensual sencilla. Tu plan está escrito en el acuerdo, así lo lees antes de firmar.",
       disclosuresIntro: "Antes del contrato, la ley pide que leas tus derechos, como un documento aparte. Tómate tu tiempo.",
       questionPrompt: "Claro. ¿Qué quieres preguntar? Te respondo aquí y luego volvemos al mismo lugar.",
       backToSheet: "Cuando quieras, volvemos a donde estabas.",
@@ -290,7 +296,7 @@ export const stateName = (code: string | null) => (code ? (stateLaw(code)?.name 
  * language switch and survives a reload). The question on screen now is the
  * last Alti line; the widget to answer it is drawn under it.
  */
-export function transcript(p: SignupProgress, locale: L, extra: { demo: boolean; monitoring: { provider: string | null; price: string } }): ChatLine[] {
+export function transcript(p: SignupProgress, locale: L, extra: { demo: boolean; monitoring: { provider: string | null; price: string }; /** Credalti DIY is offered to the public: the option step is in the chat. */ diy?: boolean }): ChatLine[] {
   const c = SIGNUP_COPY[locale];
   const a = p.answers;
   const out: ChatLine[] = [];
@@ -330,14 +336,20 @@ export function transcript(p: SignupProgress, locale: L, extra: { demo: boolean;
   alti("identity-after", p.identity === "done" ? c.alti.identityDone : c.alti.identityLater);
   if (!p.reportSeen) return out;
   out.push(...reportLines(p, locale, extra.monitoring));
-  alti("option", c.alti.optionIntro);
-  alti("option-calm", c.alti.optionNoRush);
-  if (!p.option) {
-    if (p.presetOption) alti("option-preset", c.alti.optionPreset(OPTION_NAME[p.presetOption][locale]));
+  // The choice between the two options, only while Credalti DIY is offered to the public
+  // (src/lib/service/diyLaunch.ts). Otherwise the chat goes straight to Credalti Complete's plan.
+  if (extra.diy) {
+    alti("option", c.alti.optionIntro);
+    alti("option-calm", c.alti.optionNoRush);
+    if (!p.option) {
+      if (p.presetOption) alti("option-preset", c.alti.optionPreset(OPTION_NAME[p.presetOption][locale]));
+      return out;
+    }
+    you("a-option", OPTION_NAME[p.option][locale]);
+    alti("option-chosen", c.alti.optionChosen(OPTION_NAME[p.option][locale]));
+  } else if (!p.option) {
     return out;
   }
-  you("a-option", OPTION_NAME[p.option][locale]);
-  alti("option-chosen", c.alti.optionChosen(OPTION_NAME[p.option][locale]));
   alti("signup", c.alti.signupIntro);
   if (!p.planSeen) return out;
   alti("disclosures", c.alti.disclosuresIntro);
@@ -367,17 +379,21 @@ export function stepNames(locale: L): string[] {
   return Object.values(STEP_LABELS[locale]);
 }
 
-/** Every line the chat can show, for the copy checks (with sample values filled in). */
-export function allSignupLines(locale: L): string[] {
+/** The lines shown only while Credalti DIY is offered to the public (the option step and its words). */
+const DIY_ONLY_KEYS = new Set(["leadWithDiy", "planRuleWithDiy", "optionIntro", "optionNoRush", "optionChosen", "optionPreset", "optionAsk", "optionAskButton"]);
+
+/** Every line the chat can show, for the copy checks (with sample values filled in). With `diy: false` (the default), as the public sees it at launch. */
+export function allSignupLines(locale: L, { diy = false }: { diy?: boolean } = {}): string[] {
   const lines: string[] = [];
-  const walk = (v: unknown) => {
+  const walk = (v: unknown, key = "") => {
+    if (!diy && DIY_ONLY_KEYS.has(key)) return;
     if (typeof v === "string") lines.push(v);
     else if (typeof v === "function") {
       const fn = v as (...args: unknown[]) => unknown;
       const out = fn.length >= 2 ? fn("Rosa", "December 2") : fn.length === 1 ? fn("Texas") : fn();
       walk(out);
-    } else if (Array.isArray(v)) v.forEach(walk);
-    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+    } else if (Array.isArray(v)) v.forEach((x) => walk(x));
+    else if (v && typeof v === "object") Object.entries(v).forEach(([k, x]) => walk(x, k));
   };
   walk(SIGNUP_COPY[locale]);
   lines.push(aiByline(locale), ...stepNames(locale));

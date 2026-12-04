@@ -4,7 +4,8 @@ import SiteShell from "@/components/site/SiteShell";
 import { IncludedGrid } from "@/components/site/sections";
 import { CheckList, Container, CtaGroup, Lead, PageHero, SectionTitle } from "@/components/site/ui";
 import { requestLocale } from "@/lib/i18n/server";
-import { SITE_COPY } from "@/lib/site/copy";
+import { siteCopy } from "@/lib/site/copy";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { publicPlans } from "@/lib/site/plans";
 import { payEvents } from "@/lib/site/payTimeline";
 import { PayTimeline } from "@/components/site/islands";
@@ -18,16 +19,16 @@ import OptionsSection from "@/components/site/OptionsSection";
 // the copy; any amount on this page comes from an approved plan.
 
 export async function generateMetadata() {
-  return siteMetadata("pricing", (await requestLocale()).locale);
+  return siteMetadata("pricing", (await requestLocale()).locale, undefined, await diyOffered());
 }
 
 const RULE_ICONS: IconName[] = ["mail", "close", "calc", "clock", "team"];
 
 export default async function Pricing() {
-  const { locale } = await requestLocale();
-  const c = SITE_COPY[locale];
+  const [{ locale }, diy] = await Promise.all([requestLocale(), diyOffered()]);
+  const c = siteCopy(locale, diy);
   const p = c.pricing;
-  const plans = await publicPlans(locale);
+  const plans = await publicPlans(locale, diy);
   // "When would I pay?": the rule for every plan, and each offered plan's own amounts (payTimeline.ts).
   const timelines = [
     ...plans.map((plan) => ({ id: plan.id, name: plan.name, events: payEvents(plan.timeline) })),
@@ -40,7 +41,7 @@ export default async function Pricing() {
         <PageHero eyebrow={p.eyebrow} title={p.title} lead={p.lead} figure={<CharacterFigure character="assistant" pose="thumbsUp" height={250} decorative />} />
 
         {/* The two options side by side: Credalti Complete and Credalti DIY (docs/SERVICE-OPTIONS.md). */}
-        <OptionsSection locale={locale} />
+        <OptionsSection locale={locale} diy={diy} />
 
         {/* Plans, or how they are explained */}
         <section aria-labelledby="plans" className="py-14 sm:py-20">
@@ -67,7 +68,7 @@ export default async function Pricing() {
                   <p className="mt-3 text-[17px] leading-relaxed text-blue-100">{p.noPlansSub}</p>
                 </div>
                 <div className="shrink-0">
-                  <CtaGroup locale={locale} secondary={false} />
+                  <CtaGroup locale={locale} diy={diy} secondary={false} />
                 </div>
               </div>
             )}

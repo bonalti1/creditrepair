@@ -104,9 +104,11 @@ describe("signup chat: the five steps and the saved progress", () => {
   });
 
   it("ask one thing at a time, in order, and the bar follows", () => {
-    const questions = walk().map(currentQuestion);
-    // The option (Credalti Complete or Credalti DIY) is chosen after the report and before the plan.
+    // Credalti DIY offered to the public: the option (Credalti Complete or Credalti DIY) is chosen after the report and before the plan.
+    const questions = walk().map((p) => currentQuestion(p, true));
     expect(questions).toEqual(["choose", "firstName", "goal", "state", "lastName", "idType", "email", "phone", "identity", "report", "option", "plan", "agreement", "done"]);
+    // Not offered (the launch): no choice to make, straight from the report to Credalti Complete's plan.
+    expect(walk().map((p) => currentQuestion({ ...p, option: null }))).toEqual(["choose", "firstName", "goal", "state", "lastName", "idType", "email", "phone", "identity", "report", "plan", "plan", "agreement", "done"]);
     const stages = questions.map(stageOf);
     expect(stages).toEqual(["start", "start", "start", "start", "info", "info", "info", "info", "identity", "report", "signup", "signup", "signup", "done"]);
     // Never backwards.

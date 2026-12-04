@@ -366,11 +366,13 @@ describe("webinars: attendance from Zoom's CSV", () => {
 
 describe("webinars: the scripts", () => {
   const vars: ScriptVars = { keyword: "CREDIT", signupLink: "https://credalti.com/registro", pageLink: "https://credalti.com/webinar/x", whatsapp: "+1 713 555 0100", prices: { complete: PRICE_PLACEHOLDER, diy: PRICE_PLACEHOLDER } };
+  const varsOff = vars;
 
   for (const locale of ["en", "es"] as const) {
     it(`${locale}: every line passes the claim rules; nothing free; no pressure; the person decides`, () => {
-      const lines = allScriptLines(locale, vars);
-      expect(lines.length).toBeGreaterThan(30);
+      // Both states of «Offer Credalti DIY to the public».
+      const lines = [...allScriptLines(locale, vars), ...allScriptLines(locale, { ...vars, diy: true })];
+      expect(lines.length).toBeGreaterThan(60);
       for (const line of lines) {
         expect(checkClaimGuardrails(line, "full_service"), line).toEqual([]);
         expect(checkMarketingCopy(line, "full_service"), line).toEqual([]);
@@ -381,7 +383,18 @@ describe("webinars: the scripts", () => {
     });
   }
 
+  it("while Credalti DIY is not offered to the public, the scripts present Complete alone and never name DIY", () => {
+    for (const locale of ["en", "es"] as const) {
+      const lines = allScriptLines(locale, vars);
+      for (const line of lines) expect(line, line).not.toMatch(/\bDIY\b|hazlo t[uú]|do it yourself|faster path|más rápido|either package|dos paquetes|two packages/i);
+    }
+    const cta2 = runOfShow(vars).find((s) => s.cta === 2)!;
+    expect(cta2.host.en).toContain("Credalti Complete");
+    expect(cta2.host.en).toContain("You're charged each month right after your letters are mailed, never before the work.");
+  });
+
   it("the two-package pitch: Complete first, then DIY, the switch, no honest promise, monitoring apart, the charge rule true for both", () => {
+    const vars = { ...varsOff, diy: true };
     const cta2 = runOfShow(vars).find((s) => s.cta === 2)!;
     const en = cta2.host.en;
     expect(en.indexOf("Credalti Complete")).toBeLessThan(en.indexOf("Credalti DIY"));

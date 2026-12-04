@@ -3,13 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { VIDEO_COPY } from "@/lib/live/copy";
 import { recordDemoVideoEvent } from "@/lib/live/data";
-import { PACKAGE_TEXT, type PackageKey } from "@/lib/live/packages";
+import { offeredPackages, PACKAGE_TEXT } from "@/lib/live/packages";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import type { VideoPage } from "@/lib/live/server";
 import Icon from "@/components/Icon";
 import Logo from "@/components/Logo";
 
 // The private video page's screen (docs/LIVE-FUNNEL.md). Only the video, the
-// two packages to start with (Complete first) and «Chat with us». What the
+// packages to start with and «Chat with us»: Credalti Complete alone while
+// Credalti DIY is not offered to the public (src/lib/service/diyLaunch.ts);
+// both, Complete first, once it is. What the
 // person does is counted (opened, watched, «Get started», chat) by
 // /api/live/v, from this browser only, so a link preview does not count as
 // opened. In the person's language, with a switch.
@@ -29,6 +32,8 @@ function track(token: string, event: "opened" | "watched" | "started" | "chat", 
 export default function VideoView({ page, token, whatsapp }: { page: VideoPage; token: string; whatsapp: string | null }) {
   const [locale, setLocale] = useState<"en" | "es">(page.locale);
   const c = VIDEO_COPY[locale];
+  const diy = useDiyOffered();
+  const packages = offeredPackages(diy);
   const watched = useRef(false);
   const [failed, setFailed] = useState(false);
   const ok = page.state === "ok";
@@ -97,10 +102,10 @@ export default function VideoView({ page, token, whatsapp }: { page: VideoPage; 
 
             <section className="mt-6" aria-labelledby="choose">
               <h2 id="choose" className="font-display text-[20px] font-semibold text-blue-800">
-                {c.choose}
+                {diy ? c.withDiy.choose : c.choose}
               </h2>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                {(["complete", "diy"] as PackageKey[]).map((key) => {
+              <div className={`mt-3 grid gap-3 ${packages.length > 1 ? "sm:grid-cols-2" : ""}`}>
+                {packages.map((key) => {
                   const p = PACKAGE_TEXT[locale][key];
                   return (
                     <div key={key} className={`flex flex-col rounded-2xl p-4 ${key === "complete" ? "bg-blue-900 text-white" : "card"}`} data-package={key}>
@@ -120,8 +125,8 @@ export default function VideoView({ page, token, whatsapp }: { page: VideoPage; 
                   );
                 })}
               </div>
-              <p className="mt-3 text-[14px] leading-snug text-slate-600">{c.upgrade}</p>
-              <p className="mt-1 text-[14px] leading-snug text-slate-600">{c.charges}</p>
+              {diy && <p className="mt-3 text-[14px] leading-snug text-slate-600">{c.withDiy.upgrade}</p>}
+              <p className="mt-1 text-[14px] leading-snug text-slate-600">{diy ? c.withDiy.charges : c.charges}</p>
             </section>
           </>
         ) : (

@@ -136,7 +136,7 @@ export const ALTI_HELP_TEXT = defineText({
       },
       diy_guide: {
         title: "Guide Credalti DIY clients",
-        desc: "For a DIY client I prepare the letters from the approved templates, with only what they marked as inaccurate, and say when the next round is due. If letters wait 14 days unmailed, sales gets a gentle follow-up. Questions come to the team.",
+        desc: "For a DIY client I prepare the letters from the approved templates, with only what they marked as inaccurate, and say when the next round is due. If letters wait 14 days unmailed, sales gets a gentle follow-up. Questions come to the team. Until an administrator turns on “Offer Credalti DIY to the public” (Plans), I never mention DIY to the public or to Complete clients.",
       },
     },
     searchLabel: "Search the team's playbook",
@@ -217,7 +217,7 @@ export const ALTI_HELP_TEXT = defineText({
       },
       diy_guide: {
         title: "Guiar a los clientes de Credalti DIY",
-        desc: "Para un cliente DIY preparo las cartas con los modelos aprobados, solo con lo que marcó como inexacto, y le digo cuándo toca la siguiente ronda. Si las cartas esperan 14 días sin enviarse, ventas recibe un seguimiento amable. Las preguntas llegan al equipo.",
+        desc: "Para un cliente DIY preparo las cartas con los modelos aprobados, solo con lo que marcó como inexacto, y le digo cuándo toca la siguiente ronda. Si las cartas esperan 14 días sin enviarse, ventas recibe un seguimiento amable. Las preguntas llegan al equipo. Hasta que un administrador encienda «Ofrecer Credalti DIY al público» (Planes), nunca menciono DIY al público ni a los clientes de Complete.",
       },
     },
     searchLabel: "Buscar en la guía del equipo",
