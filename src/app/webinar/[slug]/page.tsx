@@ -122,7 +122,18 @@ export default async function WebinarPage({ params }: { params: Promise<{ slug: 
         {(phase === "live" || phase === "ended" || phase === "cancelled") && (
           <section className="border-b border-slate-200 bg-white py-8" aria-live="polite">
             <Container narrow>
-              {phase === "live" && (
+              {phase === "live" && webinar.liveRoom && (
+                <div data-testid="webinar-live-room">
+                  <p className="flex items-center gap-2 font-display text-[22px] font-bold text-red-700">
+                    <span className="h-3 w-3 animate-pulse rounded-full bg-red-600 motion-reduce:animate-none" aria-hidden="true" />
+                    {c.liveNow}
+                  </p>
+                  <Link href={`/webinar/${webinar.slug}/sala`} className="pressable mt-3 inline-flex h-12 items-center rounded-full bg-amber-400 px-6 text-[16px] font-semibold text-blue-900 hover:bg-amber-500">
+                    {locale === "es" ? "Entrar a la clase" : "Enter the class"}
+                  </Link>
+                </div>
+              )}
+              {phase === "live" && !webinar.liveRoom && (
                 <div data-testid="webinar-live">
                   <p className="flex items-center gap-2 font-display text-[22px] font-bold text-red-700">
                     <span className="h-3 w-3 animate-pulse rounded-full bg-red-600 motion-reduce:animate-none" aria-hidden="true" />
@@ -175,7 +186,7 @@ export default async function WebinarPage({ params }: { params: Promise<{ slug: 
             {/* Phone first: the form comes right under the hero on a phone, beside what we cover on a laptop. */}
             <div className="order-first lg:order-none">
               {phase === "upcoming" || phase === "live" ? (
-                <WebinarRegistration slug={webinar.slug} locale={locale} when={webinarWhen(webinar.startsAt, locale)} durationMinutes={webinar.durationMinutes} demo={demo} />
+                <WebinarRegistration slug={webinar.slug} locale={locale} when={webinarWhen(webinar.startsAt, locale)} durationMinutes={webinar.durationMinutes} demo={demo} liveRoom={webinar.liveRoom} />
               ) : (
                 <p className="rounded-3xl border border-slate-200 bg-white p-6 text-[16px] text-slate-700">{phase === "cancelled" ? c.cancelled : c.ended}</p>
               )}

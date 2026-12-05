@@ -27,9 +27,9 @@ export function slugify(text: string): string {
 }
 
 function initial(w: Webinar | null): WebinarInputForm {
-  if (!w) return { id: null, slug: "", titleEn: "", titleEs: "", host: "", day: "", time: "19:00", durationMinutes: 45, language: "es", topic: "", campaignTag: null, keyword: "CREDIT", links: {}, replayUrl: null, campaignId: null };
+  if (!w) return { id: null, slug: "", titleEn: "", titleEs: "", host: "", day: "", time: "19:00", durationMinutes: 60, language: "es", topic: "", campaignTag: null, keyword: "CREDIT", links: {}, replayUrl: null, campaignId: null, liveRoom: true };
   const { day, time } = isoToTexas(w.startsAt);
-  return { id: w.id, slug: w.slug, titleEn: w.title.en, titleEs: w.title.es, host: w.host, day, time, durationMinutes: w.durationMinutes, language: w.language, topic: w.topic, campaignTag: w.campaignTag, keyword: w.keyword, links: { ...w.links }, replayUrl: w.replayUrl, campaignId: w.campaignId };
+  return { id: w.id, slug: w.slug, titleEn: w.title.en, titleEs: w.title.es, host: w.host, day, time, durationMinutes: w.durationMinutes, language: w.language, topic: w.topic, campaignTag: w.campaignTag, keyword: w.keyword, links: { ...w.links }, replayUrl: w.replayUrl, campaignId: w.campaignId, liveRoom: w.liveRoom };
 }
 
 export default function WebinarForm({ data, webinar, campaigns, onSaved, onCancel }: { data: WebinarsData; webinar: Webinar | null; campaigns: Array<{ id: string; name: string }>; onSaved: (w: Webinar) => void; onCancel: () => void }) {
@@ -116,6 +116,15 @@ export default function WebinarForm({ data, webinar, campaigns, onSaved, onCance
             </select>
           </Labeled>
         </div>
+        <label className="flex min-h-11 items-start gap-3 md:col-span-2">
+          <input type="checkbox" className="mt-1 h-5 w-5" checked={form.liveRoom} disabled={locked} onChange={(e) => set({ liveRoom: e.target.checked })} data-testid="live-room" />
+          <span className="text-[14px] text-slate-700">
+            {t(
+              "En la sala de Credalti: un solo enlace (/webinar/…/sala). Para entrar, la persona escribe su nombre y su teléfono.",
+              "In Credalti's room: one link (/webinar/…/sala). To enter, the person types their first name and phone.",
+            )}
+          </span>
+        </label>
         <Labeled label={t("Tema (público)", "Topic (public)")} className="md:col-span-2">
           <input className={FIELD} value={form.topic} maxLength={300} onChange={(e) => set({ topic: e.target.value })} />
         </Labeled>

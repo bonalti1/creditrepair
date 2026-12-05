@@ -19,6 +19,7 @@ import { siteUrl } from "../site/routes";
 import { loadStaffClients } from "../staff/load";
 import { leadFromWebinar, leadTags, liveFunnelSource, type FunnelLead, type VideoEvents } from "./live";
 import { REMINDERS_CONSENT } from "./publicCopy";
+import { consentHash, TEXT_CONSENT } from "./room/door";
 import type { CleanRegistration } from "./register";
 import { planReminder, type PlannedReminder } from "./reminders";
 import { TEXAS_TZ } from "./time";
@@ -88,6 +89,7 @@ export function webinarFromRow(r: Row): Webinar {
     campaignId: str(r.campaign_id),
     createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
     createdBy: String(r.created_by_name ?? ""),
+    liveRoom: r.live_room === true,
   };
 }
 
@@ -107,10 +109,11 @@ export function registrationFromRow(r: Row): Registration {
     timeline: (["now", "months_3", "months_6", "months_12", "learning"] as const).find((t) => t === r.timeline) ?? "learning",
     question: str(r.question),
     remindersConsent: r.reminders_consent === true,
+    textConsent: r.text_consent === true,
     optedOutAt: iso(r.reminders_opted_out_at),
     attended: r.attended === true,
     attendedMinutes: r.attended_minutes === null || r.attended_minutes === undefined ? null : num(r.attended_minutes),
-    attendanceSource: r.attendance_source === "zoom_csv" || r.attendance_source === "manual" ? r.attendance_source : null,
+    attendanceSource: r.attendance_source === "zoom_csv" || r.attendance_source === "manual" || r.attendance_source === "room" ? r.attendance_source : null,
     createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
     attribution,
   };
@@ -187,6 +190,7 @@ export interface WebinarInput {
   links: Partial<Record<WebinarPlatform, string | null>>;
   replayUrl: string | null;
   campaignId: string | null;
+  liveRoom?: boolean;
 }
 
 function webinarRow(input: WebinarInput): Row {
@@ -203,6 +207,7 @@ function webinarRow(input: WebinarInput): Row {
     keyword: input.keyword.toUpperCase(),
     replay_url: input.replayUrl,
     campaign_id: input.campaignId,
+    live_room: input.liveRoom ?? false,
   };
   for (const p of PLATFORMS) row[`${p}_url`] = input.links[p] ?? null;
   return row;
@@ -250,6 +255,8 @@ export type RegisterResult = { ok: true; already: boolean; registrationId: strin
 /** One registration per phone per webinar: a second one with the same number answers "already registered". */
 export async function registerForWebinar(db: SupabaseClient, webinar: Webinar, clean: CleanRegistration, meta: { ip: string | null; userAgent: string | null }, now: Date = new Date()): Promise<RegisterResult> {
   if (webinar.status !== "published" || Date.parse(webinar.startsAt) + webinar.durationMinutes * 60_000 <= now.getTime()) return { ok: false, code: "closed" };
+  // The text box is offered only for a class in Credalti's own room (its texts carry the room's link).
+  clean = { ...clean, textConsent: clean.textConsent && webinar.liveRoom };
   const { data, error } = await db
     .from("webinar_registrations")
     .insert({
@@ -267,8 +274,11 @@ export async function registerForWebinar(db: SupabaseClient, webinar: Webinar, c
       reminders_consent: clean.remindersConsent,
       consent_version: clean.remindersConsent ? REMINDERS_CONSENT.version : null,
       consent_text_hash: clean.remindersConsent ? remindersConsentHash(clean.locale) : null,
-      consent_ip: clean.remindersConsent ? (meta.ip?.slice(0, 64) ?? null) : null,
-      consent_user_agent: clean.remindersConsent ? (meta.userAgent?.slice(0, 300) ?? null) : null,
+      consent_ip: clean.remindersConsent || clean.textConsent ? (meta.ip?.slice(0, 64) ?? null) : null,
+      consent_user_agent: clean.remindersConsent || clean.textConsent ? (meta.userAgent?.slice(0, 300) ?? null) : null,
+      text_consent: clean.textConsent,
+      text_consent_version: clean.textConsent ? TEXT_CONSENT.version : null,
+      text_consent_hash: clean.textConsent ? consentHash(TEXT_CONSENT, clean.locale) : null,
       attribution: clean.attribution ?? {},
     })
     .select("id")

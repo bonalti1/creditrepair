@@ -11,7 +11,7 @@ import { reminderWindow } from "../reminders";
 //
 //   - about the class they registered for, nothing else (no offers, no
 //     results: carriers filter credit-repair texts);
-//   - confirmation (with the personal link), 1 day, 1 hour, "we're live", the replay;
+//   - confirmation (with the class's link), 1 day, 1 hour, "we're live", the replay;
 //   - never in quiet hours (9 p.m. to 8 a.m. Texas time); a reminder whose
 //     window closes while it waits is dropped, never sent late;
 //   - never after STOP (parseOptKeyword in ../../autopilot/optout.ts), each
@@ -34,7 +34,7 @@ export interface TextContext {
   optedOut: boolean;
   /** Text reminders already written for this registration. */
   written: ReadonlySet<TextKind>;
-  /** The personal join link (step 1). */
+  /** The class's one link with this registrant's pass (room/door.ts roomUrl): the door shows "Continue as Rosa (•••• 0142)", never the phone. */
   personalLink: string;
 }
 
@@ -69,14 +69,14 @@ export function textBody(kind: TextKind, webinar: Pick<Webinar, "title" | "start
   const name = firstName.trim().split(/\s+/)[0] ?? "";
   const b = BRAND.name;
   const en: Record<TextKind, string> = {
-    confirmation: `${b}: Hi ${name}, you're registered for "${title}", ${when}. Your personal link: ${link}`,
+    confirmation: `${b}: Hi ${name}, you're registered for "${title}", ${when}. Your link: ${link}`,
     day: `${b}: ${name}, your live class "${title}" is tomorrow, ${when}. Your link: ${link}`,
     hour: `${b}: ${name}, "${title}" starts in 1 hour. Turn on sound and join here: ${link}`,
     live: `${b}: We're live now: "${title}". Join here: ${link}`,
     replay: `${b}: Thanks for registering for "${title}". The slides and the guide are here: ${link}`,
   };
   const es: Record<TextKind, string> = {
-    confirmation: `${b}: Hola ${name}, ya estás registrado(a) en «${title}», ${when}. Tu enlace personal: ${link}`,
+    confirmation: `${b}: Hola ${name}, ya estás registrado(a) en «${title}», ${when}. Tu enlace: ${link}`,
     day: `${b}: ${name}, tu clase en vivo «${title}» es mañana, ${when}. Tu enlace: ${link}`,
     hour: `${b}: ${name}, «${title}» empieza en 1 hora. Activa el sonido y entra aquí: ${link}`,
     live: `${b}: Estamos en vivo: «${title}». Entra aquí: ${link}`,

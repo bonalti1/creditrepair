@@ -1,6 +1,6 @@
 # Credalti Live Classes: plan (draft for the owner's approval)
 
-Status: **Approved by the owner on 2026-12-05 to build, step by step. Step 0 Level A is done: see `docs/WEBINAR-STEP0.md`. Each next step still needs the owner's OK.**
+Status: **Approved by the owner on 2026-12-05 to build, step by step. Step 0 Level A is done: see `docs/WEBINAR-STEP0.md`. Step 1 Level A is done: see `docs/WEBINAR-STEP1.md`. Each next step still needs the owner's OK.**
 Date: 2026-12-05. Modelled on STB Live's `docs/product/WEBINAR-PLAN.md` (branch `feature/phase-01-mvp`).
 
 **Mockups (clickable):** https://claude.ai/artifact/P1f8ZnW7BnCx8W7YvJWmTN (private to the owner until shared).
@@ -53,7 +53,7 @@ keyword or a tap into a report upload and a personal video review.
 | Missing | Today instead |
 |---|---|
 | Our own video stage (hosts on camera, attendees watching, "bring on stage") | Links to Zoom and social platforms |
-| A personal join link and a countdown lobby with "Turn on sound" | The class page shows platform buttons |
+| One link per class, a door (first name and phone) and a countdown lobby with "Turn on sound" | The class page shows platform buttons |
 | Q&A with upvotes, moderated chat, polls, reactions inside our page | The platforms' own chats; the moderator pastes messages |
 | A filter that holds personal details (account numbers, SSNs) before anyone sees them | Only the registration question is checked (`containsTaxpayerNumber` in `register.ts`) |
 | A next-step card the host pushes to every screen | The host says it; the moderator pins a link |
@@ -151,39 +151,42 @@ phones through the chosen sender arrives and is not filtered.
 **Level C, real devices:** one internal rehearsal with the real team on real phones (an iPhone and an Android)
 and computers, using the real slides, before any customer is invited.
 
-## 5. Step 1: registration, personal link and lobby
+## 5. Step 1: one link, the door, and the lobby
 
-Mostly built. Changes:
-- A **"Credalti Live" platform** beside Zoom and the others: when chosen, the class runs in our own room.
-- A **personal join link** per registrant: a random token, stored only as a hash on `webinar_registrations`
-  (new nullable column, new migration). The reminders' link becomes the personal link for that class.
-- **Countdown lobby** `/webinar/<slug>/sala#<token>` (Spanish routes, as the rest of the site): opens 30 minutes
-  before; countdown; "while you wait" questions; the warning not to post personal details; **"Turn on sound and
-  wait here"**; moves itself into the class at the start.
-- **Text reminders for registrants who ask for them.** The form gets a second box, unticked, apart from the
-  WhatsApp/email box: "Text me reminders about this class". Its exact words, a version and a hash are stored
-  with the registration, as for the existing consent. Texts go only to people who ticked it, only about the
-  class they registered for (confirmation with the personal link, 1 day, 1 hour, "we're live", the replay),
-  inside the existing quiet hours, opt-out (STOP) and dedupe rules. No text to anyone who did not fill out the
-  form. What changes in the code: the `sms` channel is refused today by the database
-  (`0044_webinars.sql`, `0015_autopilot.sql`) and by `src/lib/autopilot/channels.ts`; a new migration allows
-  `sms` for webinar reminders only, and the other automatic messages stay WhatsApp and email. Two ways to send
-  (D-13): **(a) HighLevel** (recommended: Credalti already has a HighLevel sub-account, and STB Live sends its
-  texts the same way; the app writes the personal link and a "text reminders: yes" tag to the contact through
-  the existing outbox and a HighLevel workflow sends; the phone number is already in HighLevel for leads, and no
-credit data goes with it), or **(b)** a text provider called by the app. Carriers
-  require a registered business texting number (A2P 10DLC) either way, and `docs/HIGHLEVEL.md` warns that
-  carriers filter credit-repair texts: keep the texts about the class only, never offers or results, and test
-  delivery in step 0 Level B.
-- **Add to calendar** (.ics built in the browser, nothing stored), and when the person chose no messages, the
-  thank-you page says the link is on that page only.
-- The default length becomes 60 minutes for Credalti Live classes.
-- A forwarded link: the first browser to open it at the start keeps it; a second one sees "This link is already
-  in use" and can ask for it again through the registered WhatsApp or email.
+**Changed by the owner on 2026-12-05:** no personal links. Each class has **one link** that anyone can be sent,
+`/webinar/<slug>/sala`; to enter, a person types a **first name and a phone number**. Built at Level A: see
+`docs/WEBINAR-STEP1.md`.
 
-Tests: unit (token hashing, lobby timing across a daylight-saving change), database (the migration, row level
-security, one registration per phone still), e2e in demo mode on desktop and phone sizes (register → thank-you
-→ lobby → class).
+- **"In Credalti's room"** is a switch on the class (`webinars.live_room`, migration 0045), on by default for a
+  new class, with **60 minutes** as the new default length. The class page shows "Enter the class" while live.
+- **The door** (`src/lib/webinars/room/door.ts`). First name (letters only) and a US phone. The phone is how they
+  get in and how we know whether they registered; it is **not** a consent to messages. No code is texted to
+  check the number. One row per phone per class (`webinar_room_entries`): a phone that matches the class's
+  registration means **registered and came** (the registration is marked attended, source "room"); any other
+  phone is a **walk-in** for the team. Rejoining counts the entries; nothing is ever deleted.
+- **Follow-ups only with their own box.** The door has a separate, unticked box: "Send me the slides and
+  follow-ups about this class by WhatsApp (up to 3 messages)". Its version and the hash of its words are stored,
+  as for the registration's consent. WhatsApp only: follow-ups are never texted.
+- **Registrants don't retype.** A registrant's reminders carry the class's one link plus a signed pass (`?r=`)
+  that names the registration, never the phone. The door then shows **"Continue as Rosa (•••• 0142)"** and
+  "Not you?", so a forwarded reminder never shows a stranger the number: they type their own.
+- **The device remembers them** for a rejoin (a signed, http-only cookie sent only to that class's room, kept a
+  day past the class).
+- **Countdown lobby:** the door opens 30 minutes before; before that, a countdown and "Add to calendar" (an .ics
+  with the one link and nothing personal). Inside: "Welcome, Rosa", the countdown, "keep this page open and turn
+  your sound on". At the start it shows "The class has started"; the video arrives in step 2.
+- **Text reminders for registrants who ask for them.** The registration form of a live-room class gets a second
+  box, unticked, apart from the WhatsApp/email box: "Also text me about this class… Up to 5 texts. Message and
+  data rates may apply. Reply STOP to stop." Its words, version and hash are stored with the registration. Texts
+  go only to people who ticked it, only about that class (confirmation, 1 day, 1 hour, "we're live", the
+  replay), inside quiet hours, STOP and dedupe. The database now allows `sms` for those five reminders only, and
+  refuses a text to a registration without the box ticked. The other automatic messages stay WhatsApp and
+  email. Who sends them is still decision D-13 (HighLevel recommended; carriers need a registered business
+  texting number, A2P 10DLC, and filter credit-repair texts, so the texts stay about the class only).
+
+Tests: unit (the door's timing, names and phones, the pass, the cookie, the consents' words, the .ics), database
+(the migration, row level security, the door route with registrants, walk-ins, rejoins and passes, and texts
+refused without the box).
 
 ## 6. Step 2: stage and roles
 

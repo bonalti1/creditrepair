@@ -163,6 +163,8 @@ describe("the registry: scheduled jobs and migrations", () => {
     names.delete("credalti_json");
     // Not a template: the partner referral cookie (partners/copy.ts).
     names.delete("credalti_socio");
+    // Not a template: the live class's door cookie (webinars/room/door.ts).
+    names.delete("credalti_sala");
     for (const n of names) expect(WHATSAPP_TEMPLATE_NAMES, n).toContain(n);
   });
 });

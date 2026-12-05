@@ -26,6 +26,9 @@ export const registerBodySchema = z
     question: z.string().max(500).nullable().optional(),
     remindersConsent: z.boolean(),
     consentVersion: z.string().max(40),
+    // The SEPARATE, unticked text box of a live-room class (room/door.ts TEXT_CONSENT), with the version of its words.
+    textConsent: z.boolean().optional(),
+    textConsentVersion: z.string().max(40).optional(),
     // An ad link's marketing tags (src/lib/ads/capture.ts), checked again by sanitizeAttribution.
     attribution: z.unknown().optional(),
   })
@@ -47,6 +50,7 @@ export interface CleanRegistration {
   timeline: RegistrantTimeline;
   question: string | null;
   remindersConsent: boolean;
+  textConsent: boolean;
   attribution: ReturnType<typeof sanitizeAttribution>;
 }
 
@@ -91,6 +95,7 @@ export function cleanRegistration(body: RegisterBody): { ok: true; value: CleanR
       timeline: body.timeline,
       question,
       remindersConsent: body.remindersConsent,
+      textConsent: body.textConsent === true,
       attribution: sanitizeAttribution(body.attribution),
     },
   };

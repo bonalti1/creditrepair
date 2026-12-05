@@ -65,6 +65,7 @@ function webinar(over: Partial<Webinar> = {}): Webinar {
     campaignId: "c1",
     createdAt: new Date(S - 20 * DAY).toISOString(),
     createdBy: "Carmen",
+    liveRoom: false,
     ...over,
   };
 }
@@ -84,6 +85,7 @@ function reg(over: Partial<Registration> = {}): Registration {
     timeline: "months_6",
     question: null,
     remindersConsent: true,
+    textConsent: false,
     optedOutAt: null,
     attended: false,
     attendedMinutes: null,

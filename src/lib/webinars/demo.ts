@@ -46,7 +46,7 @@ export function demoWebinars(now: Date): Webinar[] {
   // The live one is always 10 to 40 minutes in, and its start holds still for half an hour, so the console's timer runs.
   const CYCLE = 30 * 60_000;
   const liveStart = new Date(Math.floor((now.getTime() - 10 * 60_000) / CYCLE) * CYCLE).toISOString();
-  const base = { durationMinutes: 45, keyword: "CREDIT", status: "published" as const, campaignId: "demo-campaign-1", createdBy: "Carmen Ruiz" };
+  const base = { durationMinutes: 45, keyword: "CREDIT", status: "published" as const, campaignId: "demo-campaign-1", createdBy: "Carmen Ruiz", liveRoom: false };
   return [
     {
       ...base,
@@ -70,6 +70,9 @@ export function demoWebinars(now: Date): Webinar[] {
       host: "Daniela Ruiz",
       startsAt: liveStart,
       language: "both",
+      // Runs in Credalti's own room (/webinar/credito-en-vivo/sala), so the demo shows the door.
+      liveRoom: true,
+      durationMinutes: 60,
       topic: "Open questions about credit reports, disputes and buying a home in Texas.",
       campaignTag: "webinar-test-1",
       links: { zoom: "https://zoom.us/j/0000000001", facebook: "https://www.facebook.com/credalti/live", instagram: "https://www.instagram.com/credalti/live", tiktok: "https://www.tiktok.com/@credalti/live" },
@@ -84,6 +87,8 @@ export function demoWebinars(now: Date): Webinar[] {
       host: "Daniela Ruiz",
       startsAt: texasToIso(texasDay(now, 6), "19:00")!,
       language: "en",
+      liveRoom: true,
+      durationMinutes: 60,
       topic: "What a lender reads on a report, questions to ask a loan officer.",
       campaignTag: "webinar-test-1",
       links: { zoom: "https://zoom.us/j/0000000002", youtube: "https://www.youtube.com/@credalti/live" },
@@ -121,6 +126,7 @@ export function demoRegistrations(now: Date): Registration[] {
         timeline: TIMELINES[Math.floor(noise(`${key}:t`) * TIMELINES.length)]!,
         question: noise(`${key}:q`) < 0.35 ? (i % 2 ? "How long does a bureau have to answer a dispute?" : "¿Una cobranza vieja se puede disputar?") : null,
         remindersConsent: noise(`${key}:c`) < 0.86,
+        textConsent: noise(`${key}:t`) < 0.4,
         optedOutAt: noise(`${key}:o`) < 0.04 ? new Date(start - 2 * DAY).toISOString() : null,
         attended,
         attendedMinutes: attended ? (ended ? 12 + Math.round(noise(`${key}:m`) * 33) : Math.min(12, 3 + Math.round(noise(`${key}:m`) * 9))) : null,

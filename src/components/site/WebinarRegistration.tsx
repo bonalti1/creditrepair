@@ -5,6 +5,7 @@ import { useState } from "react";
 import { attributionFromSearch, readAttribution, sanitizeAttribution } from "@/lib/ads/capture";
 import { ALL_STATES, stateLaw, stateStatus } from "@/lib/compliance/states";
 import { REMINDERS_CONSENT, WEBINAR_PUBLIC_COPY } from "@/lib/webinars/publicCopy";
+import { TEXT_CONSENT } from "@/lib/webinars/room/door";
 import { GOALS, TIMELINES, type RegistrantGoal, type RegistrantTimeline } from "@/lib/webinars/types";
 
 // The registration form of /webinar/<slug> (docs/WEBINARS.md). Phone first:
@@ -18,9 +19,9 @@ const FIELD = "h-12 w-full rounded-2xl bg-white px-4 text-[16px] text-slate-900 
 
 type Problem = keyof (typeof WEBINAR_PUBLIC_COPY)["en"]["problems"];
 
-export default function WebinarRegistration({ slug, locale, when, durationMinutes, demo }: { slug: string; locale: "en" | "es"; when: string; durationMinutes: number; demo: boolean }) {
+export default function WebinarRegistration({ slug, locale, when, durationMinutes, demo, liveRoom = false }: { slug: string; locale: "en" | "es"; when: string; durationMinutes: number; demo: boolean; liveRoom?: boolean }) {
   const c = WEBINAR_PUBLIC_COPY[locale];
-  const [form, setForm] = useState({ firstName: "", lastName: "", phone: "", email: "", state: "TX", language: locale, goal: "" as RegistrantGoal | "", timeline: "" as RegistrantTimeline | "", question: "", consent: false });
+  const [form, setForm] = useState({ firstName: "", lastName: "", phone: "", email: "", state: "TX", language: locale, goal: "" as RegistrantGoal | "", timeline: "" as RegistrantTimeline | "", question: "", consent: false, textConsent: false });
   const [problems, setProblems] = useState<Problem[]>([]);
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<{ already: boolean; consent: boolean } | null>(null);
@@ -57,13 +58,14 @@ export default function WebinarRegistration({ slug, locale, when, durationMinute
         question: form.question || null,
         remindersConsent: form.consent,
         consentVersion: REMINDERS_CONSENT.version,
+        ...(liveRoom ? { textConsent: form.textConsent, textConsentVersion: TEXT_CONSENT.version } : {}),
         ...(attribution ? { attribution } : {}),
       }),
     }).catch(() => null);
     setSending(false);
     const body = res ? ((await res.json().catch(() => ({}))) as { already?: boolean; problems?: string[] }) : null;
     if (res?.ok) {
-      setDone({ already: Boolean(body?.already), consent: form.consent });
+      setDone({ already: Boolean(body?.already), consent: form.consent || (liveRoom && form.textConsent) });
       return;
     }
     const fromServer = (body?.problems ?? []).filter((p): p is Problem => p in c.problems);
@@ -77,6 +79,11 @@ export default function WebinarRegistration({ slug, locale, when, durationMinute
         {!done.already && <p className="mt-2 text-[16px] leading-relaxed text-slate-700">{c.doneBody(when)}</p>}
         <p className="mt-2 text-[15px] text-slate-600">{done.consent ? c.doneReminders : c.doneNoReminders}</p>
         {served === "out_of_state" && <p className="mt-2 text-[15px] text-slate-600">{c.outOfState(stateName)}</p>}
+        {liveRoom && (
+          <a href={`/webinar/${slug}/sala/calendario?lang=${locale}`} className="pressable mt-4 inline-flex h-12 items-center rounded-full bg-blue-50 px-5 text-[16px] font-semibold text-blue-700" data-testid="reg-calendar">
+            {locale === "es" ? "Agregar al calendario" : "Add to calendar"}
+          </a>
+        )}
         {demo && <p className="mt-3 rounded-2xl bg-amber-50 px-3 py-2 text-[13.5px] text-blue-900">{c.demo}</p>}
       </div>
     );
@@ -182,6 +189,13 @@ export default function WebinarRegistration({ slug, locale, when, durationMinute
         <input type="checkbox" checked={form.consent} onChange={(e) => set({ consent: e.target.checked })} className="mt-0.5 h-6 w-6 shrink-0 accent-blue-700" data-testid="reg-consent" />
         <span className="text-[14.5px] leading-snug text-slate-800">{c.consent}</span>
       </label>
+      {liveRoom && (
+        // A SEPARATE, unticked box: text reminders about this class only (room/door.ts TEXT_CONSENT).
+        <label className="flex items-start gap-3 rounded-2xl bg-slate-50 px-4 py-3">
+          <input type="checkbox" checked={form.textConsent} onChange={(e) => set({ textConsent: e.target.checked })} className="mt-0.5 h-6 w-6 shrink-0 accent-blue-700" data-testid="reg-text-consent" />
+          <span className="text-[14.5px] leading-snug text-slate-800">{TEXT_CONSENT[locale]}</span>
+        </label>
+      )}
       {problems.includes("server") && (
         <p className="text-[14.5px] font-medium text-red-700" role="alert">
           {c.problems.server}
