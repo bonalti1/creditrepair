@@ -4,7 +4,8 @@ Status: **PLAN ONLY. Nothing here is built or authorized until the owner approve
 Date: 2026-12-05. Modelled on STB Live's `docs/product/WEBINAR-PLAN.md` (branch `feature/phase-01-mvp`).
 
 **Mockups (clickable):** https://claude.ai/artifact/P1f8ZnW7BnCx8W7YvJWmTN (private to the owner until shared).
-Six screens in Credalti's brand: registration page, phone reminders and countdown, host studio, attendee view on
+See also `docs/STB-LIVE-CREDALTI.md` (offering Credalti inside STB Live calls, with Alti doing most of the
+work). Six screens in Credalti's brand: registration page, phone reminders and countdown, host studio, attendee view on
 a computer and on a phone, and the report after the class. Names and numbers in them are made up.
 
 **Legal review is parked** (owner's partner, 2026-12-05: "we're gonna work that later"). This plan covers the
