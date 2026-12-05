@@ -1,6 +1,6 @@
 # Credalti inside STB Live: design (draft for the owner's approval)
 
-Status: **DESIGN ONLY. Nothing here is built.** Date: 2026-12-05. Companion to `docs/WEBINAR-PLAN.md`.
+Status: **DESIGN ONLY. Nothing here is built.** Decisions S-2 to S-5 made by the owner on 2026-12-05 (§7). Date: 2026-12-05. Companion to `docs/WEBINAR-PLAN.md`.
 STB Live's side of the contract already exists, drafted and hidden: `docs/integrations/CREDALTI-CONTRACT.md` in
 `bonalti1/stb-live` (module `credit-repair`, `status: draft`).
 
@@ -32,10 +32,22 @@ what is disputed, no credit data on a shared or recorded screen.
 3. On their phone, Alti's chat signup (`/registro`, already built) takes over: questions, intake, report, and
    the written signup when the person wants it. The salesperson goes back to the house.
 
-**B. Quick referral, when the person isn't ready during the call.** The salesperson types a first name and a
-mobile number into STB Live and ticks "They asked to hear from Credalti". Credalti then sends **one** message
-("[Salesperson] from South Texas Builders asked us to reach out. Want to see how it works? Reply YES"). Nothing
-more goes until the person answers YES (double opt-in). This needs a new referral endpoint in Credalti (C-4).
+**B. Partner referral: the salesperson types it in, Credalti does the rest (approved, S-4).** Any partner
+salesperson (an STB salesperson, a loan officer, anyone working with the buyer) puts the person in right there:
+first name, mobile number, preferred language, and a short reason from a list ("buying a home", "lender said
+credit isn't ready yet", "other"), then ticks "They asked to hear from Credalti". From there **Credalti's software
+does the work for them**: Credalti sends **one** message ("[Salesperson] asked us to reach out. Want to see how it
+works? Reply YES"), and nothing more goes until the person answers YES (double opt-in). After YES, Alti takes over
+exactly as in moment A.
+
+The form has **no credit fields**: no score, no accounts, no SSN, no date of birth. A free-text note, if any, is
+checked with the same filter the webinar form uses (`containsTaxpayerNumber`) and refused if it holds one.
+
+The same form lives in two places, both sending to one Credalti endpoint (C-4):
+- inside STB Live, for STB's salespeople during or after a call;
+- in Credalti's partner portal, for partners who are not on STB Live (loan officers, realtors).
+
+These are the bones only; the details (more fields, bulk entry, what the partner sees next) come later.
 
 **C. In an STB webinar.** The offer card "Getting credit-ready for your home?" opens Credalti's `/live` flow with
 STB's partner code (the same card design as Credalti's own classes).
@@ -48,7 +60,7 @@ path, `docs/AFTERCARE.md`), STB can see that they are getting ready to build. Cr
 
 | Direction | What | How |
 |---|---|---|
-| STB → Credalti | Partner code, source `stb-live`; for moment B also first name, mobile number, and the record of the person's OK | The link's query string; for B, a signed server call |
+| STB → Credalti | Partner code, source `stb-live`; for moment B also first name, mobile number, language, reason, and the record of the person's OK | The link's query string; for B, a signed server call |
 | Credalti → STB | Stage only (referred → home-ready) | The partner portal today; later a stage webhook through the existing outbox |
 | Never, either way | Reports, scores, accounts, items, letters, SSN, date of birth, what the person said to Alti | — |
 
@@ -70,10 +82,11 @@ dispute content crosses the protocol, the STB Live API, STB Live logs or a recor
 
 | # | Where | What | Size |
 |---|---|---|---|
-| C-1 | Credalti, settings only | Make South Texas Builders a referral partner, with one partner code per salesperson (or one code with a tag per salesperson, S-2). **Works today with no code:** links `/r/<code>` already credit the partner, and the portal already shows stages | none |
+| C-1 | Credalti, settings only | Make South Texas Builders a referral partner, with one partner code per salesperson (S-2), commission set to none (S-3). **Works today with no code:** links `/r/<code>` already credit the partner, and the portal already shows stages | none |
 | C-2 | Credalti | The `/embed/live` explainer that STB's contract describes: four views, English and Spanish, animated Alti, "Start with Alti". The embed signature check comes from STB's `EMBED-PROTOCOL.md` §7 | small–medium |
 | C-3 | STB Live | Turn on the `credit-repair` module for STB's salespeople; add the "Credit help · Credalti" card to the call tools; put the salesperson's code on the link | small |
-| C-4 | Credalti | Referral intake for moment B: signed per-partner key, first name and mobile number only, the double opt-in message, no second message without YES | small–medium |
+| C-4 | Credalti | Partner referral intake for moment B: one endpoint with a signed per-partner key; the form in Credalti's partner portal; first name, mobile, language and reason only; the double opt-in message; no second message without YES | small–medium |
+| C-4b | STB Live | The same referral form inside STB Live, posting to C-4 | small |
 | C-5 | Credalti → STB | Stage webhook so the salesperson sees progress inside STB Live, not only in Credalti's portal | small |
 | C-6 | Credalti | Allow a builder as a home-ready sharing partner (today only a real estate agent or a loan officer can receive it) | small |
 
@@ -82,16 +95,16 @@ team's own phones), C (a real salesperson on a real phone with a made-up custome
 
 ## 6. For the lawyer, later (not researched now)
 
-Paying STB or its salespeople per referral (CSO and real estate settlement rules, since STB sells homes and works
-with lenders); the opt-in wording for moment B; whether the explainer inside a sales call changes how the Credit
+Confirm that an unpaid collaboration with STB and loan officers needs nothing more (S-3: no commission); the opt-in wording for moment B; whether the explainer inside a sales call changes how the Credit
 Repair Organizations Act or the Telemarketing Sales Rule apply; and recording, if STB calls are ever recorded.
 
 ## 7. Decisions
 
-1. **S-1** Approve the direction: the STB salesperson only connects the person, and Alti plus the written signup
-   do the rest.
-2. **S-2** One partner code per salesperson (recommended, so each one sees their own people), or one code for STB.
-3. **S-3** Commission or no commission to STB or its salespeople (to settle after legal review; C-1 works without it).
-4. **S-4** Moment B, the quick referral with double opt-in: yes or later.
-5. **S-5** Separate Daily accounts (recommended).
-6. **S-6** Order: C-1 now (settings only), then C-2 and C-3 together, then C-4 to C-6.
+| # | Decision | Status |
+|---|---|---|
+| S-1 | Direction: the salesperson only connects the person; Credalti's software, Alti and the written signup do the rest | Agreed in principle (owner, 2026-12-05); details later |
+| S-2 | One partner code per salesperson, so each one sees their own people | **Decided** (owner took the recommendation) |
+| S-3 | Commission | **Decided: none.** It is a collaboration |
+| S-4 | Moment B, partner referral with double opt-in | **Decided: yes** |
+| S-5 | Separate Daily accounts | **Decided: yes** |
+| S-6 | Order: C-1 now (settings only), then C-2 and C-3, then C-4 / C-4b, then C-5 and C-6 | Open |
