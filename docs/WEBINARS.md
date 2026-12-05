@@ -1,5 +1,8 @@
 # Webinars and the campaign scorecard
 
+> Plan for Credalti's own live video classes (stage, Q&A, next-step card, text reminders on request):
+> `docs/WEBINAR-PLAN.md`. Draft for the owner's approval; nothing in it is built yet.
+
 «Webinars» (`/equipo/webinars`, section 2 «Marketing», after Ads and before
 SEO) runs the live classes end to end, and, for the owner, answers the two
 questions the go-to-market is for: **what does a client really cost (CAC)**
