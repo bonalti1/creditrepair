@@ -1,6 +1,6 @@
 # Credalti Live Classes: plan (draft for the owner's approval)
 
-Status: **PLAN ONLY. Nothing here is built or authorized until the owner approves it, step by step.**
+Status: **Approved by the owner on 2026-12-05 to build, step by step. Step 0 Level A is done: see `docs/WEBINAR-STEP0.md`. Each next step still needs the owner's OK.**
 Date: 2026-12-05. Modelled on STB Live's `docs/product/WEBINAR-PLAN.md` (branch `feature/phase-01-mvp`).
 
 **Mockups (clickable):** https://claude.ai/artifact/P1f8ZnW7BnCx8W7YvJWmTN (private to the owner until shared).
