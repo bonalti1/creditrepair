@@ -150,3 +150,16 @@ describe("add to calendar", () => {
     expect(ics.endsWith("END:VCALENDAR\r\n")).toBe(true);
   });
 });
+
+describe("the live class screen's words (mockup 5b)", () => {
+  it("every label passes the public copy rules, in both languages, and Alti is always called an AI", async () => {
+    const { CLASS_COPY, DEMO_CLASS } = await import("../webinars/room/classCopy");
+    for (const locale of ["en", "es"] as const) {
+      const c = CLASS_COPY[locale];
+      const words = [c.pubNote, c.privP("Itzel"), c.altiHello, c.next.upload.p, c.next.signup.p, c.nextDone, c.warn, ...DEMO_CLASS[locale].captions, ...DEMO_CLASS[locale].replies];
+      for (const w of words) expect(webinarCopyProblems(w), w).toEqual([]);
+      expect(c.altiHello).toMatch(locale === "es" ? /asistente con IA/ : /AI assistant/);
+      expect(c.ai).toMatch(/AI|IA/);
+    }
+  });
+});

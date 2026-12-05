@@ -3,14 +3,17 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import SiteShell from "@/components/site/SiteShell";
 import { Container } from "@/components/site/ui";
-import RoomDoor from "@/components/site/RoomDoor";
+
+import RoomClass from "@/components/site/RoomClass";
+import { humanHelpHref } from "@/lib/ux/humanHelp";
+import { AFFILIATE_DISCLOSURE, MONITORING_OFFER } from "@/lib/monitoring/offer";
 import { BRAND } from "@/lib/brand";
 import { requestLocale } from "@/lib/i18n/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { doorPhase, maskPhone, readPass, ROOM_COOKIE } from "@/lib/webinars/room/door";
 import { DOOR_COPY } from "@/lib/webinars/room/doorCopy";
 import { personForPass } from "@/lib/webinars/roomServer";
-import { endsAt, webinarWhen } from "@/lib/webinars/time";
+import { endsAt, webinarTime, webinarWhen } from "@/lib/webinars/time";
 import { loadRoomWebinar } from "./load";
 
 // The one link of a live class (docs/WEBINAR-PLAN.md §5): /webinar/<slug>/sala.
@@ -64,9 +67,8 @@ export default async function RoomPage({ params, searchParams }: { params: Promi
   }
 
   return (
-    <SiteShell>
-      <main data-testid="room-page">
-        <RoomDoor
+    <main data-testid="room-page">
+        <RoomClass
           slug={webinar.slug}
           locale={locale}
           title={(locale === "es" ? webinar.title.es : webinar.title.en) || webinar.title.en}
@@ -79,8 +81,20 @@ export default async function RoomPage({ params, searchParams }: { params: Promi
           known={known}
           pass={known && linkPass ? linkPass : null}
           demo={demo}
+          time={webinarTime(webinar.startsAt, locale)}
+          classProps={{
+            host: webinar.host,
+            demo,
+            links: {
+              upload: `/live?src=webinar&kw=${encodeURIComponent(webinar.keyword)}&c=${encodeURIComponent(webinar.campaignTag ?? webinar.slug)}`,
+              report: MONITORING_OFFER.signupUrl,
+              reportProvider: MONITORING_OFFER.providerName,
+              call: humanHelpHref(locale),
+              signup: `/registro?utm_source=webinar&utm_medium=room&utm_campaign=${encodeURIComponent(webinar.campaignTag ?? webinar.slug)}`,
+              disclosure: AFFILIATE_DISCLOSURE[locale],
+            },
+          }}
         />
-      </main>
-    </SiteShell>
+    </main>
   );
 }
