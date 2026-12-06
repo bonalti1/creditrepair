@@ -35,7 +35,9 @@ const STEP_LABEL: Record<string, { en: string; es: string }> = {
 
 function Thread({ thread, locale }: { thread: LiveChatThread; locale: "en" | "es" }) {
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [thread.messages.length]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [thread.messages.length]);
   return (
     <div className="max-h-[60vh] space-y-2 overflow-y-auto px-1 py-2" role="log" aria-live="polite" data-testid="chat-thread">
       {thread.messages.map((m) =>
