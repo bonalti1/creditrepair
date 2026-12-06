@@ -9,9 +9,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   const { slug } = await params;
   const now = new Date();
   const { webinar } = await loadRoomWebinar(slug, now);
-  if (!webinar || !webinar.liveRoom || webinar.status !== "published") return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (!webinar || webinar.status !== "published") return NextResponse.json({ error: "Not found" }, { status: 404 });
   const locale = new URL(req.url).searchParams.get("lang") === "en" ? "en" : "es";
-  return new NextResponse(icsFor(webinar, roomUrl(siteUrl(), webinar.slug), locale, now), {
+  // A class in our room links to its room; any other class links to its page.
+  const link = webinar.liveRoom ? roomUrl(siteUrl(), webinar.slug) : `${siteUrl().replace(/\/+$/, "")}/webinar/${webinar.slug}`;
+  return new NextResponse(icsFor(webinar, link, locale, now), {
     headers: { "content-type": "text/calendar; charset=utf-8", "content-disposition": `attachment; filename="${webinar.slug}.ics"`, "cache-control": "no-store" },
   });
 }
