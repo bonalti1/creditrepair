@@ -66,6 +66,7 @@ const webinarSchema = z
     campaignId: uuid.nullable().optional(),
     // Credalti's own room (migration 0045): one link, a door that asks for a first name and a phone.
     liveRoom: z.boolean().optional(),
+    recordClass: z.boolean().optional(),
   })
   .strict();
 
@@ -176,6 +177,7 @@ export async function POST(req: Request) {
             replayUrl: input.replayUrl ?? null,
             campaignId: input.campaignId ?? null,
             liveRoom: input.liveRoom ?? false,
+            recordClass: input.recordClass ?? true,
           },
           actor,
           input.id ?? null,

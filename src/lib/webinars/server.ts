@@ -91,6 +91,7 @@ export function webinarFromRow(r: Row): Webinar {
     createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
     createdBy: String(r.created_by_name ?? ""),
     liveRoom: r.live_room === true,
+    recordClass: r.record_class !== false,
   };
 }
 
@@ -161,6 +162,12 @@ export async function loadPublicWebinar(db: SupabaseClient, slug: string): Promi
   return row ? webinarFromRow(row) : null;
 }
 
+/** One webinar by id, for the team's class screens (any status). Service role, after the capability check. */
+export async function loadWebinarById(db: SupabaseClient, id: string): Promise<Webinar | null> {
+  const [row] = await rows(db.from("webinars").select("*").eq("id", id).limit(1), "webinars");
+  return row ? webinarFromRow(row) : null;
+}
+
 /** The registrations of these webinars, as the reader may see them (administrators and sales). */
 export async function loadRegistrations(reader: SupabaseClient, webinarIds: readonly string[]): Promise<Registration[]> {
   if (webinarIds.length === 0) return [];
@@ -192,6 +199,7 @@ export interface WebinarInput {
   replayUrl: string | null;
   campaignId: string | null;
   liveRoom?: boolean;
+  recordClass?: boolean;
 }
 
 function webinarRow(input: WebinarInput): Row {
@@ -209,6 +217,7 @@ function webinarRow(input: WebinarInput): Row {
     replay_url: input.replayUrl,
     campaign_id: input.campaignId,
     live_room: input.liveRoom ?? false,
+    record_class: input.recordClass ?? true,
   };
   for (const p of PLATFORMS) row[`${p}_url`] = input.links[p] ?? null;
   return row;

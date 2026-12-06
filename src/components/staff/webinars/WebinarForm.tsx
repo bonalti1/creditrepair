@@ -27,9 +27,9 @@ export function slugify(text: string): string {
 }
 
 function initial(w: Webinar | null): WebinarInputForm {
-  if (!w) return { id: null, slug: "", titleEn: "", titleEs: "", host: "", day: "", time: "19:00", durationMinutes: 60, language: "es", topic: "", campaignTag: null, keyword: "CREDIT", links: {}, replayUrl: null, campaignId: null, liveRoom: true };
+  if (!w) return { id: null, slug: "", titleEn: "", titleEs: "", host: "", day: "", time: "19:00", durationMinutes: 60, language: "es", topic: "", campaignTag: null, keyword: "CREDIT", links: {}, replayUrl: null, campaignId: null, liveRoom: true, recordClass: true };
   const { day, time } = isoToTexas(w.startsAt);
-  return { id: w.id, slug: w.slug, titleEn: w.title.en, titleEs: w.title.es, host: w.host, day, time, durationMinutes: w.durationMinutes, language: w.language, topic: w.topic, campaignTag: w.campaignTag, keyword: w.keyword, links: { ...w.links }, replayUrl: w.replayUrl, campaignId: w.campaignId, liveRoom: w.liveRoom };
+  return { id: w.id, slug: w.slug, titleEn: w.title.en, titleEs: w.title.es, host: w.host, day, time, durationMinutes: w.durationMinutes, language: w.language, topic: w.topic, campaignTag: w.campaignTag, keyword: w.keyword, links: { ...w.links }, replayUrl: w.replayUrl, campaignId: w.campaignId, liveRoom: w.liveRoom, recordClass: w.recordClass };
 }
 
 export default function WebinarForm({ data, webinar, campaigns, onSaved, onCancel }: { data: WebinarsData; webinar: Webinar | null; campaigns: Array<{ id: string; name: string }>; onSaved: (w: Webinar) => void; onCancel: () => void }) {
@@ -125,6 +125,17 @@ export default function WebinarForm({ data, webinar, campaigns, onSaved, onCance
             )}
           </span>
         </label>
+        {form.liveRoom && (
+          <label className="flex min-h-11 items-start gap-3 md:col-span-2">
+            <input type="checkbox" className="mt-1 h-5 w-5" checked={form.recordClass} onChange={(e) => set({ recordClass: e.target.checked })} data-testid="record-class" />
+            <span className="text-[14px] text-slate-700">
+              {t(
+                "Grabar la clase. Todos ven el aviso «Esta clase se graba». Se puede apagar también durante la clase, desde el estudio.",
+                "Record the class. Everyone sees the notice \"This class is recorded\". It can also be switched off during the class, from the studio.",
+              )}
+            </span>
+          </label>
+        )}
         <Labeled label={t("Tema (público)", "Topic (public)")} className="md:col-span-2">
           <input className={FIELD} value={form.topic} maxLength={300} onChange={(e) => set({ topic: e.target.value })} />
         </Labeled>

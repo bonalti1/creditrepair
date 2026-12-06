@@ -39,6 +39,8 @@ export interface Webinar {
   createdBy: string;
   /** The class runs in Credalti's own room, /webinar/<slug>/sala (migration 0045). One link; the door asks for a first name and a phone. */
   liveRoom: boolean;
+  /** Record the class (migration 0046). On by default; the host can switch it, also during the class. */
+  recordClass: boolean;
 }
 
 export const GOALS = ["home", "car", "understand", "learning"] as const;

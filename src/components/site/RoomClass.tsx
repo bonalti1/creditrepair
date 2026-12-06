@@ -9,5 +9,5 @@ import RoomDoor from "./RoomDoor";
 
 export default function RoomClass(props: Omit<React.ComponentProps<typeof RoomDoor>, "renderClass"> & { classProps: { host: string; demo: boolean; links: LiveClassLinks } }) {
   const { classProps, ...door } = props;
-  return <RoomDoor {...door} renderClass={(firstName) => <LiveClass locale={door.locale} host={classProps.host} firstName={firstName} demo={classProps.demo} links={classProps.links} />} />;
+  return <RoomDoor {...door} renderClass={(firstName) => <LiveClass slug={door.slug} locale={door.locale} host={classProps.host} firstName={firstName} demo={classProps.demo} links={classProps.links} />} />;
 }

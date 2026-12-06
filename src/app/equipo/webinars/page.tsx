@@ -189,7 +189,7 @@ function Webinars() {
                     {s.outOfState > 0 && <p className="text-[12.5px] text-slate-500">{t(`${s.outOfState} fuera de Texas (solo aprender)`, `${s.outOfState} out of state (learning only)`)}</p>}
                     <div className="flex flex-wrap gap-2">
                       {(s.phase === "live" || s.phase === "upcoming") && (
-                        <Link href={`/equipo/webinars/${s.webinar.id}/en-vivo`} className={`${ROW_BUTTON} gap-1.5`} data-testid="open-live">
+                        <Link href={`/equipo/webinars/${s.webinar.id}/${s.webinar.liveRoom ? "estudio" : "en-vivo"}`} className={`${ROW_BUTTON} gap-1.5`} data-testid="open-live">
                           <Icon name="play" size={15} />
                           {s.phase === "live" ? t("Consola en vivo", "Live console") : t("Consola", "Console")}
                         </Link>

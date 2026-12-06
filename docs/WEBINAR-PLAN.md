@@ -205,7 +205,9 @@ refused without the box).
 - **Sizes (from Daily's docs, to re-check in step 0):** up to 200 per call by default and up to 1,000 on request
   to Daily support; above that, Daily's interactive live streaming (up to 100,000 viewers, 25 on camera) is a
   different setup and price. The first classes are expected well under 200.
-- **Recording stays off** until the owner decides (D-6). The studio header says "Recording off".
+- **Recording is on by default, with a switch** (D-6, decided). Each class has "Record the class" (on by default,
+  in the webinar form and in the studio's header); every viewer's screen shows REC while it records. The video
+  room's own recording starts with the video (step F).
 - New dependency: `@daily-co/daily-js` (free library; needs the owner's OK, D-2).
 
 ## 7. Steps 3 to 5: the show, engagement, the next step
@@ -241,7 +243,7 @@ real class.
 - **Follow-up:** the existing replay message and the day 2 and day 5 follow-ups, unchanged. HighLevel receives
   stage events only (registered, attended, next step tapped) through the existing outbox: never a report, a
   score or the text of a question.
-- **Replay:** the existing replay link field. A recording made by our room only if D-6 says yes.
+- **Replay:** the existing replay link field, and the room's recording once the video is wired (step F; D-6 decided: on by default).
 
 ## 9. Costs to approve
 
@@ -295,7 +297,9 @@ into `main` without the owner's word.
    room on STB Live's existing Daily account.
 5. **D-5** Approve step 0 Level B: 15 minutes, up to 50 test viewers, on staging; and say which staging site
    and Supabase project to use.
-6. **D-6** Recording and replay: off for the first class (recommended), or recorded.
+6. **D-6 — decided:** recording on by default, with an on/off switch per class (studio header and webinar
+   form). Alti's answers are approved by the team during the first class; an administrator turns on Alti's
+   autopilot once the team is happy with them (`docs/WEBINAR-STEP2.md`).
 7. **D-7** How long chat and Q&A are kept, and who can read them (recommended: administrators and sales, as
    registrations today; deleted after a set time).
 8. **D-8** The next step on the card: report review via `/live` and WhatsApp (recommended), anything else.

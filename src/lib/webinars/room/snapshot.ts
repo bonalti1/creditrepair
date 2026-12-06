@@ -13,11 +13,11 @@ export interface ClassSnapshot {
   onStage: string[];
 }
 
-export interface SnapshotCacheOptions {
+export interface SnapshotCacheOptions<T extends { revision: number } = ClassSnapshot> {
   /** Reads the class's current revision cheaply (one small row). */
   readRevision: () => Promise<number>;
   /** Builds the full snapshot (the expensive read). */
-  load: () => Promise<ClassSnapshot>;
+  load: () => Promise<T>;
   /** How long a revision check is trusted, in ms (viewers poll; staff changes bump the revision). */
   revisionTtlMs: number;
   now: () => number;
@@ -27,13 +27,13 @@ export interface SnapshotCacheOptions {
  * One cache per class per server. Concurrent requests share one load; a
  * revision check is made at most once per `revisionTtlMs`.
  */
-export class SnapshotCache {
-  private snapshot: ClassSnapshot | null = null;
+export class SnapshotCache<T extends { revision: number } = ClassSnapshot> {
+  private snapshot: T | null = null;
   private checkedAt = -Infinity;
-  private pending: Promise<ClassSnapshot> | null = null;
-  constructor(private readonly opts: SnapshotCacheOptions) {}
+  private pending: Promise<T> | null = null;
+  constructor(private readonly opts: SnapshotCacheOptions<T>) {}
 
-  async get(): Promise<ClassSnapshot> {
+  async get(): Promise<T> {
     if (this.pending) return this.pending;
     const fresh = this.snapshot && this.opts.now() - this.checkedAt < this.opts.revisionTtlMs;
     if (fresh) return this.snapshot!;
@@ -58,6 +58,6 @@ export class SnapshotCache {
 }
 
 /** A viewer that already has this revision gets "not modified" (no body). */
-export function notModified(snapshot: ClassSnapshot, viewerRevision: number | null): boolean {
+export function notModified(snapshot: { revision: number }, viewerRevision: number | null): boolean {
   return viewerRevision !== null && viewerRevision === snapshot.revision;
 }

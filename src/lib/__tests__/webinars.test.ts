@@ -66,6 +66,7 @@ function webinar(over: Partial<Webinar> = {}): Webinar {
     createdAt: new Date(S - 20 * DAY).toISOString(),
     createdBy: "Carmen",
     liveRoom: false,
+    recordClass: true,
     ...over,
   };
 }

@@ -344,6 +344,7 @@ export const MIGRATION_SENTINELS: Record<string, { table: string; column?: strin
   "0043_live_funnel": { table: "live_videos" },
   "0044_webinars": { table: "signup_chat_messages" },
   "0045_live_classes": { table: "webinar_room_entries" },
+  "0046_class_room": { table: "webinar_class_messages" },
 };
 
 // ── The registry ──────────────────────────────────────────────────────────

@@ -1,23 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import Anthropic from "@anthropic-ai/sdk";
 import { replyLanguage } from "@/lib/coach/language";
-import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
-import {
-  answerBeforeModel,
-  answerWithoutModel,
-  ASK_LIMITS,
-  ASK_MODEL,
-  askSystemPrompt,
-  containsPersonalData,
-  countAsk,
-  offTopicReply,
-  replyProblem,
-  suggestionsAfter,
-  type AskReply,
-} from "@/lib/site/askAlti";
+import { ASK_LIMITS, countAsk, suggestionsAfter, type AskReply } from "@/lib/site/askAlti";
+import { askAltiReply } from "@/lib/site/askAltiServer";
 
 // "Ask Alti" on the public website (docs/WEBSITE.md). Anyone can call it, so:
 // per-IP rate limit, a small body limit, a strict schema, personal data and
@@ -38,9 +25,6 @@ const bodySchema = z.object({
   /** The page's language: the fallback when a question doesn't say. */
   locale: z.enum(["es", "en"]).optional(),
 });
-
-/** The system prompt: the same for everyone, so it is built once and cached by the API. */
-let SYSTEM: string | null = null;
 
 export async function POST(req: Request) {
   const limited = rateLimit(req, "site-ask", { limit: ASK_LIMITS.perIp, windowMs: ASK_LIMITS.windowMs });
@@ -70,51 +54,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ ...reply, locale, suggestions: suggestionsAfter(question.content, locale) });
   };
 
-  // Personal data, greetings and off-topic questions never reach a model.
-  const early = answerBeforeModel(question.content, locale);
-  if (early) return answer(early);
-
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return answer(answerWithoutModel(question.content, locale));
-
-  // Earlier turns that carried personal data are dropped, never forwarded.
-  // (Earlier "assistant" turns come from the browser and could be forged; the
-  // reply is checked all the same, so they can't get past the rules.)
-  const history = messages.slice(0, -1).filter((m) => !containsPersonalData(m.content));
-  const turns: Anthropic.MessageParam[] = [...history, question].map((m) => ({ role: m.role, content: m.content }));
-  // The API wants the first turn to be the visitor's.
-  while (turns.length > 1 && turns[0]!.role !== "user") turns.shift();
-
-  let text = "";
-  try {
-    const client = new Anthropic({ apiKey, timeout: 25_000, maxRetries: 1 });
-    SYSTEM ??= askSystemPrompt();
-    const params: Anthropic.MessageCreateParamsNonStreaming = {
-      model: ASK_MODEL,
-      max_tokens: 2_000,
-      // The prompt and the library are identical for every visitor: cached.
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      messages: turns,
-    };
-    // Effort: a short, factual chat answer needs little thinking. The installed
-    // SDK (0.56) does not type output_config yet, so it is added untyped.
-    const response = await client.messages.create({ ...params, output_config: { effort: "low" } } as Anthropic.MessageCreateParamsNonStreaming);
-    if ((response.stop_reason as string) === "refusal") return answer(answerWithoutModel(question.content, locale, "rejected"));
-    text = response.content
-      .filter((b): b is Anthropic.TextBlock => b.type === "text")
-      .map((b) => b.text)
-      .join("")
-      .trim();
-  } catch (error) {
-    await reportError(error, { where: "api/site/ask" });
-    return answer(answerWithoutModel(question.content, locale, "rejected"));
-  }
-
-  const problem = replyProblem(text);
-  if (problem === "off_topic") return answer(offTopicReply(locale));
-  if (problem) {
-    console.warn("Ask Alti reply replaced:", problem);
-    return answer(answerWithoutModel(question.content, locale, "rejected"));
-  }
-  return answer({ reply: text, source: "model" });
+  // Personal data, greetings and off-topic questions never reach a model (askAltiServer.ts).
+  return answer(await askAltiReply(messages, locale, { where: "api/site/ask" }));
 }

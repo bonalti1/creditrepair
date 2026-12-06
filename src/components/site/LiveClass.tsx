@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { holdReason } from "@/lib/webinars/room/messages";
 import { CLASS_COPY, DEMO_CLASS, DEMO_VOTES } from "@/lib/webinars/room/classCopy";
+import type { PrivateLine, PublicLine, TapKind, ViewerSnapshot } from "@/lib/webinars/room/classRoom";
+import { partFor, stepLabel } from "@/lib/webinars/room/runOfShow";
 
 // The live class (mockup 5b, "Live on a phone": Itzel live, questions, chat,
 // Alti). Top: the host on camera with live captions, her shared screen in the
@@ -16,8 +18,11 @@ import { CLASS_COPY, DEMO_CLASS, DEMO_VOTES } from "@/lib/webinars/room/classCop
 // (room/messages.ts holdReason): an account or Social Security number, a
 // birth date or a score is never posted; the bar warns while it is typed.
 //
-// The demo plays the mockup's made-up class. In a real class the video comes
-// from the room (step 2) and the questions and chat from the server (step 3).
+// The demo plays the mockup's made-up class. A real class follows the server
+// (/webinar/<slug>/sala/clase, docs/WEBINAR-STEP2.md): the screen asks every
+// 3 seconds (10 when the tab is hidden) and gets the class only when it
+// changed. The video comes from the room in step F; until then the video area
+// shows the part of the class on now.
 
 type Tab = "q" | "chat" | "alti" | "next";
 
@@ -32,7 +37,7 @@ export interface LiveClassLinks {
   disclosure: string;
 }
 
-export default function LiveClass({ locale: initialLocale, host, firstName, demo, links }: { locale: "en" | "es"; host: string; firstName: string; demo: boolean; links: LiveClassLinks }) {
+export default function LiveClass({ slug, locale: initialLocale, host, firstName, demo, links }: { slug: string; locale: "en" | "es"; host: string; firstName: string; demo: boolean; links: LiveClassLinks }) {
   const [locale, setLocale] = useState(initialLocale);
   const c = CLASS_COPY[locale];
   const d = DEMO_CLASS[locale];
@@ -46,6 +51,117 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
     const id = setInterval(() => setTick((t) => t + 1), 3600);
     return () => clearInterval(id);
   }, [demo]);
+
+  // ── The real class, from the server ──
+  const live = !demo;
+  const base = `/webinar/${slug}/sala/clase`;
+  const [snap, setSnap] = useState<ViewerSnapshot | null>(null);
+  const revision = useRef<number | null>(null);
+  useEffect(() => {
+    if (!live) return;
+    let stop = false;
+    let timer = 0;
+    const poll = async () => {
+      try {
+        const res = await fetch(revision.current === null ? base : `${base}?rev=${revision.current}`, { cache: "no-store" });
+        if (res.status === 200) {
+          const next = (await res.json()) as ViewerSnapshot;
+          revision.current = next.revision;
+          setSnap(next);
+        }
+      } catch {
+        // A dropped connection: try again on the next beat.
+      }
+      if (!stop) timer = window.setTimeout(poll, (document.hidden ? 10_000 : 3_000) + Math.random() * 700);
+    };
+    void poll();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [live, base]);
+  const refresh = useCallback(() => {
+    revision.current = null;
+  }, []);
+
+  // Their votes, kept on this device too (the server counts one per person).
+  const voteKey = `credalti-votes:${slug}`;
+  const [myVotes, setMyVotes] = useState<string[]>([]);
+  useEffect(() => {
+    if (!live) return;
+    try {
+      setMyVotes(JSON.parse(window.localStorage.getItem(voteKey) ?? "[]") as string[]);
+    } catch {
+      setMyVotes([]);
+    }
+  }, [live, voteKey]);
+  const [myIds, setMyIds] = useState<string[]>([]);
+  const [myHeld, setMyHeld] = useState<Array<{ channel: "public" | "question"; text: string }>>([]);
+  const [thread, setThread] = useState<PrivateLine[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [hand, setHand] = useState(false);
+
+  const post = useCallback(
+    async (body: Record<string, unknown>) => {
+      const res = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+      const data = res ? ((await res.json().catch(() => ({}))) as Record<string, unknown>) : {};
+      return { ok: Boolean(res?.ok), status: res?.status ?? 0, data };
+    },
+    [base],
+  );
+  const problem = useCallback(
+    (status: number) => setNotice(status === 429 ? CLASS_COPY[locale].tooMany : status === 409 ? CLASS_COPY[locale].ended : CLASS_COPY[locale].failed),
+    [locale],
+  );
+
+  // The private chat: loaded when the tab opens, then every 8 seconds while it is open (a teammate may answer).
+  useEffect(() => {
+    if (!live || tab !== "alti") return;
+    let stop = false;
+    let timer = 0;
+    const load = async () => {
+      const res = await fetch(`${base}?mine=1`, { cache: "no-store" }).catch(() => null);
+      if (res?.ok) {
+        const data = (await res.json().catch(() => null)) as { thread?: PrivateLine[] } | null;
+        if (!stop && data?.thread) setThread(data.thread);
+      }
+      if (!stop) timer = window.setTimeout(load, 8_000);
+    };
+    void load();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [live, tab, base]);
+
+  const toggleVote = async (id: string) => {
+    const on = !myVotes.includes(id);
+    const next = on ? [...myVotes, id] : myVotes.filter((x) => x !== id);
+    setMyVotes(next);
+    try {
+      window.localStorage.setItem(voteKey, JSON.stringify(next.slice(-200)));
+    } catch {
+      // Private browsing: the server still counts the vote.
+    }
+    const r = await post({ action: "vote", id, on });
+    if (!r.ok) problem(r.status);
+    refresh();
+  };
+
+  const tap = (kind: TapKind) => {
+    if (live) void post({ action: "tap", kind });
+  };
+
+  const toggleHand = async () => {
+    const raise = !hand;
+    setHand(raise);
+    const r = await post({ action: "hand", raise });
+    if (!r.ok) {
+      setHand(!raise);
+      problem(r.status);
+    }
+    refresh();
+  };
 
   // Questions: the demo's five, the person's votes, and what they ask.
   const [votes] = useState<number[]>(demo ? [...DEMO_VOTES] : []);
@@ -73,6 +189,10 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
     const text = draft.trim();
     if (!text || holdReason(text) !== null) return;
     setDraft("");
+    if (live) {
+      void sendLive(text);
+      return;
+    }
     if (tab === "chat") {
       setMyPub((m) => [...m, text]);
       return;
@@ -94,8 +214,40 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
     }
   };
 
+  async function sendLive(text: string) {
+    setNotice(null);
+    if (tab === "alti") {
+      setThread((t) => [...t, { id: `local-${Date.now()}`, author: "person", name: firstName, text, held: false, at: new Date().toISOString() }]);
+      setTyping(true);
+      const r = await post({ action: "private", text });
+      setTyping(false);
+      if (r.ok && Array.isArray(r.data.thread)) setThread(r.data.thread as PrivateLine[]);
+      else problem(r.status);
+      return;
+    }
+    const channel = tab === "q" ? "question" : "public";
+    const r = await post({ action: "line", channel, text });
+    if (!r.ok) {
+      problem(r.status);
+      setDraft(text);
+      return;
+    }
+    if (r.data.held) setMyHeld((h) => [...h, { channel, text }]);
+    else if (typeof r.data.id === "string") setMyIds((ids) => [...ids, r.data.id as string]);
+    refresh();
+  }
+
   const viewers = 118 + (tick % 5) - 2;
   const caption = demo ? d.captions[tick % d.captions.length] : null;
+
+  const part = snap ? partFor(snap.step) : null;
+  const liveSlide = part ? (
+    <div className="room-rise absolute inset-x-3.5 bottom-16 top-[52px] flex flex-col gap-2.5 overflow-hidden rounded-[18px] bg-white p-4 text-[#12213A] lg:inset-x-10 lg:bottom-24 lg:top-20 lg:p-8" data-testid="live-slide">
+      <span className="text-[10px] font-semibold tracking-[0.14em] text-[#8A5C08] lg:text-[12px]">{stepLabel(part.n, locale)}</span>
+      <strong className="font-display text-[19px] leading-[1.15] lg:text-[34px]">{part.slide[locale]}</strong>
+      <span className="mt-auto text-[12px] text-[#4D5F7A]">{c.waiting(hostName)}</span>
+    </div>
+  ) : null;
 
   const slide = (small: boolean) => (
     <span className={`flex h-full w-full flex-col text-left text-[#12213A] ${small ? "gap-1 p-2" : "gap-2.5 p-4"}`}>
@@ -154,6 +306,14 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
               <div className="absolute inset-0" style={{ background: "linear-gradient(180deg,rgba(14,26,46,0.35) 0%,rgba(14,26,46,0) 25%,rgba(14,26,46,0) 60%,rgba(14,26,46,0.55) 100%)" }} />
             </>
           )
+        ) : snap?.ended ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center" data-testid="live-ended">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/characters/alti_thumbsup@1x.webp" alt="" className="h-24 w-auto" />
+            <span className="text-[15px] font-semibold">{c.ended}</span>
+          </div>
+        ) : liveSlide && snap?.started ? (
+          liveSlide
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3" data-testid="live-waiting">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -171,6 +331,12 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
           {demo && (
             <span className="rounded-lg bg-[rgba(14,26,46,0.55)] px-[9px] py-[5px] text-[12px] font-semibold tabular-nums backdrop-blur-[10px]" data-testid="live-viewers">
               {viewers} {c.watching}
+            </span>
+          )}
+          {snap?.recording && (
+            <span className="flex items-center gap-1.5 rounded-lg bg-[rgba(14,26,46,0.55)] px-[9px] py-[5px] text-[11px] font-semibold backdrop-blur-[10px]" data-testid="live-recording" title={c.recording}>
+              <span className="h-[7px] w-[7px] rounded-full bg-[#E5484D]" aria-hidden="true" />
+              REC<span className="sr-only"> · {c.recording}</span>
             </span>
           )}
           <button type="button" onClick={() => setLocale(locale === "es" ? "en" : "es")} aria-label={locale === "es" ? "English" : "Español"} className="ml-auto min-h-8 rounded-full border border-white/25 bg-[rgba(14,26,46,0.45)] px-[11px] py-[5px] text-[12px] font-semibold text-white">
@@ -225,13 +391,74 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
               data-testid={`live-tab-${k}`}
             >
               {label}
-              {k === "alti" && tab !== "alti" && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-[#EFB537] align-middle" />}
+              {((k === "alti" && tab !== "alti") || (k === "next" && tab !== "next" && snap?.nextStepShown)) && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-[#EFB537] align-middle" data-testid={`live-dot-${k}`} />}
             </button>
           ))}
         </nav>
 
         <section className="room-scroll flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3" role="tabpanel">
-          {tab === "q" && (
+          {live && snap?.recording && tab !== "next" && (
+            <div className="rounded-xl bg-[#EEF1F6] px-2.5 py-1.5 text-[11px] font-semibold text-[#3A4A63]">● {c.recording}</div>
+          )}
+          {live && snap?.nextStepShown && tab !== "next" && (
+            <button type="button" onClick={() => setTab("next")} className="room-rise flex items-center gap-2 rounded-2xl border-0 bg-[#EFB537] px-3 py-2.5 text-left text-[13px] font-semibold text-[#12213A]" data-testid="live-next-banner">
+              {c.tabs.next} ›
+            </button>
+          )}
+          {notice && (
+            <p className="m-0 rounded-xl bg-[#FDECEC] px-2.5 py-2 text-[12px] font-semibold text-[#B42318]" role="alert">
+              {notice}
+            </p>
+          )}
+          {live && tab === "q" && (
+            <>
+              {snap?.onAir && (
+                <div className="rounded-2xl px-3 py-2.5 text-[13px] leading-[1.4] text-white" style={{ background: NAVY }} data-testid="live-on-air">
+                  <span className="text-[10px] font-semibold tracking-[0.12em] text-[#F4C862]">{c.nowK(hostName)}</span>
+                  <br />
+                  {snap.onAir.text}
+                </div>
+              )}
+              <span className="text-[12px] font-semibold text-[#4D5F7A]">{c.qHint}</span>
+              {(snap?.questions ?? []).map((q) => {
+                const on = myVotes.includes(q.id);
+                const mineQ = myIds.includes(q.id);
+                return (
+                  <div key={q.id} className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void toggleVote(q.id)}
+                      className={`flex items-center gap-2.5 rounded-[14px] px-3 py-2.5 text-[#12213A] ${on || mineQ ? "border border-[#F4C862] bg-[#FDF7E9]" : "border border-[#DFE5EE] bg-white"} ${q.answered ? "opacity-70" : ""}`}
+                      aria-pressed={on}
+                      data-testid="live-question"
+                    >
+                      <span className="flex-1 text-left text-[14px] leading-[1.35]">
+                        {q.text}
+                        <span className="mt-0.5 block text-[11px] text-[#4D5F7A]">{q.answered ? `✓ ${c.answered}` : mineQ ? `✓ ${c.sent(hostName)}` : on ? `✓ ${c.votes}` : `${q.name} · ${c.votes}`}</span>
+                      </span>
+                      <span className="flex min-w-[34px] flex-col items-center text-[12px] font-semibold">
+                        ▲<span className="tabular-nums">{q.votes}</span>
+                      </span>
+                    </button>
+                    {q.answers.map((a) => (
+                      <AnswerLine key={a.id} line={a} c={c} />
+                    ))}
+                  </div>
+                );
+              })}
+              {myHeld
+                .filter((m) => m.channel === "question")
+                .map((m, k) => (
+                  <HeldLine key={k} text={m.text} note={c.held} />
+                ))}
+              <button type="button" onClick={() => void toggleHand()} aria-pressed={hand} className={`min-h-11 self-start rounded-full px-4 text-[13px] font-semibold ${hand ? "border-0 bg-[#12213A] text-white" : "border border-[#DFE5EE] bg-white text-[#12213A]"}`} data-testid="live-hand">
+                ✋ {hand ? c.handDown : c.hand}
+              </button>
+              {hand && <span className="text-[12px] text-[#4D5F7A]">{c.handUp(hostName)}</span>}
+            </>
+          )}
+
+          {!live && tab === "q" && (
             <>
               {answering && (
                 <div className="rounded-2xl px-3 py-2.5 text-[13px] leading-[1.4] text-white" style={{ background: NAVY }}>
@@ -281,6 +508,20 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
             <>
               <div className="flex items-center gap-2 rounded-xl border border-[#FBEDCB] bg-[#FDF7E9] px-2.5 py-2 text-[12px] leading-[1.4] text-[#3A4A63]">🔒 {c.pubNote}</div>
               <ChatLine av="C" avClass="bg-[#12213A] text-[#EFB537]" who={locale === "es" ? "Equipo Credalti" : "Credalti team"} tag={c.pinned} text={c.welcome(hostName)} />
+              {live &&
+                (snap?.chat ?? []).map((l) =>
+                  l.author === "alti" ? (
+                    <ChatLine key={l.id} av="AI" avClass="bg-[#EFB537] text-[#12213A]" who="Alti" tag={l.alti === "auto" ? c.auto : c.approved} text={l.text} />
+                  ) : l.author === "staff" ? (
+                    <ChatLine key={l.id} av="C" avClass="bg-[#12213A] text-[#EFB537]" who={l.name} tag={c.team2} text={l.text} />
+                  ) : (
+                    <ChatLine key={l.id} av={(l.name[0] ?? "·").toUpperCase()} avClass="bg-[#DFE5EE] text-[#2E3C52]" who={l.name} text={l.text} />
+                  ),
+                )}
+              {live &&
+                myHeld
+                  .filter((m) => m.channel === "public")
+                  .map((m, k) => <HeldLine key={k} text={m.text} note={c.held} />)}
               {demo &&
                 d.chat.map(([who, text]) =>
                   who === "Alti" ? <ChatLine key={text} av="AI" avClass="bg-[#EFB537] text-[#12213A]" who="Alti" tag={c.approved} text={text} /> : <ChatLine key={text} av={who[0]!} avClass="bg-[#DFE5EE] text-[#2E3C52]" who={who} text={text} />,
@@ -302,7 +543,27 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
                   {c.privP(hostName)}
                 </span>
               </div>
-              {priv.map((m, k) => (
+              {live && (
+                <div className="room-rise flex justify-start">
+                  <div className="max-w-[82%] rounded-[16px_16px_16px_6px] border border-[#DFE5EE] bg-white px-3 py-2.5 text-[13px] leading-[1.45]">
+                    <span className="mb-0.5 block text-[10px] font-semibold tracking-[0.08em] text-[#8A5C08]">ALTI · {c.ai}</span>
+                    {c.altiHello}
+                  </div>
+                </div>
+              )}
+              {live &&
+                thread.map((m) => (
+                  <div key={m.id} className={`room-rise flex ${m.author === "person" ? "justify-end" : "justify-start"}`} data-testid={`live-private-${m.author}`}>
+                    <div className={m.author === "person" ? "max-w-[78%] rounded-[16px_16px_6px_16px] px-3 py-2.5 text-[13px] leading-[1.45] text-white" : "max-w-[82%] rounded-[16px_16px_16px_6px] border border-[#DFE5EE] bg-white px-3 py-2.5 text-[13px] leading-[1.45]"} style={m.author === "person" ? { background: NAVY } : undefined}>
+                      {m.author === "alti" && <span className="mb-0.5 block text-[10px] font-semibold tracking-[0.08em] text-[#8A5C08]">ALTI · {c.ai}</span>}
+                      {m.author === "staff" && <span className="mb-0.5 block text-[10px] font-semibold tracking-[0.08em] text-[#8A5C08]">{m.name.toUpperCase()} · {c.team2}</span>}
+                      {m.text}
+                      {m.held && <span className="mt-1 block text-[10px] text-[#F4C862]">{c.held}</span>}
+                    </div>
+                  </div>
+                ))}
+              {live && <span className="self-center text-[10px] text-[#4D5F7A]">{c.seen}</span>}
+              {demo && priv.map((m, k) => (
                 <div key={k} className={`room-rise flex ${m.alti ? "justify-start" : "justify-end"}`}>
                   <div className={m.alti ? "max-w-[82%] rounded-[16px_16px_16px_6px] border border-[#DFE5EE] bg-white px-3 py-2.5 text-[13px] leading-[1.45]" : "max-w-[78%] rounded-[16px_16px_6px_16px] px-3 py-2.5 text-[13px] leading-[1.45] text-white"} style={m.alti ? undefined : { background: NAVY }}>
                     {m.alti && <span className="mb-0.5 block text-[10px] font-semibold tracking-[0.08em] text-[#8A5C08]">ALTI · {c.ai}</span>}
@@ -340,11 +601,11 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
                   </>
                 );
                 return n.href ? (
-                  <a key={n.key} href={n.href} target="_blank" rel="noopener noreferrer" onClick={() => setPicked(n.key)} className={cls} data-testid={`live-next-${n.key}`}>
+                  <a key={n.key} href={n.href} target="_blank" rel="noopener noreferrer" onClick={() => { setPicked(n.key); tap(n.key as TapKind); }} className={cls} data-testid={`live-next-${n.key}`}>
                     {body}
                   </a>
                 ) : (
-                  <button key={n.key} type="button" onClick={() => setPicked(n.key)} className={cls} data-testid={`live-next-${n.key}`}>
+                  <button key={n.key} type="button" onClick={() => { setPicked(n.key); tap(n.key as TapKind); }} className={cls} data-testid={`live-next-${n.key}`}>
                     {body}
                   </button>
                 );
@@ -393,6 +654,24 @@ export default function LiveClass({ locale: initialLocale, host, firstName, demo
           </div>
         )}
       </aside>
+    </div>
+  );
+}
+
+function AnswerLine({ line, c }: { line: PublicLine; c: (typeof CLASS_COPY)["en" | "es"] }) {
+  return (
+    <div className="ml-4 rounded-[14px] border border-[#FBEDCB] bg-white px-3 py-2 text-[13px] leading-[1.4]" data-testid="live-answer">
+      <span className="mb-0.5 block text-[10px] font-semibold tracking-[0.08em] text-[#8A5C08]">{line.author === "alti" ? `ALTI · ${line.alti === "auto" ? c.auto : c.approved}` : `${line.name.toUpperCase()} · ${c.team2}`}</span>
+      {line.text}
+    </div>
+  );
+}
+
+function HeldLine({ text, note }: { text: string; note: string }) {
+  return (
+    <div className="room-rise rounded-[14px] border border-dashed border-[#F4C862] bg-[#FDF7E9] px-3 py-2.5 text-[13px] leading-[1.4]" data-testid="live-held">
+      {text}
+      <span className="mt-0.5 block text-[11px] text-[#8A5C08]">{note}</span>
     </div>
   );
 }

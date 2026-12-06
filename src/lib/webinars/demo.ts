@@ -46,7 +46,7 @@ export function demoWebinars(now: Date): Webinar[] {
   // The live one is always 10 to 40 minutes in, and its start holds still for half an hour, so the console's timer runs.
   const CYCLE = 30 * 60_000;
   const liveStart = new Date(Math.floor((now.getTime() - 10 * 60_000) / CYCLE) * CYCLE).toISOString();
-  const base = { durationMinutes: 45, keyword: "CREDIT", status: "published" as const, campaignId: "demo-campaign-1", createdBy: "Carmen Ruiz", liveRoom: false };
+  const base = { durationMinutes: 45, keyword: "CREDIT", status: "published" as const, campaignId: "demo-campaign-1", createdBy: "Carmen Ruiz", liveRoom: false, recordClass: true };
   return [
     {
       ...base,
