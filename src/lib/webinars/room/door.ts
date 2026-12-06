@@ -93,6 +93,16 @@ export const FOLLOWUP_CONSENT = {
   es: `Mándenme las diapositivas y seguimientos de esta clase por WhatsApp (hasta 3 mensajes). Responde BAJA para no recibir más.`,
 } as const;
 
+/**
+ * Text messages are OFF (owner's decision, December 2026): the class
+ * reminders go on WhatsApp through HighLevel (webinars/highlevelWhatsApp.ts),
+ * which the team already uses, because carriers' A2P review lists credit
+ * repair as a rejected business type. The text box, its consent and the text
+ * reminders (room/textReminders.ts) stay written but unused; turning this on
+ * is a decision, not a code change alone (docs/WEBINAR-PLAN.md D-13).
+ */
+export const TEXT_REMINDERS_ON = false;
+
 /** On the registration form of a live-room class: text reminders about the class only (room/textReminders.ts). */
 export const TEXT_CONSENT = {
   version: "webinar-texts-v1",

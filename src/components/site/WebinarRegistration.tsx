@@ -6,7 +6,7 @@ import { attributionFromSearch, readAttribution, sanitizeAttribution } from "@/l
 import { ALL_STATES, stateLaw, stateStatus } from "@/lib/compliance/states";
 import { PAGE_COPY } from "@/lib/webinars/pageCopy";
 import { REMINDERS_CONSENT, WEBINAR_PUBLIC_COPY } from "@/lib/webinars/publicCopy";
-import { TEXT_CONSENT } from "@/lib/webinars/room/door";
+import { TEXT_CONSENT, TEXT_REMINDERS_ON } from "@/lib/webinars/room/door";
 
 // The registration form of /webinar/<slug>, drawn as mockup 1: a white card
 // with first name and mobile side by side, email, state and language, the
@@ -36,6 +36,8 @@ export interface CalendarInfo {
 const gTime = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 
 export default function WebinarRegistration({ slug, locale, demo, liveRoom = false, calendar }: { slug: string; locale: "en" | "es"; demo: boolean; liveRoom?: boolean; calendar: CalendarInfo }) {
+  // The text box shows only while texts are on (room/door.ts TEXT_REMINDERS_ON: off; reminders go on WhatsApp).
+  const textBox = liveRoom && TEXT_REMINDERS_ON;
   const c = WEBINAR_PUBLIC_COPY[locale];
   const p = PAGE_COPY[locale];
   const [form, setForm] = useState({ firstName: "", phone: "", email: "", state: "TX", language: locale, question: "", consent: false, textConsent: false });
@@ -71,14 +73,14 @@ export default function WebinarRegistration({ slug, locale, demo, liveRoom = fal
         question: form.question || null,
         remindersConsent: form.consent,
         consentVersion: REMINDERS_CONSENT.version,
-        ...(liveRoom ? { textConsent: form.textConsent, textConsentVersion: TEXT_CONSENT.version } : {}),
+        ...(textBox ? { textConsent: form.textConsent, textConsentVersion: TEXT_CONSENT.version } : {}),
         ...(attribution ? { attribution } : {}),
       }),
     }).catch(() => null);
     setSending(false);
     const body = res ? ((await res.json().catch(() => ({}))) as { already?: boolean; problems?: string[] }) : null;
     if (res?.ok) {
-      setDone({ already: Boolean(body?.already), name: form.firstName.trim().split(/\s+/)[0] ?? "", whatsapp: form.consent, text: liveRoom && form.textConsent });
+      setDone({ already: Boolean(body?.already), name: form.firstName.trim().split(/\s+/)[0] ?? "", whatsapp: form.consent, text: textBox && form.textConsent });
       return;
     }
     const fromServer = (body?.problems ?? []).filter((x): x is Problem => x in c.problems);
@@ -185,7 +187,7 @@ export default function WebinarRegistration({ slug, locale, demo, liveRoom = fal
         <input type="checkbox" checked={form.consent} onChange={(e) => set({ consent: e.target.checked })} className="m-0 h-5 w-5 shrink-0 accent-[#12213A]" data-testid="reg-consent" />
         {REMINDERS_CONSENT[locale]}
       </label>
-      {liveRoom && (
+      {textBox && (
         // A SEPARATE, unticked box: text reminders about this class only (room/door.ts TEXT_CONSENT).
         <label className="flex items-start gap-2.5 text-[13px] leading-[1.45] text-[#2E3C52]">
           <input type="checkbox" checked={form.textConsent} onChange={(e) => set({ textConsent: e.target.checked })} className="m-0 h-5 w-5 shrink-0 accent-[#12213A]" data-testid="reg-text-consent" />

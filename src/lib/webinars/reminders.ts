@@ -73,8 +73,8 @@ export const WEBINAR_TEMPLATES: Record<ReminderKind, MessageTemplate> = {
     "credalti_webinar_semana",
     "Recuerda, una semana antes, una clase en vivo a la que la persona se registró.",
     ["nombre", "clase", "fecha", "enlace"],
-    `Hola {{1}}, te recordamos tu clase en vivo con ${BRAND.name}: «{{2}}», el {{3}}. Dura unos 45 minutos y puedes traer tus preguntas. Tu enlace: {{4}}`,
-    `Hi {{1}}, a reminder of your live class with ${BRAND.name}: “{{2}}”, on {{3}}. It runs about 45 minutes and you can bring your questions. Your link: {{4}}`,
+    `Hola {{1}}, te recordamos tu clase en vivo con ${BRAND.name}: «{{2}}», el {{3}}. Puedes traer tus preguntas. Tu enlace: {{4}}`,
+    `Hi {{1}}, a reminder of your live class with ${BRAND.name}: “{{2}}”, on {{3}}. You can bring your questions. Your link: {{4}}`,
   ),
   day: T(
     "credalti_webinar_manana",
@@ -152,6 +152,13 @@ export interface ReminderLinks {
   page: string;
   /** The chat signup (/registro), tagged with the webinar's campaign. */
   signup: string;
+  /**
+   * A class in Credalti's room: this registrant's own way in (room/door.ts
+   * roomUrl with their pass), so the door says "Continue as Rosa (•••• 0142)".
+   * The reminders before and during the class carry it; the replay and the
+   * follow-ups keep the page.
+   */
+  room?: string;
 }
 
 export interface ReminderContext {
@@ -208,13 +215,15 @@ export function reminderParams(kind: ReminderKind, webinar: Webinar, registratio
   const name = registration.firstName.trim().split(/\s+/)[0] ?? "";
   const title = titleOf(webinar, locale);
   const time = `${webinarTime(webinar.startsAt, locale)} (${locale === "es" ? "hora de Texas" : "Texas time"})`;
+  const join = links.room ?? links.page;
   switch (kind) {
     case "week":
-      return [name, title, webinarWhen(webinar.startsAt, locale), links.page];
+      return [name, title, webinarWhen(webinar.startsAt, locale), join];
     case "day":
     case "hour":
-      return [name, title, time, links.page];
+      return [name, title, time, join];
     case "live":
+      return [name, title, join];
     case "replay":
       return [name, title, links.page];
     case "followup_2":

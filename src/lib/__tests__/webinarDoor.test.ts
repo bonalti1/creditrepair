@@ -163,3 +163,28 @@ describe("the live class screen's words (mockup 5b)", () => {
     }
   });
 });
+
+describe("reminders on WhatsApp through HighLevel (owner's decision: no text messages)", () => {
+  it("the text box is off; the HighLevel route needs an https address and opens WhatsApp for the reminders", async () => {
+    const { TEXT_REMINDERS_ON } = await import("../webinars/room/door");
+    const { highLevelWhatsAppUrl, reminderChannels } = await import("../webinars/highlevelWhatsApp");
+    expect(TEXT_REMINDERS_ON).toBe(false);
+    expect(highLevelWhatsAppUrl({ HIGHLEVEL_WHATSAPP_WEBHOOK_URL: "http://hooks.example.test/x" })).toBeNull();
+    expect(highLevelWhatsAppUrl({})).toBeNull();
+    expect(highLevelWhatsAppUrl({ HIGHLEVEL_WHATSAPP_WEBHOOK_URL: " https://hooks.example.test/x " })).toBe("https://hooks.example.test/x");
+    const none = { whatsapp: false, email: false, approvedTemplates: [] as string[], simulated: false };
+    expect(reminderChannels(none, {}).whatsapp).toBe(false);
+    expect(reminderChannels(none, { HIGHLEVEL_WHATSAPP_WEBHOOK_URL: "https://hooks.example.test/x" }).whatsapp).toBe(true);
+  });
+
+  it("a room class's reminders before and during it carry the person's own room link; the replay keeps the page", async () => {
+    const { reminderParams } = await import("../webinars/reminders");
+    const w = { ...webinar(), language: "es", host: "Itzel", replayUrl: "https://x.test/r" } as unknown as Parameters<typeof reminderParams>[1];
+    const links = { page: "https://app.test/webinar/credito-en-vivo", signup: "https://app.test/registro", room: "https://app.test/webinar/credito-en-vivo/sala?r=reg.x.y" };
+    const who = { firstName: "Rosa", locale: "es" as const };
+    expect(reminderParams("hour", w, who, links).at(-1)).toBe(links.room);
+    expect(reminderParams("live", w, who, links).at(-1)).toBe(links.room);
+    expect(reminderParams("replay", w, who, links).at(-1)).toBe(links.page);
+    expect(reminderParams("hour", w, who, { page: links.page, signup: links.signup }).at(-1)).toBe(links.page);
+  });
+});

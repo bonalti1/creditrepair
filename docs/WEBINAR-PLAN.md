@@ -181,8 +181,13 @@ and computers, using the real slides, before any customer is invited.
   go only to people who ticked it, only about that class (confirmation, 1 day, 1 hour, "we're live", the
   replay), inside quiet hours, STOP and dedupe. The database now allows `sms` for those five reminders only, and
   refuses a text to a registration without the box ticked. The other automatic messages stay WhatsApp and
-  email. Who sends them is still decision D-13 (HighLevel recommended; carriers need a registered business
-  texting number, A2P 10DLC, and filter credit-repair texts, so the texts stay about the class only).
+  email.
+- **Decided (D-13, December 2026): no texts. Reminders go on WhatsApp through HighLevel**, where Credalti's
+  WhatsApp already lives and the team already sends. The text box is hidden (`TEXT_REMINDERS_ON = false`); the
+  text code and its database rules stay, unused. The app still decides every reminder and hands each one to a
+  HighLevel workflow (`HIGHLEVEL_WHATSAPP_WEBHOOK_URL`); a STOP / BAJA answered on WhatsApp comes back through
+  `/api/webhooks/highlevel/optout`. For a class in the room, the reminders before and during it carry the
+  person's own link into the room. Setup steps: `docs/HIGHLEVEL.md` §5.
 
 Tests: unit (the door's timing, names and phones, the pass, the cookie, the consents' words, the .ics), database
 (the migration, row level security, the door route with registrants, walk-ins, rejoins and passes, and texts
@@ -252,8 +257,7 @@ approving.**
 | Large calls over 200 | Only if needed | Ask Daily support; no price found |
 | Interactive live streaming, recording, streaming out to Facebook or YouTube | Only if decided later | Separate Daily features with their own prices; quote first |
 | Staging deployment and a staging Supabase | Step 0 Level B | Free tiers, if the owner does not already have one |
-| WhatsApp reminders | Already running | Meta's per-message fees, unchanged |
-| Text reminders | From step 1, if D-13 | Per-message fees of HighLevel or the text provider, plus the one-time business number (A2P 10DLC) registration; prices not checked yet |
+| WhatsApp reminders through HighLevel | From step 1 (D-13) | HighLevel's WhatsApp add-on, about $10 a month, plus about $0.0034 per Utility template (to confirm in HighLevel). No texts, so no A2P registration |
 
 ## 10. Open legal items (parked; for the lawyer, later)
 
@@ -301,6 +305,5 @@ into `main` without the owner's word.
 11. **D-11** Whether classes also go out live on Facebook or YouTube (paid streaming-out, later), or social lives
     stay separate as today.
 12. **D-12** Who is on camera (host, specialist, moderator) and who moderates the chat and the held messages.
-13. **D-13** Text reminders for registrants who tick the box: sent by HighLevel (recommended) or by a text
-    provider from the app; which texting number; and whether a registered business number (A2P 10DLC) already
-    exists on the HighLevel sub-account.
+13. **D-13 — decided:** no text messages. Class reminders go on WhatsApp through HighLevel (`docs/HIGHLEVEL.md`
+    §5).

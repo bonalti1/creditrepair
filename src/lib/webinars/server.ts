@@ -5,6 +5,7 @@ import { attributionIndex, attributeLead } from "../ads/attribution";
 import { adLeadFromRow, loadAdsSnapshot, shortName as adShortName } from "../ads/server";
 import { addDays, dayInZone } from "../ads/window";
 import { availabilityFromEnv } from "../autopilot/channels";
+import { highLevelReminderPayload, highLevelWhatsAppUrl, postToHighLevel, reminderChannels } from "./highlevelWhatsApp";
 import { currentOptOut } from "../autopilot/optout";
 import { recordOptChange } from "../autopilot/store";
 import type { ChannelAvailability } from "../autopilot/types";
@@ -19,7 +20,7 @@ import { siteUrl } from "../site/routes";
 import { loadStaffClients } from "../staff/load";
 import { leadFromWebinar, leadTags, liveFunnelSource, type FunnelLead, type VideoEvents } from "./live";
 import { REMINDERS_CONSENT } from "./publicCopy";
-import { consentHash, TEXT_CONSENT } from "./room/door";
+import { consentHash, makePass, roomUrl, TEXT_CONSENT } from "./room/door";
 import type { CleanRegistration } from "./register";
 import { planReminder, type PlannedReminder } from "./reminders";
 import { TEXAS_TZ } from "./time";
@@ -596,6 +597,12 @@ export type ReminderDeliver = (registration: Registration, message: PlannedRemin
 
 /** WhatsApp (text inside the 24-hour window, else the approved template) or email with the legal footer and its unsubscribe link. Never SMS. */
 export const deliverReminder: ReminderDeliver = async (registration, message) => {
+  const viaHighLevel = message.channel === "whatsapp" ? highLevelWhatsAppUrl() : null;
+  if (viaHighLevel) {
+    // Credalti's WhatsApp lives in HighLevel: hand it the one reminder (highlevelWhatsApp.ts).
+    const r = await postToHighLevel(viaHighLevel, highLevelReminderPayload(registration, message));
+    return r.ok ? { ok: true, providerRef: "highlevel" } : { ok: false, providerRef: null, note: `highlevel: ${r.error ?? "error"}`.slice(0, 200) };
+  }
   if (message.channel === "whatsapp") {
     const to = registration.phone.replace(/^\+/, "");
     if (message.mode === "text") {
@@ -632,7 +639,7 @@ export async function runWebinarReminders(
   deps: { deliver?: ReminderDeliver; channels?: ChannelAvailability; env?: Record<string, string | undefined> } = {},
 ): Promise<RemindersSummary> {
   const env = deps.env ?? process.env;
-  const channels = deps.channels ?? availabilityFromEnv(env);
+  const channels = deps.channels ?? reminderChannels(availabilityFromEnv(env), env);
   const deliver = deps.deliver ?? deliverReminder;
   const summary: RemindersSummary = { webinars: 0, registrations: 0, sent: 0, failed: 0, duplicates: 0 };
   const from = new Date(now.getTime() - 7 * 24 * 3_600_000).toISOString();
@@ -666,7 +673,9 @@ export async function runWebinarReminders(
     for (const reg of regs) {
       summary.registrations += 1;
       const lead = leadBy.get(reg.phone);
-      const plan = planReminder(webinar, reg, { page: `${links.page}?lang=${reg.locale}`, signup: links.signup }, {
+      // A class in Credalti's room: the reminders carry this person's own way in (their pass, never their phone).
+      const room = webinar.liveRoom && env.UNSUBSCRIBE_SECRET ? roomUrl(origin, webinar.slug, makePass("reg", reg.id, webinar.id, env.UNSUBSCRIBE_SECRET)) : undefined;
+      const plan = planReminder(webinar, reg, { page: `${links.page}?lang=${reg.locale}`, signup: links.signup, ...(room ? { room } : {}) }, {
         now,
         optedOut: currentOptOut(optsBy.get(reg.phone) ?? []) !== null,
         written: writtenBy.get(reg.id) ?? new Set(),

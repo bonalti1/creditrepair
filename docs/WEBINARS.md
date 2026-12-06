@@ -171,7 +171,7 @@ recibir estos mensajes, responde BAJA."
 
 | Name | Params | English | Spanish |
 | --- | --- | --- | --- |
-| `credalti_webinar_semana` | name, class, date, link | Hi {{1}}, a reminder of your live class with Credalti: “{{2}}”, on {{3}}. It runs about 45 minutes and you can bring your questions. Your link: {{4}} | Hola {{1}}, te recordamos tu clase en vivo con Credalti: «{{2}}», el {{3}}. Dura unos 45 minutos y puedes traer tus preguntas. Tu enlace: {{4}} |
+| `credalti_webinar_semana` | name, class, date, link | Hi {{1}}, a reminder of your live class with Credalti: “{{2}}”, on {{3}}. You can bring your questions. Your link: {{4}} | Hola {{1}}, te recordamos tu clase en vivo con Credalti: «{{2}}», el {{3}}. Puedes traer tus preguntas. Tu enlace: {{4}} |
 | `credalti_webinar_manana` | name, class, time, link | Hi {{1}}, your live class “{{2}}” is tomorrow at {{3}}. Your link: {{4}} | Hola {{1}}, mañana es tu clase en vivo «{{2}}», a las {{3}}. Tu enlace: {{4}} |
 | `credalti_webinar_una_hora` | name, class, time, link | Hi {{1}}, your live class “{{2}}” starts in one hour, at {{3}}. Your link: {{4}} | Hola {{1}}, tu clase en vivo «{{2}}» empieza en una hora, a las {{3}}. Tu enlace: {{4}} |
 | `credalti_webinar_en_vivo` | name, class, link | Hi {{1}}, we're live now: “{{2}}”. Join here: {{3}} | Hola {{1}}, ya estamos en vivo: «{{2}}». Entra aquí: {{3}} |

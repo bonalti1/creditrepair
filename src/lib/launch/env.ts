@@ -50,6 +50,7 @@ export const SECRET_ENV: readonly string[] = [
   "SALES_WEBHOOK_URL",
   "TEAM_WEBHOOK_URL",
   "HIGHLEVEL_INBOUND_WEBHOOK_URL",
+  "HIGHLEVEL_WHATSAPP_WEBHOOK_URL",
 ];
 
 export type LobMode = "test" | "live" | "unknown";

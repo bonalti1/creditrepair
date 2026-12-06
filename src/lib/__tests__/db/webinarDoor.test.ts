@@ -190,3 +190,74 @@ describe("live classes: the door", () => {
     expect(await read(h.anon)).toBe(0);
   });
 });
+
+describe("class reminders on WhatsApp through HighLevel", () => {
+  // The class is moved to a fixed evening (7:00 p.m. Texas) so the run's clock is never in quiet hours.
+  const START = "2027-01-15T01:00:00Z";
+  const at = (minutes: number) => new Date(Date.parse(START) + minutes * 60_000);
+  const HOOK = "https://hooks.example.test/credalti-class-reminders";
+  const PHONE = "+18325550177";
+  let sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+  let marisol: string;
+
+  beforeAll(async () => {
+    await h.sql(`update public.webinars set starts_at = $2 where id = $1`, [webinarId, START]);
+    const [row] = await h.sql<{ id: string }>(
+      `insert into public.webinar_registrations (webinar_id, first_name, phone_e164, state, served, locale, goal, timeline, reminders_consent, consent_version, consent_text_hash, created_at)
+       values ($1, 'Marisol', $2, 'TX', 'texas', 'es', 'learning', 'learning', true, $3, $4, '2027-01-10T18:00:00Z') returning id`,
+      [webinarId, PHONE, REMINDERS_CONSENT.version, "a".repeat(64)],
+    );
+    marisol = row!.id;
+    process.env.HIGHLEVEL_WHATSAPP_WEBHOOK_URL = HOOK;
+    process.env.WHATSAPP_APPROVED_TEMPLATES = "credalti_webinar_una_hora,credalti_webinar_en_vivo";
+    process.env.HIGHLEVEL_WEBHOOK_SECRET = "test-highlevel-secret";
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url !== HOOK) return real(input, init);
+      sent.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return new Response("{}", { status: 200 });
+    });
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+    delete process.env.HIGHLEVEL_WHATSAPP_WEBHOOK_URL;
+    delete process.env.WHATSAPP_APPROVED_TEMPLATES;
+    delete process.env.HIGHLEVEL_WEBHOOK_SECRET;
+  });
+
+  it("one hour before: the app hands HighLevel one template, in her language, with her own way into the room (a pass, never her phone)", async () => {
+    const { runWebinarReminders } = await import("../../webinars/server");
+    sent = [];
+    const summary = await runWebinarReminders(h.service, at(-30));
+    expect(summary).toMatchObject({ sent: 1, failed: 0 });
+    expect(sent).toHaveLength(1);
+    const body = sent[0]!.body;
+    expect(body).toMatchObject({ event: "webinar_reminder", kind: "hour", template: "credalti_webinar_una_hora", language: "es", mode: "template", phone: PHONE, firstName: "Marisol", var1: "Marisol", var2: "Preguntas de crédito, en vivo" });
+    expect(String(body.var4)).toMatch(new RegExp(`/webinar/${SLUG}/sala\\?r=reg\\.${marisol}\\.`));
+    expect(String(body.var4)).not.toMatch(/832|0177/);
+    expect(Object.keys(body).sort()).toEqual(["dedupeKey", "event", "firstName", "kind", "language", "message", "mode", "phone", "template", "var1", "var2", "var3", "var4"]);
+    const [msg] = await h.sql<Record<string, unknown>>(`select channel, status, provider_ref, template from public.webinar_messages where registration_id = $1`, [marisol]);
+    expect(msg).toMatchObject({ channel: "whatsapp", status: "sent", provider_ref: "highlevel", template: "credalti_webinar_una_hora" });
+    // A second run sends nothing: each reminder once.
+    sent = [];
+    await runWebinarReminders(h.service, at(-20));
+    expect(sent).toHaveLength(0);
+  });
+
+  it("BAJA answered on WhatsApp comes back from HighLevel and stops the next reminder; an ordinary message or a wrong secret changes nothing", async () => {
+    const optout = (await import("@/app/api/webhooks/highlevel/optout/route")).POST;
+    as(null);
+    expect((await optout(request("/api/webhooks/highlevel/optout", { phone: "(832) 555-0177", message: "BAJA" }, { "x-credalti-secret": "wrong" }))).status).toBe(401);
+    expect(await json(await optout(request("/api/webhooks/highlevel/optout", { phone: "(832) 555-0177", message: "stop by tomorrow?" }, { "x-credalti-secret": "test-highlevel-secret" })))).toEqual({ status: 200, body: { ok: true, recorded: false } });
+    expect((await optout(request("/api/webhooks/highlevel/optout", { phone: "555-0177", message: "BAJA" }, { "x-credalti-secret": "test-highlevel-secret" }))).status).toBe(422);
+    expect(await json(await optout(request("/api/webhooks/highlevel/optout", { phone: "(832) 555-0177", message: " baja " }, { authorization: "Bearer test-highlevel-secret" })))).toEqual({ status: 200, body: { ok: true, recorded: true, kind: "opt_out" } });
+    const { runWebinarReminders } = await import("../../webinars/server");
+    sent = [];
+    await runWebinarReminders(h.service, at(5)); // "we're live" would be due
+    expect(sent).toHaveLength(0);
+    const opts = await h.sql<Record<string, unknown>>(`select phone_e164, kind, channel, keyword from public.message_opt_outs where phone_e164 = $1`, [PHONE]);
+    expect(opts).toEqual([{ phone_e164: PHONE, kind: "opt_out", channel: "whatsapp", keyword: "BAJA" }]);
+  });
+});

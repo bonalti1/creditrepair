@@ -234,6 +234,144 @@ does not replay a client's history; where the records keep no date
 (documents complete, paused for payment) the event is dated when the sync
 noticed it.
 
+## 5. Class reminders on WhatsApp, sent from HighLevel
+
+Credalti's WhatsApp number is connected inside the HighLevel sub-account, and
+the team already sends from there. So the class reminders go **through
+HighLevel**. The app decides everything:
+- who ticked the reminders box;
+- which reminder is due (1 week, 1 day, 1 hour, "we're live", the replay, the two follow-ups);
+- quiet hours (9 p.m. to 8 a.m. Texas);
+- STOP / BAJA;
+- each reminder once.
+
+Then it hands HighLevel one message at a time. HighLevel only sends it.
+Code: `src/lib/webinars/highlevelWhatsApp.ts`.
+
+```
+app (every 10 min) ──POST one reminder──▶ HighLevel workflow "Credalti · class reminders" (Inbound Webhook)
+                                           → find or create the contact by phone
+                                           → send the WhatsApp template named in "template"
+WhatsApp reply STOP / BAJA ──▶ HighLevel workflow "Credalti · STOP" ──▶ POST /api/webhooks/highlevel/optout
+```
+
+**No text messages (SMS).** Carriers' A2P review lists credit repair as a
+rejected business type, so texts stay off (`TEXT_REMINDERS_ON = false` in
+`src/lib/webinars/room/door.ts`; the registration form shows no text box).
+
+### 5a. The templates (once, in HighLevel)
+
+In HighLevel, go to the WhatsApp settings of the Credalti sub-account, then
+Templates. Submit the seven templates in `docs/WEBINARS.md`
+(`credalti_webinar_semana`, `credalti_webinar_manana`,
+`credalti_webinar_una_hora`, `credalti_webinar_en_vivo`,
+`credalti_webinar_repeticion`, `credalti_webinar_seguimiento_2`,
+`credalti_webinar_seguimiento_5`). Rules for each:
+- Category **Utility**.
+- Submit it in Spanish and in English.
+- Use the same name and the same words as the doc, with `{{1}}`…`{{4}}` in place.
+
+Meta approves each one. Then list the approved names, comma-separated, in
+Render under `WHATSAPP_APPROVED_TEMPLATES`. A reminder whose template is not
+listed does not go on WhatsApp; it goes by email if the person gave one.
+
+### 5b. Workflow "Credalti · class reminders"
+
+1. **Automation → Workflows → Create Workflow.** **Trigger:** *Inbound
+   Webhook*. Copy its URL into Render under `HIGHLEVEL_WHATSAPP_WEBHOOK_URL`
+   and redeploy.
+2. Run one test reminder to a made-up contact, so HighLevel receives a first
+   request. Then press **Fetch sample requests** in the trigger and pick it.
+3. **Action:** *Create or Update Contact*:
+   - Phone = `phone`.
+   - First name = `firstName`.
+   - Language = `language`, if you keep that field.
+4. **Action:** *If/Else* on `template`, one branch per template name. Each
+   branch sends **WhatsApp → that template**, in the language given by
+   `language` (`es` or `en`), with variables 1–4 = `var1`…`var4`.
+5. **No SMS step, no call step, no other message.** Nothing else in this
+   workflow writes to the person.
+
+What the app sends (one reminder per request; made-up values):
+
+```json
+{
+  "event": "webinar_reminder",
+  "dedupeKey": "webinar:6b0e…:hour",
+  "kind": "hour",
+  "template": "credalti_webinar_una_hora",
+  "language": "es",
+  "mode": "template",
+  "phone": "+18325550177",
+  "firstName": "Marisol",
+  "var1": "Marisol",
+  "var2": "Preguntas de crédito, en vivo",
+  "var3": "7:00 p. m. (hora de Texas)",
+  "var4": "https://credalti.com/webinar/credito-en-vivo/sala?r=reg.6b0e….k3Jx…",
+  "message": "Hola Marisol, tu clase en vivo … empieza en una hora …"
+}
+```
+
+- **No credit data.** It carries no credit data, no email and no last name.
+- **Room classes get a personal link.** For a class in Credalti's room, the
+  link before and during the class is the person's own way in. The door then
+  says "Continue as Marisol (•••• 0177)", and the link holds a signed pass,
+  never the phone.
+- **`mode`.** It is `text` only inside 24 hours of the person's last WhatsApp
+  message; sending the template then is still fine. `message` is the same
+  words, filled in, for a plain message in that case.
+- **Repeats.** `dedupeKey` is the same if a request is ever repeated, so the
+  workflow may ignore one it has seen.
+- **What the app records.** A 2xx answer means HighLevel accepted the
+  reminder. The app records it as sent with `provider_ref = highlevel`.
+  Whether WhatsApp delivered it shows in HighLevel's conversation.
+- **Which route is used.** When `HIGHLEVEL_WHATSAPP_WEBHOOK_URL` is set, the
+  class reminders always go this way, even if Meta's own keys are set. When
+  it is empty, they go through Meta directly (as before), or by email.
+
+### 5c. Workflow "Credalti · STOP"
+
+1. **Trigger:** *Customer Replied*, channel WhatsApp. Add the filter
+   *message contains* STOP or BAJA (or no filter: the app ignores everything
+   that is not a keyword).
+2. **Action:** *Custom Webhook*:
+   - Method `POST` to `https://<your app>/api/webhooks/highlevel/optout`.
+   - Header `x-credalti-secret` = `HIGHLEVEL_WEBHOOK_SECRET` (the same
+     secret as the lead workflow).
+   - Body:
+
+```json
+{ "phone": "{{contact.phone}}", "message": "{{message.body}}" }
+```
+
+**What the app does with it.** Only a message that *is* a keyword counts:
+STOP, BAJA, PARAR… to stop, or ALTA or START to turn reminders back on
+(`src/lib/autopilot/optout.ts`). "Stop by tomorrow" changes nothing. The app
+records the keyword for that number (`message_opt_outs`), and the next run
+sends that number nothing more. The answer is
+`{"ok": true, "recorded": true, "kind": "opt_out"}`. The message itself is
+never stored. Keep HighLevel's own DND on as well: the person is then stopped
+in both places.
+
+### 5d. Trust: what is verified and what is assumed
+
+- **Verified in tests (Level A, made-up people, nothing sent anywhere):**
+  - the payload above;
+  - one reminder per run, once;
+  - the personal room link holds no phone;
+  - BAJA from HighLevel stops the next reminder;
+  - a wrong secret is refused.
+- **Unverified until the first real test (Level B):** exactly how HighLevel's
+  merge-field picker names the webhook's fields (usually
+  `{{inboundWebhookRequest.var1}}`), and that its WhatsApp action fills a
+  template's variables from them. Test with a teammate's own number before
+  the first class.
+- **Costs** (from the setup research, December 2026; confirm in HighLevel):
+  - HighLevel's WhatsApp add-on is about $10 a month.
+  - A Utility template costs about $0.0034 a message.
+  - *Inbound Webhook* and *Custom Webhook* are premium workflow steps that
+    HighLevel may bill per run.
+
 ## Questions for the attorney
 
 - The consent text above, for contact on WhatsApp (TCPA and the Texas
