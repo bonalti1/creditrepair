@@ -722,7 +722,7 @@ describe("team: what the staff routes accept", () => {
     // The class studio (migration 0046): the whole team runs the class; Alti's autopilot is the administrators'.
     expect(read("src/app/api/staff/webinars/[id]/class/route.ts")).toMatch(/requireCapability\("webinars\.view"\)/);
     expect(read("src/app/api/staff/webinars/[id]/class/route.ts")).toMatch(/ADMIN_ONLY\.has\(action\.action\) && !admin/);
-    expect(staffRoutes.length).toBe(55);
+    expect(staffRoutes.length).toBe(56);
   });
 });
 

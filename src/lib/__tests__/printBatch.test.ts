@@ -271,7 +271,7 @@ describe("print view: the page", () => {
     expect(page).not.toMatch(/jspdf|pdfkit|pdf-lib|react-pdf|html2canvas|puppeteer/i);
     const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { dependencies: Record<string, string> };
     // @ffmpeg/core is the Video Studio's export engine (docs/VIDEO.md), served as static files to the editor only; nothing prints with it.
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(["@anthropic-ai/sdk", "@ffmpeg/core", "@supabase/ssr", "@supabase/supabase-js", "next", "react", "react-dom", "zod"]);
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(["@anthropic-ai/sdk", "@daily-co/daily-js", "@ffmpeg/core", "@supabase/ssr", "@supabase/supabase-js", "next", "react", "react-dom", "zod"]);
   });
 
   it("hides the console's frame on paper", () => {

@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.56.0",
+    "@daily-co/daily-js": "^0.95.0",
     "@ffmpeg/core": "0.12.10",
     "@supabase/ssr": "^0.12.3",
     "@supabase/supabase-js": "^2.45.0",

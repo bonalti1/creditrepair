@@ -11,6 +11,7 @@ import { applyDemoAction, demoClass, demoClassView, type DemoClass } from "@/lib
 import { maskDigits, type StaffClassView } from "@/lib/webinars/room/classRoom";
 import { CLASS_PARTS, partFor, stepLabel } from "@/lib/webinars/room/runOfShow";
 import { BACK_LINK, DemoNote, NoAccess } from "@/components/staff/ui";
+import StudioVideo from "./StudioVideo";
 
 // The class studio (docs/WEBINAR-STEP2.md; mockups 3 and 7 in one screen):
 // the run of show, what every screen shows (the step, the question on air, the
@@ -258,6 +259,7 @@ export default function ClassStudio() {
 
           {/* What everyone sees, and the host's notes */}
           <section className="min-w-0 space-y-4">
+            <StudioVideo webinarId={id} demo={demo} hands={view.hands} recordingWanted={st.recording} live={live} />
             <div className={`${PANEL} p-4`}>
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{t("En la pantalla de todos", "On screen for everyone")}</p>
               {part ? (

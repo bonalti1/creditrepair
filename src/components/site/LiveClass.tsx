@@ -5,6 +5,8 @@ import { holdReason } from "@/lib/webinars/room/messages";
 import { CLASS_COPY, DEMO_CLASS, DEMO_VOTES } from "@/lib/webinars/room/classCopy";
 import type { PrivateLine, PublicLine, TapKind, ViewerSnapshot } from "@/lib/webinars/room/classRoom";
 import { partFor, stepLabel } from "@/lib/webinars/room/runOfShow";
+import { mainPicture, useClassVideo, type VideoPerson } from "@/components/video/useClassVideo";
+import { AudioTrack, VideoTrack } from "@/components/video/VideoTrack";
 
 // The live class (mockup 5b, "Live on a phone": Itzel live, questions, chat,
 // Alti). Top: the host on camera with live captions, her shared screen in the
@@ -21,8 +23,12 @@ import { partFor, stepLabel } from "@/lib/webinars/room/runOfShow";
 // The demo plays the mockup's made-up class. A real class follows the server
 // (/webinar/<slug>/sala/clase, docs/WEBINAR-STEP2.md): the screen asks every
 // 3 seconds (10 when the tab is hidden) and gets the class only when it
-// changed. The video comes from the room in step F; until then the video area
-// shows the part of the class on now.
+// changed. The video (docs/WEBINAR-STEP3.md) comes from the class's Daily
+// room, drawn in our own frame: a shared screen first, else the team's camera,
+// the step card in the corner, guests on stage beside it. A viewer joins
+// watch-only (their pass sends nothing); on stage they get camera and mic
+// for that moment. Without the video set up, the area shows the part of the
+// class on now.
 
 type Tab = "q" | "chat" | "alti" | "next";
 
@@ -83,6 +89,36 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
   const refresh = useCallback(() => {
     revision.current = null;
   }, []);
+
+  // ── The video: joined while the class runs, left when it ends ──
+  const video = useClassVideo();
+  const videoWanted = live && Boolean(snap?.started) && !snap?.ended;
+  const [videoOff, setVideoOff] = useState(false);
+  const { join: joinVideo, leave: leaveVideo, status: videoStatus } = video;
+  useEffect(() => {
+    if (!videoWanted || videoOff || videoStatus !== "idle") return;
+    let stop = false;
+    void (async () => {
+      const res = await fetch(`/webinar/${slug}/sala/video`, { cache: "no-store" }).catch(() => null);
+      if (stop) return;
+      if (!res || res.status !== 200) {
+        // 204: the video isn't set up; the class goes on without it.
+        if (res?.status === 204) setVideoOff(true);
+        return;
+      }
+      const pass = (await res.json().catch(() => null)) as { url?: string; token?: string } | null;
+      if (!stop && pass?.url && pass.token) await joinVideo({ url: pass.url, token: pass.token }, { camera: false, mic: false });
+    })();
+    return () => {
+      stop = true;
+    };
+  }, [videoWanted, videoOff, videoStatus, slug, joinVideo]);
+  useEffect(() => {
+    if (live && snap?.ended && videoStatus === "joined") void leaveVideo();
+  }, [live, snap?.ended, videoStatus, leaveVideo]);
+  const picture = mainPicture(video.people);
+  const others = video.people.filter((p) => !p.local && p.video && p.video !== picture?.track).slice(0, 3);
+  const onStageNow = Boolean(video.me && (video.me.canSend.includes("video") || video.me.canSend.includes("audio")));
 
   // Their votes, kept on this device too (the server counts one per person).
   const voteKey = `credalti-votes:${slug}`;
@@ -312,6 +348,11 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
             <img src="/brand/characters/alti_thumbsup@1x.webp" alt="" className="h-24 w-auto" />
             <span className="text-[15px] font-semibold">{c.ended}</span>
           </div>
+        ) : picture ? (
+          <>
+            <VideoTrack track={picture.track} fit={picture.kind === "screen" ? "contain" : "cover"} className="absolute inset-0 h-full w-full bg-[#0E1A2E]" label={picture.person.name} />
+            <div className="pointer-events-none absolute inset-0" style={{ background: "linear-gradient(180deg,rgba(14,26,46,0.35) 0%,rgba(14,26,46,0) 25%,rgba(14,26,46,0) 70%,rgba(14,26,46,0.5) 100%)" }} />
+          </>
         ) : liveSlide && snap?.started ? (
           liveSlide
         ) : (
@@ -364,10 +405,56 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
           </button>
         )}
 
+        {live && picture && (
+          <div className="absolute right-3 top-[50px] flex flex-col items-end gap-2 lg:top-16" data-testid="live-video-corner">
+            {picture.kind === "screen" ? (
+              <TeamCamera people={video.people} />
+            ) : (
+              part && (
+                <div className="flex h-[84px] w-32 flex-col gap-1 overflow-hidden rounded-xl border-2 border-white/85 bg-white p-2 text-left text-[#12213A] shadow-[0_10px_24px_rgba(0,0,0,0.35)] lg:h-[126px] lg:w-48 lg:p-3" data-testid="live-step-card">
+                  <span className="text-[7px] font-semibold tracking-[0.14em] text-[#8A5C08] lg:text-[9px]">{stepLabel(part.n, locale)}</span>
+                  <strong className="font-display text-[10px] leading-[1.15] lg:text-[14px]">{part.slide[locale]}</strong>
+                </div>
+              )
+            )}
+            {others
+              .filter((p) => !(picture.kind === "screen" && p.team))
+              .map((p) => (
+                <div key={p.sessionId} className="relative h-[64px] w-24 overflow-hidden rounded-xl border-2 border-white/85 bg-[#12213A] lg:h-[96px] lg:w-36">
+                  <VideoTrack track={p.video} className="absolute inset-0 h-full w-full" label={p.name} />
+                  <span className="absolute bottom-1 left-1 rounded-md bg-[rgba(14,26,46,0.75)] px-1.5 py-0.5 text-[9px] font-semibold text-white">{p.name.split(" ")[0]}</span>
+                </div>
+              ))}
+          </div>
+        )}
+        {video.people
+          .filter((p) => !p.local)
+          .map((p) => (
+            <span key={p.sessionId} className="hidden">
+              <AudioTrack track={p.audio} />
+              {p.screenAudio && <AudioTrack track={p.screenAudio} />}
+            </span>
+          ))}
+        {live && picture && (
+          // Credalti's mark on the live picture.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src="/brand/logo/credalti-logo-white.svg" alt="" className="pointer-events-none absolute bottom-3 right-3 h-4 opacity-80 lg:h-5" />
+        )}
+        {onStageNow && (
+          <div className="room-rise absolute inset-x-3 bottom-14 flex flex-wrap items-center gap-2 rounded-2xl bg-[rgba(14,26,46,0.88)] px-3 py-2.5 text-[12px] leading-[1.35] backdrop-blur-[10px] lg:bottom-20" data-testid="live-on-stage">
+            <p className="m-0 min-w-0 flex-1">
+              <strong className="block text-[13px] text-[#F4C862]" data-on-navy>{c.onStage}</strong>
+              {c.stageNote}
+            </p>
+            <button type="button" onClick={() => video.camera(!video.camOn)} className="min-h-9 rounded-full bg-white px-3 text-[12px] font-semibold text-[#12213A]">{video.camOn ? c.cameraOff : c.cameraOn}</button>
+            <button type="button" onClick={() => video.mic(!video.micOn)} className="min-h-9 rounded-full border border-white/40 px-3 text-[12px] font-semibold text-white">{video.micOn ? c.micOff : c.micOn}</button>
+          </div>
+        )}
+
         {/* name + live captions */}
         <div className="absolute inset-x-3 bottom-3 flex flex-col items-start gap-1.5">
           <span className="rounded-full bg-[rgba(14,26,46,0.6)] px-[11px] py-[5px] text-[12px] font-semibold backdrop-blur-[10px]">
-            <span className="text-[#F4C862]">●</span> {hostName} · {c.team}
+            <span className="text-[#F4C862]">●</span> {picture ? picture.person.name.split(" ")[0] || hostName : hostName} · {c.team}
           </span>
           {caption && (
             <div key={caption} className="room-cap max-w-full rounded-xl bg-[rgba(14,26,46,0.72)] px-2.5 py-[7px] text-[13px] leading-[1.4] text-white backdrop-blur-[10px] lg:text-[15px]" aria-live="polite" data-testid="live-caption">
@@ -654,6 +741,18 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
           </div>
         )}
       </aside>
+    </div>
+  );
+}
+
+/** The team's camera in the corner while a screen is shared. */
+function TeamCamera({ people }: { people: VideoPerson[] }) {
+  const cam = people.find((p) => p.team && p.video);
+  if (!cam) return null;
+  return (
+    <div className="relative h-[84px] w-32 overflow-hidden rounded-xl border-2 border-white/85 bg-[#12213A] shadow-[0_10px_24px_rgba(0,0,0,0.35)] lg:h-[126px] lg:w-48">
+      <VideoTrack track={cam.video} className="absolute inset-0 h-full w-full" label={cam.name} />
+      <span className="absolute bottom-1 left-1 rounded-md bg-[rgba(14,26,46,0.75)] px-1.5 py-0.5 text-[9px] font-semibold text-white">{cam.name.split(" ")[0]}</span>
     </div>
   );
 }

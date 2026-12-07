@@ -290,7 +290,8 @@ into `main` without the owner's word.
 ## 12. Owner decisions
 
 1. **D-1** Build here in Credalti on Daily (recommended), or wait and run on STB Live with a Credalti organization.
-2. **D-2** Add the `@daily-co/daily-js` library, and use Daily as the video provider.
+2. **D-2 — decided:** the `@daily-co/daily-js` library is added and Daily is the video provider ("connect all
+   the real video"). Step F is built at Level A (`docs/WEBINAR-STEP3.md`); a Daily account is still D-4.
 3. **D-3** The first class: title, 60 minutes (the existing script is 45), English only or English with Spanish
    help in the chat, or a separate Spanish class.
 4. **D-4** A Daily account of Credalti's own (recommended: separate billing and nothing shared with STB), or a

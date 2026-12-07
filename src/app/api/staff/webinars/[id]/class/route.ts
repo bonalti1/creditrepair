@@ -4,6 +4,7 @@ import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { requireCapability } from "@/lib/staff/access";
 import { can } from "@/lib/staff/permissions";
+import { syncRecording } from "@/lib/webinars/classVideo";
 import { ADMIN_ONLY, invalidateViewers, loadStaffView, staffAction, type StaffAction } from "@/lib/webinars/classServer";
 import { loadWebinarById } from "@/lib/webinars/server";
 
@@ -79,7 +80,14 @@ export async function POST(req: Request, { params }: Params) {
     const result = await staffAction(allowed.db, webinar, { name: allowed.member.name, admin }, action);
     if (!result.ok) return NextResponse.json({ error: result.code, code: result.code }, { status: result.status });
     invalidateViewers(webinar.id);
-    return NextResponse.json({ ok: true });
+    // The video room's recording follows the class: start, end and "Record the class" (docs/WEBINAR-STEP3.md).
+    let recording: string | undefined;
+    if (action.action === "start" || action.action === "end" || action.action === "record_class") {
+      const out = await syncRecording(allowed.db, webinar.id).catch(() => null);
+      if (out) recording = out.ok ? out.value : `failed:${out.code}`;
+      if (out && !out.ok) await reportError(new Error(`daily recording ${out.code} ${out.status ?? ""} ${out.detail ?? ""}`), { where: "api/staff/webinars/class:recording", userId: allowed.member.userId });
+    }
+    return NextResponse.json({ ok: true, recording });
   } catch (error) {
     await reportError(error, { where: "api/staff/webinars/class:post", userId: allowed.member.userId });
     return NextResponse.json({ error: "That did not go through. Try again." }, { status: 500 });

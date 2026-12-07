@@ -360,6 +360,11 @@ export const LAUNCH_TEXT = defineText({
         "The Video Studio writes captions from a clip's sound; typed captions work without it.",
         "Set TRANSCRIBE_API_KEY (an OpenAI key for Whisper); only the clips' sound is sent.",
       ),
+      daily_video: item(
+        "Live class video (Daily)",
+        "Only for classes in Credalti's own room: the video, each person's pass and the recording. Without it the class still runs, without video.",
+        "Set DAILY_API_KEY from Credalti's Daily account, then follow docs/WEBINAR-STEP3.md.",
+      ),
       highlevel: item(
         "HighLevel",
         "Only if leads come through HighLevel.",
@@ -867,6 +872,11 @@ export const LAUNCH_TEXT = defineText({
         "Subtítulos automáticos",
         "El Estudio de video escribe subtítulos con el sonido del clip; los subtítulos escritos a mano funcionan sin esto.",
         "Configura TRANSCRIBE_API_KEY (una clave de OpenAI para Whisper); solo se envía el sonido de los clips.",
+      ),
+      daily_video: item(
+        "Video de las clases (Daily)",
+        "Solo para las clases en la sala de Credalti: el video, el acceso de cada persona y la grabación. Sin esto la clase funciona, sin video.",
+        "Configura DAILY_API_KEY de la cuenta de Daily de Credalti y sigue docs/WEBINAR-STEP3.md.",
       ),
       highlevel: item(
         "HighLevel",
