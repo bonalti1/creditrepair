@@ -40,3 +40,12 @@ later. Attendance from Daily (who watched how long) is not built.
 About $0.004 per person per minute after 10,000 free minutes a month; cloud recording about $0.0135 per
 recorded minute plus storage. Example: 100 people for 60 minutes is 6,000 person-minutes, inside the free
 minutes if it's the only class that month; a 60-minute recording is about $0.81.
+
+## Level B, part 1 (2026-12-07): Daily's API with Credalti's real key
+
+Run from the build machine against Daily with the owner's key, a throwaway room (`lbtest0001`), made-up names,
+nothing recorded, no cost. Result: the private room is created and found again on the second call; host and
+viewer passes are issued, and the viewer's pass can't send camera or mic; starting or stopping a recording in an
+empty room comes back as "nobody in the room", as the code expects; the recordings list reads; the test room was
+deleted afterwards. **Still to do (part 2):** a real class on staging with two or three devices, a guest on
+stage, a few minutes of recording and its download.
