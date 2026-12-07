@@ -141,10 +141,10 @@ function Path({ progress, loc, firstName, showBoard }: { progress: Progress; loc
   const missed = mostMissed(progress);
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 md:p-6" data-testid="learn-path">
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-col gap-4 md:flex-row md:items-end">
+        <div className="min-w-0 md:flex-1">
           <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-amber-800">{t("Centro de aprendizaje", "Learning center")}</p>
-          <h1 className="mt-1 font-display text-[28px] font-bold leading-tight text-blue-950">
+          <h1 className="mt-1 font-display text-[24px] font-bold leading-tight text-blue-950 md:text-[28px]">
             {firstName ? t(`Hola, ${firstName}. `, `Hi, ${firstName}. `) : ""}
             {t("Tu camino: Ventas de Credalti por WhatsApp", "Your path: Credalti sales on WhatsApp")}
           </h1>
@@ -155,7 +155,8 @@ function Path({ progress, loc, firstName, showBoard }: { progress: Progress; loc
             )}
           </p>
         </div>
-        <div className="min-w-[220px] rounded-2xl border border-slate-200 bg-white px-4 py-3" data-testid="learn-progress">
+        <div className="flex flex-col gap-1 md:w-[240px] md:shrink-0">
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3" data-testid="learn-progress">
           <p className="text-[13px] text-slate-600">{t("Tu avance", "Your progress")}</p>
           <p className="font-display text-[26px] font-bold text-blue-950">{t(`${passed} de ${total}`, `${passed} of ${total}`)}</p>
           <div className="mt-1 h-2 rounded-full bg-slate-200" aria-hidden="true">
@@ -167,6 +168,7 @@ function Path({ progress, loc, firstName, showBoard }: { progress: Progress; loc
             {t("Avance del equipo →", "Team progress →")}
           </Link>
         )}
+        </div>
       </div>
 
       <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={t("Módulos", "Modules")}>
@@ -527,8 +529,39 @@ function Board({ loc, own }: { loc: Locale; own: BoardMember }) {
       {failed && <p className="rounded-xl bg-red-50 p-3 text-[14px] text-red-800">{t("No se pudo leer el avance del equipo. Intenta de nuevo.", "Couldn't read the team's progress. Try again.")}</p>}
       {!members && !failed && <p className="text-[15px] text-slate-600">{t("Cargando…", "Loading…")}</p>}
       {members && (
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-          <table className="w-full min-w-[720px] text-left text-[14px]">
+        <ul className="flex flex-col gap-3 md:hidden" aria-label={t("Avance del equipo", "Team progress")}>
+          {rows.map((r) => (
+            <li key={r.handle} className="rounded-2xl border border-slate-200 bg-white p-4" data-testid={`learn-board-card-${r.handle}`}>
+              <div className="flex items-baseline justify-between gap-3">
+                <strong className="min-w-0 text-[16px] text-blue-950">{r.name}</strong>
+                <span className="shrink-0 font-display text-[18px] font-bold text-blue-950">{t(`${r.passed} de ${r.total}`, `${r.passed} of ${r.total}`)}</span>
+              </div>
+              <p className="text-[13px] text-slate-500">
+                {`${ROLE_NAME[loc][r.role] ?? r.role} · `}
+                {r.onModule ? t(`en el módulo ${r.onModule}`, `on module ${r.onModule}`) : t(`módulos 1–${MODULES.length} listos`, `modules 1–${MODULES.length} done`)}
+              </p>
+              <div className="mt-2 h-2 rounded-full bg-slate-200" aria-hidden="true">
+                <div className="h-2 rounded-full bg-amber-400" style={{ width: `${Math.round((r.passed / r.total) * 100)}%` }} />
+              </div>
+              <dl className="mt-3 grid gap-2 text-[14px]">
+                <div>
+                  <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-600">{t("Práctica", "Practice")}</dt>
+                  <dd className="text-slate-800">{r.practiced ? t(`${r.practiced} ${r.practiced === 1 ? "escenario" : "escenarios"} · ${r.practiceAvg}% en promedio`, `${r.practiced} ${r.practiced === 1 ? "scenario" : "scenarios"} · ${r.practiceAvg}% average`) : t("Sin práctica", "No practice yet")}</dd>
+                </div>
+                {r.slip && (
+                  <div>
+                    <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-600">{t("Donde se equivoca", "Where they slip")}</dt>
+                    <dd className="text-slate-800">{`${r.slip.prompt} · ${r.slip.misses === 1 ? t("1 vez", "once") : t(`${r.slip.misses} veces`, `${r.slip.misses} times`)}`}</dd>
+                  </div>
+                )}
+              </dl>
+            </li>
+          ))}
+        </ul>
+      )}
+      {members && (
+        <div className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white md:block">
+          <table className="w-full text-left text-[14px]">
             <thead>
               <tr className="text-[12px] uppercase tracking-[0.08em] text-slate-600">
                 <th scope="col" className="border-b border-slate-200 px-4 py-3 font-semibold">{t("Persona", "Person")}</th>
