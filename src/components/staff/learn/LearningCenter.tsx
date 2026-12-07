@@ -7,6 +7,7 @@ import { useTx } from "@/lib/staff/i18n/StaffLocale";
 import { useStaff } from "@/lib/staff/useStaff";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { COMING, MODULES, MODULE_BY_ID, type Locale, type Module } from "@/lib/training/modules";
+import { boardRow, demoMembers, sortRows, teamMisses, type BoardMember } from "@/lib/training/board";
 import { SCENARIOS, SCENARIO_BY_ID, gradeReply, type Grade, type Scenario } from "@/lib/training/practice";
 import {
   PROGRESS_KEY,
@@ -14,6 +15,7 @@ import {
   emptyProgress,
   isOpen,
   isPassed,
+  mergeProgress,
   mostMissed,
   nextModule,
   parseProgress,
@@ -22,6 +24,7 @@ import {
   recordPass,
   recordPractice,
   runDone,
+  sameProgress,
   startRun,
   type Progress,
   type QuizRun,
@@ -30,12 +33,14 @@ import { BACK_LINK, PRIMARY_BUTTON, SECONDARY_BUTTON } from "@/components/staff/
 
 // The team's learning center (docs/LEARNING-CENTER.md): Leslie's path
 // (sales on WhatsApp, Itzel's way), each module's lesson and its questions
-// until every one is right, and practice with a made-up lead. Progress stays
-// on this device, per teammate.
+// until every one is right, and practice with a made-up lead. Progress is
+// kept on this device, per teammate, and with the database also saved to the
+// teammate's account (migration 0047) for the owner's board.
 //
 //   /equipo/aprende              the path
 //   /equipo/aprende?m=<id>       a module
 //   /equipo/aprende?practica=1   practice (…=<scenario id> for one)
+//   /equipo/aprende?tablero=1    the team's progress (administrators)
 
 const GOLD = "inline-flex min-h-11 items-center justify-center rounded-full bg-amber-400 px-5 text-[15px] font-semibold text-blue-950 hover:bg-amber-300";
 
@@ -43,18 +48,11 @@ function useProgress(handle: string | null) {
   const key = handle ? `${PROGRESS_KEY}:${handle}` : null;
   const [progress, setProgress] = useState<Progress>(emptyProgress());
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    if (!key) return;
-    try {
-      setProgress(parseProgress(window.localStorage.getItem(key)));
-    } catch {
-      setProgress(emptyProgress());
-    }
-    setLoaded(true);
-  }, [key]);
-  const save = useCallback(
+  // With the database, the saved copy (migration 0047) is merged in, so the
+  // owner's board sees it and another device picks up where this one left off.
+  const synced = useMemo(() => isSupabaseConfigured(), []);
+  const keep = useCallback(
     (next: Progress) => {
-      setProgress(next);
       if (!key) return;
       try {
         window.localStorage.setItem(key, JSON.stringify(next));
@@ -64,11 +62,58 @@ function useProgress(handle: string | null) {
     },
     [key],
   );
+  const send = useCallback(async (next: Progress): Promise<Progress | null> => {
+    try {
+      const res = await fetch("/api/staff/training/progress", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ progress: next }) });
+      if (!res.ok) return null;
+      return ((await res.json()) as { progress: Progress }).progress;
+    } catch {
+      return null;
+    }
+  }, []);
+  useEffect(() => {
+    if (!key) return;
+    let local = emptyProgress();
+    try {
+      local = parseProgress(window.localStorage.getItem(key));
+    } catch {
+      // Starts fresh.
+    }
+    setProgress(local);
+    setLoaded(true);
+    if (!synced) return;
+    let gone = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/staff/training/progress", { cache: "no-store" });
+        if (!res.ok || gone) return;
+        const saved = ((await res.json()) as { progress: Progress }).progress;
+        const merged = mergeProgress(local, saved);
+        if (gone) return;
+        setProgress(merged);
+        keep(merged);
+        if (!sameProgress(merged, saved)) void send(merged);
+      } catch {
+        // Keeps this device's copy; the next save tries again.
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [key, synced, keep, send]);
+  const save = useCallback(
+    (next: Progress) => {
+      setProgress(next);
+      keep(next);
+      if (synced) void send(next);
+    },
+    [keep, send, synced],
+  );
   return { progress, save, loaded };
 }
 
 export default function LearningCenter() {
-  const { ready, viewer, locale } = useStaff();
+  const { ready, viewer, locale, can: viewerCan } = useStaff();
   const t = useTx();
   const params = useSearchParams();
   const { progress, save, loaded } = useProgress(viewer?.handle ?? null);
@@ -81,13 +126,14 @@ export default function LearningCenter() {
     const m = MODULE_BY_ID.get(moduleId);
     if (m && isOpen(progress, m)) return <ModuleView key={m.id} module={m} progress={progress} save={save} loc={loc} />;
   }
+  if (params.get("tablero") && viewerCan("team.manage")) return <Board loc={loc} own={{ name: viewer?.name ?? "", handle: viewer?.handle ?? "", role: viewer?.role ?? "", progress, updatedAt: null }} />;
   if (practice) return <Practice key={practice} chosen={SCENARIO_BY_ID.get(practice) ?? null} progress={progress} save={save} loc={loc} />;
-  return <Path progress={progress} loc={loc} firstName={firstName} />;
+  return <Path progress={progress} loc={loc} firstName={firstName} showBoard={viewerCan("team.manage")} />;
 }
 
 // ── The path ─────────────────────────────────────────────────────────────
 
-function Path({ progress, loc, firstName }: { progress: Progress; loc: Locale; firstName: string }) {
+function Path({ progress, loc, firstName, showBoard }: { progress: Progress; loc: Locale; firstName: string; showBoard: boolean }) {
   const t = useTx();
   const passed = passedCount(progress);
   const total = MODULES.length + COMING.length;
@@ -116,6 +162,11 @@ function Path({ progress, loc, firstName }: { progress: Progress; loc: Locale; f
             <div className="h-2 rounded-full bg-amber-400" style={{ width: `${Math.round((passed / total) * 100)}%` }} />
           </div>
         </div>
+        {showBoard && (
+          <Link href="/equipo/aprende?tablero=1" className="inline-flex min-h-11 items-center text-[14px] font-semibold text-blue-700 underline-offset-2 hover:underline" data-testid="learn-board-link">
+            {t("Avance del equipo →", "Team progress →")}
+          </Link>
+        )}
       </div>
 
       <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={t("Módulos", "Modules")}>
@@ -170,7 +221,7 @@ function Path({ progress, loc, firstName }: { progress: Progress; loc: Locale; f
           <ul className="mt-2 flex flex-col gap-1 text-[14px] text-slate-700">
             {missed.map((x) => {
               const q = MODULE_BY_ID.get(x.moduleId)?.questions.find((qq) => qq.id === x.questionId);
-              return q ? <li key={x.questionId}>{`${q.prompt[loc]} · ${t(`${x.misses} veces`, `${x.misses} times`)}`}</li> : null;
+              return q ? <li key={x.questionId}>{`${q.prompt[loc]} · ${x.misses === 1 ? t("1 vez", "once") : t(`${x.misses} veces`, `${x.misses} times`)}`}</li> : null;
             })}
           </ul>
         </section>
@@ -428,6 +479,104 @@ function Practice({ chosen, progress, save, loc }: { chosen: Scenario | null; pr
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+// ── The team's progress (administrators) ─────────────────────────────────
+
+const ROLE_NAME: Record<Locale, Record<string, string>> = {
+  es: { admin: "Administración", specialist: "Especialista", sales: "Ventas" },
+  en: { admin: "Administrator", specialist: "Specialist", sales: "Sales" },
+};
+
+function Board({ loc, own }: { loc: Locale; own: BoardMember }) {
+  const t = useTx();
+  const synced = useMemo(() => isSupabaseConfigured(), []);
+  const [members, setMembers] = useState<BoardMember[] | null>(synced ? null : [own, ...demoMembers()]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!synced) return;
+    let gone = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/staff/training/board", { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as { members: BoardMember[] };
+        if (!gone) setMembers(body.members);
+      } catch {
+        if (!gone) setFailed(true);
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [synced]);
+  const rows = useMemo(() => (members ? sortRows(members.map((m) => boardRow(m, loc))) : []), [members, loc]);
+  const misses = useMemo(() => (members ? teamMisses(members, loc) : []), [members, loc]);
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 md:p-6" data-testid="learn-board">
+      <Link href="/equipo/aprende" className={BACK_LINK}>
+        {t("‹ Tu camino", "‹ Your path")}
+      </Link>
+      <div>
+        <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-amber-800">{t("Solo administradores", "Administrators only")}</p>
+        <h1 className="mt-1 font-display text-[28px] font-bold leading-tight text-blue-950">{t("Avance del equipo", "Team progress")}</h1>
+        {!synced && <p className="mt-2 text-[14px] text-slate-600">{t("Demo: tú y tres compañeros de ejemplo, inventados.", "Demo: you and three made-up example teammates.")}</p>}
+      </div>
+      {failed && <p className="rounded-xl bg-red-50 p-3 text-[14px] text-red-800">{t("No se pudo leer el avance del equipo. Intenta de nuevo.", "Couldn't read the team's progress. Try again.")}</p>}
+      {!members && !failed && <p className="text-[15px] text-slate-600">{t("Cargando…", "Loading…")}</p>}
+      {members && (
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+          <table className="w-full min-w-[720px] text-left text-[14px]">
+            <thead>
+              <tr className="text-[12px] uppercase tracking-[0.08em] text-slate-600">
+                <th scope="col" className="border-b border-slate-200 px-4 py-3 font-semibold">{t("Persona", "Person")}</th>
+                <th scope="col" className="border-b border-slate-200 px-4 py-3 font-semibold">{t("Avance", "Progress")}</th>
+                <th scope="col" className="border-b border-slate-200 px-4 py-3 font-semibold">{t("Práctica", "Practice")}</th>
+                <th scope="col" className="border-b border-slate-200 px-4 py-3 font-semibold">{t("Donde se equivoca", "Where they slip")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.handle} data-testid={`learn-board-row-${r.handle}`}>
+                  <td className="border-b border-slate-100 px-4 py-3 align-top">
+                    <strong className="text-blue-950">{r.name}</strong>
+                    <span className="block text-[13px] text-slate-500">{ROLE_NAME[loc][r.role] ?? r.role}</span>
+                  </td>
+                  <td className="border-b border-slate-100 px-4 py-3 align-top">
+                    {t(`${r.passed} de ${r.total}`, `${r.passed} of ${r.total}`)}
+                    <span className="block text-[13px] text-slate-500">
+                      {r.onModule ? t(`en el módulo ${r.onModule}`, `on module ${r.onModule}`) : t(`módulos 1–${MODULES.length} listos`, `modules 1–${MODULES.length} done`)}
+                    </span>
+                  </td>
+                  <td className="border-b border-slate-100 px-4 py-3 align-top">
+                    {r.practiced ? t(`${r.practiced} ${r.practiced === 1 ? "escenario" : "escenarios"} · ${r.practiceAvg}% en promedio`, `${r.practiced} ${r.practiced === 1 ? "scenario" : "scenarios"} · ${r.practiceAvg}% average`) : <span className="text-slate-500">{t("Sin práctica", "No practice yet")}</span>}
+                  </td>
+                  <td className="border-b border-slate-100 px-4 py-3 align-top">
+                    {r.slip ? `${r.slip.prompt} · ${r.slip.misses === 1 ? t("1 vez", "once") : t(`${r.slip.misses} veces`, `${r.slip.misses} times`)}` : <span className="text-slate-500">—</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {members && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-4" data-testid="learn-board-misses">
+          <h2 className="text-[15px] font-semibold text-blue-950">{t("Las preguntas que más fallan", "The questions missed most")}</h2>
+          {misses.length ? (
+            <ol className="mt-2 flex list-decimal flex-col gap-1 pl-5 text-[14px] text-slate-700">
+              {misses.map((m) => (
+                <li key={`${m.moduleN}-${m.prompt}`}>{`${m.prompt} · ${t(`módulo ${m.moduleN}`, `module ${m.moduleN}`)} · ${t(`${m.missed} de ${m.people} la fallaron`, `${m.missed} of ${m.people} missed it`)}`}</li>
+              ))}
+            </ol>
+          ) : (
+            <p className="mt-2 text-[14px] text-slate-600">{t("Nadie ha fallado una pregunta todavía.", "Nobody has missed a question yet.")}</p>
+          )}
+          <p className="mt-3 text-[13px] text-slate-500">{t("Solo cuenta a quien ya llegó a ese módulo.", "Only people who reached that module count.")}</p>
+        </section>
+      )}
     </div>
   );
 }

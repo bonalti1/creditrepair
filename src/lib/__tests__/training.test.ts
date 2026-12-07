@@ -4,7 +4,8 @@ import { ROLE_PERMISSIONS } from "@/lib/staff/permissions";
 import { COACH_SYSTEM, coach, coachUserTurn, type CoachCaller } from "@/lib/training/coachModel";
 import { COMING, MODULES } from "@/lib/training/modules";
 import { SCENARIOS, SCENARIO_BY_ID, gradeReply } from "@/lib/training/practice";
-import { answer, emptyProgress, isOpen, mostMissed, nextModule, parseProgress, passedCount, recordMiss, recordPass, recordPractice, runDone, startRun } from "@/lib/training/progress";
+import { boardRow, demoMembers, PATH_TOTAL, sortRows, teamMisses } from "@/lib/training/board";
+import { answer, emptyProgress, isOpen, mergeProgress, mostMissed, nextModule, parseProgress, passedCount, recordMiss, recordPass, recordPractice, runDone, sanitizeProgress, startRun } from "@/lib/training/progress";
 
 // Level A: the learning center (docs/LEARNING-CENTER.md). Made-up people only.
 
@@ -141,5 +142,73 @@ describe("Alti's coaching", () => {
 
   it("is open to every role (clients.followup)", () => {
     for (const role of Object.keys(ROLE_PERMISSIONS) as (keyof typeof ROLE_PERMISSIONS)[]) expect(ROLE_PERMISSIONS[role].can["clients.followup"], role).toBe(true);
+  });
+});
+
+describe("saving progress to the database (migration 0047)", () => {
+  const ids = SCENARIOS.map((s) => s.id);
+  it("keeps only known modules, questions and scenarios, with whole non-negative numbers and real dates", () => {
+    const raw = {
+      v: 1,
+      modules: {
+        simple: { passedAt: "2026-12-01T10:00:00Z", misses: { "simple-1": 2.7, "simple-2": -4, "made-up": 9 }, runs: "x" },
+        nope: { passedAt: "2026-12-01", misses: {}, runs: 1 },
+        "first-message": { passedAt: "<script>", misses: null, runs: 1e9 },
+      },
+      practice: { info: { best: 99, tries: 3 }, hacked: { best: 1, tries: 1 } },
+      extra: "dropped",
+    };
+    const p = sanitizeProgress(raw, undefined, ids);
+    expect(Object.keys(p.modules).sort()).toEqual(["first-message", "simple"]);
+    expect(p.modules.simple).toEqual({ passedAt: "2026-12-01T10:00:00.000Z", misses: { "simple-1": 2 }, runs: 0 });
+    expect(p.modules["first-message"]).toEqual({ passedAt: null, misses: {}, runs: 10_000 });
+    expect(p.practice).toEqual({ info: { best: 20, tries: 3 } });
+    expect(sanitizeProgress("nonsense", undefined, ids)).toEqual(emptyProgress());
+    expect(sanitizeProgress({ v: 2, modules: {}, practice: {} }, undefined, ids)).toEqual(emptyProgress());
+  });
+
+  it("merges two devices without losing anything: first pass date, most misses, best score", () => {
+    let a = recordPass(recordMiss(emptyProgress(), "simple", "simple-1"), "simple", new Date("2026-12-02T00:00:00Z"));
+    a = recordPractice(a, "info", 3);
+    let b = recordPass(emptyProgress(), "simple", new Date("2026-12-01T00:00:00Z"));
+    b = recordMiss(recordMiss(b, "simple", "simple-2"), "simple", "simple-2");
+    b = recordPass(recordMiss(b, "first-message", "first-1"), "first-message", new Date("2026-12-03T00:00:00Z"));
+    b = recordPractice(recordPractice(b, "info", 5), "guarantee", 2);
+    const m = mergeProgress(a, b);
+    expect(m.modules.simple).toEqual({ passedAt: "2026-12-01T00:00:00.000Z", misses: { "simple-1": 1, "simple-2": 2 }, runs: 1 });
+    expect(m.modules["first-message"]?.passedAt).toBe("2026-12-03T00:00:00.000Z");
+    expect(m.practice).toEqual({ info: { best: 5, tries: 1 }, guarantee: { best: 2, tries: 1 } });
+    expect(mergeProgress(m, m)).toEqual(m);
+    expect(mergeProgress(emptyProgress(), m)).toEqual(m);
+  });
+});
+
+describe("the owner's board", () => {
+  const members = demoMembers();
+  it("shows each person's modules passed out of the whole path, the module they're on, practice and where they slip", () => {
+    const rows = members.map((m) => boardRow(m, "es"));
+    const ana = rows.find((r) => r.handle === "demo-ana")!;
+    expect(PATH_TOTAL).toBe(8);
+    expect(ana).toMatchObject({ passed: 4, total: 8, onModule: null, practiced: 3 });
+    expect(ana.practiceAvg).toBeGreaterThan(0);
+    expect(ana.practiceAvg).toBeLessThanOrEqual(100);
+    const jorge = rows.find((r) => r.handle === "demo-jorge")!;
+    expect(jorge).toMatchObject({ passed: 1, onModule: 2, practiced: 0, practiceAvg: null });
+    expect(jorge.slip?.misses).toBe(2);
+    expect(sortRows(rows)[0]?.handle).toBe("demo-jorge");
+  });
+
+  it("ranks the team's most-missed questions among the people who reached each module", () => {
+    const top = teamMisses(members, "es");
+    // sit-2: Ana and Rosa reached module 3, both missed it.
+    expect(top[0]).toMatchObject({ moduleN: 3, pct: 100, missed: 2, people: 2 });
+    expect(top.length).toBeLessThanOrEqual(3);
+    expect(teamMisses([], "es")).toEqual([]);
+  });
+
+  it("is for administrators only (team.manage)", () => {
+    expect(ROLE_PERMISSIONS.admin.can["team.manage"]).toBe(true);
+    expect(ROLE_PERMISSIONS.specialist.can["team.manage"]).toBe(false);
+    expect(ROLE_PERMISSIONS.sales.can["team.manage"]).toBe(false);
   });
 });

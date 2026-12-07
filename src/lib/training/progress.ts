@@ -110,3 +110,70 @@ export function mostMissed(progress: Progress, limit = 3, modules: Module[] = MO
   for (const m of modules) for (const [questionId, misses] of Object.entries(progress.modules[m.id]?.misses ?? {})) if (misses > 0) all.push({ moduleId: m.id, questionId, misses });
   return all.sort((a, b) => b.misses - a.misses).slice(0, limit);
 }
+
+// ── Saving to the database (migration 0047) ──────────────────────────────
+// The browser sends its progress; the server keeps only what it knows (module,
+// question and practice ids from this file's content, small whole numbers, a
+// real date), merges it with what it already has, and stores the result. The
+// same merge runs in the browser when it reads the saved copy, so two devices
+// end up with the same record.
+
+const MAX_COUNT = 10_000;
+const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.min(MAX_COUNT, Math.max(0, Math.floor(v))) : 0);
+const isoDate = (v: unknown): string | null => {
+  if (typeof v !== "string" || v.length > 40) return null;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+};
+const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/** Keeps only known ids and sane values; anything else is dropped. */
+export function sanitizeProgress(raw: unknown, modules: Module[] = MODULES, scenarioIds: readonly string[] = []): Progress {
+  const p = record(raw);
+  const out = emptyProgress();
+  if (p.v !== 1) return out;
+  const mods = record(p.modules);
+  for (const m of modules) {
+    const mp = record(mods[m.id]);
+    if (!mods[m.id]) continue;
+    const misses: Record<string, number> = {};
+    const rawMisses = record(mp.misses);
+    for (const q of m.questions) {
+      const n = count(rawMisses[q.id]);
+      if (n > 0) misses[q.id] = n;
+    }
+    out.modules[m.id] = { passedAt: isoDate(mp.passedAt), misses, runs: count(mp.runs) };
+  }
+  const prac = record(p.practice);
+  for (const id of scenarioIds) {
+    if (!prac[id]) continue;
+    const pp = record(prac[id]);
+    out.practice[id] = { best: Math.min(count(pp.best), 20), tries: count(pp.tries) };
+  }
+  return out;
+}
+
+/** Two copies of the same person's progress: nothing done is lost. */
+export function mergeProgress(a: Progress, b: Progress): Progress {
+  const out = emptyProgress();
+  for (const id of new Set([...Object.keys(a.modules), ...Object.keys(b.modules)])) {
+    const x = a.modules[id];
+    const y = b.modules[id];
+    if (!x || !y) {
+      out.modules[id] = (x ?? y)!;
+      continue;
+    }
+    const misses: Record<string, number> = { ...x.misses };
+    for (const [q, n] of Object.entries(y.misses)) misses[q] = Math.max(misses[q] ?? 0, n);
+    const passedAt = x.passedAt && y.passedAt ? (x.passedAt < y.passedAt ? x.passedAt : y.passedAt) : (x.passedAt ?? y.passedAt);
+    out.modules[id] = { passedAt, misses, runs: Math.max(x.runs, y.runs) };
+  }
+  for (const id of new Set([...Object.keys(a.practice), ...Object.keys(b.practice)])) {
+    const x = a.practice[id];
+    const y = b.practice[id];
+    out.practice[id] = x && y ? { best: Math.max(x.best, y.best), tries: Math.max(x.tries, y.tries) } : (x ?? y)!;
+  }
+  return out;
+}
+
+export const sameProgress = (a: Progress, b: Progress): boolean => JSON.stringify(a) === JSON.stringify(b);
