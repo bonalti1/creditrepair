@@ -92,18 +92,22 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
 
   // ── The video: joined while the class runs, left when it ends ──
   const video = useClassVideo();
-  const videoWanted = live && Boolean(snap?.started) && !snap?.ended;
+  // The demo joins the demo's live room when it is set up, while a host is in it (src/lib/webinars/demoVideo.ts).
+  const videoWanted = (live && Boolean(snap?.started) && !snap?.ended) || demo;
   const [videoOff, setVideoOff] = useState(false);
+  const [videoTry, setVideoTry] = useState(0);
   const { join: joinVideo, leave: leaveVideo, status: videoStatus } = video;
   useEffect(() => {
-    if (!videoWanted || videoOff || videoStatus !== "idle") return;
+    if (!videoWanted || videoOff || (videoStatus !== "idle" && !(demo && videoStatus === "left"))) return;
     let stop = false;
+    let again: number | undefined;
     void (async () => {
-      const res = await fetch(`/webinar/${slug}/sala/video`, { cache: "no-store" }).catch(() => null);
+      const res = await fetch(`/webinar/${slug}/sala/video${demo ? `?name=${encodeURIComponent(firstName)}` : ""}`, { cache: "no-store" }).catch(() => null);
       if (stop) return;
       if (!res || res.status !== 200) {
-        // 204: the video isn't set up; the class goes on without it.
+        // 204: the video isn't set up; the class goes on without it. 202: the demo's host isn't in yet.
         if (res?.status === 204) setVideoOff(true);
+        else if (demo) again = window.setTimeout(() => setVideoTry((n) => n + 1), 15_000);
         return;
       }
       const pass = (await res.json().catch(() => null)) as { url?: string; token?: string } | null;
@@ -111,8 +115,16 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
     })();
     return () => {
       stop = true;
+      window.clearTimeout(again);
     };
-  }, [videoWanted, videoOff, videoStatus, slug, joinVideo]);
+  }, [videoWanted, videoOff, videoStatus, slug, joinVideo, demo, firstName, videoTry]);
+  // The demo: when the host has left for a minute, leave too (no minutes spent on an empty room), and wait for them again.
+  const hostIn = video.people.some((p) => p.team);
+  useEffect(() => {
+    if (!demo || videoStatus !== "joined" || hostIn) return;
+    const timer = window.setTimeout(() => void leaveVideo(), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [demo, videoStatus, hostIn, leaveVideo]);
   useEffect(() => {
     if (live && snap?.ended && videoStatus === "joined") void leaveVideo();
   }, [live, snap?.ended, videoStatus, leaveVideo]);
@@ -333,7 +345,7 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
         style={{ background: "radial-gradient(380px 300px at 45% 35%,#3A4A63 0%,#12213A 70%)" }}
         aria-label={locale === "es" ? "Video en vivo" : "Live video"}
       >
-        {demo ? (
+        {demo && !picture ? (
           swapped ? (
             <div className="room-rise absolute inset-x-3.5 bottom-16 top-[52px] overflow-hidden rounded-[18px] bg-white lg:inset-x-10 lg:bottom-24 lg:top-20">{slide(false)}</div>
           ) : (
@@ -342,7 +354,7 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
               <div className="absolute inset-0" style={{ background: "linear-gradient(180deg,rgba(14,26,46,0.35) 0%,rgba(14,26,46,0) 25%,rgba(14,26,46,0) 60%,rgba(14,26,46,0.55) 100%)" }} />
             </>
           )
-        ) : snap?.ended ? (
+        ) : !demo && snap?.ended ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center" data-testid="live-ended">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/brand/characters/alti_thumbsup@1x.webp" alt="" className="h-24 w-auto" />
@@ -386,7 +398,7 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
         </div>
 
         {/* right corner: the presenter's screen (tap to swap) */}
-        {demo && (
+        {demo && !picture && (
           <button
             type="button"
             onClick={() => setSwapped((s) => !s)}
@@ -405,7 +417,7 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
           </button>
         )}
 
-        {live && picture && (
+        {(live || demo) && picture && (
           <div className="absolute right-3 top-[50px] flex flex-col items-end gap-2 lg:top-16" data-testid="live-video-corner">
             {picture.kind === "screen" ? (
               <TeamCamera people={video.people} />
@@ -435,7 +447,7 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
               {p.screenAudio && <AudioTrack track={p.screenAudio} />}
             </span>
           ))}
-        {live && picture && (
+        {(live || demo) && picture && (
           // Credalti's mark on the live picture.
           // eslint-disable-next-line @next/next/no-img-element
           <img src="/brand/logo/credalti-logo-white.svg" alt="" className="pointer-events-none absolute bottom-3 right-3 h-4 opacity-80 lg:h-5" />

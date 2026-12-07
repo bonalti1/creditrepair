@@ -205,3 +205,13 @@ export async function recordingLink(webinarId: string, recordingId: string, env:
   if (!res.ok) return res;
   return res.value.download_link ? { ok: true, value: res.value.download_link } : { ok: false, code: "refused" };
 }
+
+// ── Who is in the room ───────────────────────────────────────────────────
+
+/** How many people are in the room now, and their pass ids (Daily's user_id: a room entry or a teammate's id). */
+export async function roomPresence(webinarId: string, env: DailyEnv = process.env as DailyEnv, fetcher: Fetch = fetch): Promise<DailyResult<{ count: number; ids: string[] }>> {
+  const res = await call<{ total_count?: number; data?: Array<{ userId?: string | null }> }>(`/rooms/${roomNameFor(webinarId)}/presence`, {}, env, fetcher);
+  if (!res.ok) return res.code === "not_found" ? { ok: true, value: { count: 0, ids: [] } } : res;
+  const data = res.value.data ?? [];
+  return { ok: true, value: { count: res.value.total_count ?? data.length, ids: data.map((p) => p.userId ?? "").filter(Boolean) } };
+}

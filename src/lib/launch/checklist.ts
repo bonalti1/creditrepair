@@ -747,6 +747,7 @@ export const MANUAL_ITEMS: readonly string[] = LAUNCH_ITEMS.filter((i) => i.kind
  * .env.example belongs to an item (the test checks both ways).
  */
 export const NOT_FOR_LAUNCH: Record<string, string> = {
+  DEMO_VIDEO_CODE: "Demo site only: the host code for the demo's live video room; the real site doesn't use it.",
   INTAKE_MODEL: "Optional: which model AI intake uses; it has a default.",
   DRAFT_MODEL: "Optional: which model drafts staff replies; it has a default.",
   CONTENT_MODEL: "Optional: which model the content assistant uses; it has a default.",

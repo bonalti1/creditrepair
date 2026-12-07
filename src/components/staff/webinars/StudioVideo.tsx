@@ -12,12 +12,19 @@ import { AudioTrack, VideoTrack } from "@/components/video/VideoTrack";
 // recording. While a teammate is in the room, their screen keeps the room's
 // permissions in step with the class: whoever the team brought on stage may
 // send camera and mic; everyone else from the audience sends nothing.
+//
+// On the demo (no database) the same panel runs on the demo's live room
+// (src/lib/webinars/demoVideo.ts) for whoever types the host code; without
+// it, or when the demo's video isn't set up, it shows the sample.
 
 const BTN = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border border-white/20 px-3.5 text-[13.5px] font-medium text-white hover:bg-white/10 disabled:opacity-50";
 const BTN_ON = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full bg-white px-3.5 text-[13.5px] font-semibold text-blue-950 disabled:opacity-50";
 const GOLD = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full bg-amber-400 px-4 text-[13.5px] font-semibold text-blue-950 hover:bg-amber-300 disabled:opacity-50";
 
 type Setup = { configured: false } | { configured: true; url?: string; token?: string; error?: string };
+const DEMO_API = "/api/webinars/demo-video";
+const CODE_KEY = "credalti-demo-host-code";
+
 type Recording = { id: string; startedAt: string | null; minutes: number | null; status: string };
 
 export default function StudioVideo({ webinarId, demo, hands, recordingWanted, live }: { webinarId: string; demo: boolean; hands: HandRow[]; recordingWanted: boolean; live: boolean }) {
@@ -28,10 +35,39 @@ export default function StudioVideo({ webinarId, demo, hands, recordingWanted, l
   const [recordings, setRecordings] = useState<Recording[] | null>(null);
   const base = `/api/staff/webinars/${webinarId}/class/video`;
 
+  // The demo's live room: is it set up, and the host code typed on this tab.
+  const [demoReady, setDemoReady] = useState(false);
+  const [code, setCode] = useState("");
+  useEffect(() => {
+    if (!demo) return;
+    setCode(window.sessionStorage.getItem(CODE_KEY) ?? "");
+    void fetch(DEMO_API, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { ready?: boolean } | null) => setDemoReady(Boolean(d?.ready)))
+      .catch(() => null);
+  }, [demo]);
+  const demoPost = useCallback(
+    (payload: Record<string, unknown>) =>
+      fetch(DEMO_API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: window.sessionStorage.getItem(CODE_KEY) ?? "", ...payload }), cache: "no-store" }).catch(() => null),
+    [],
+  );
+
   const join = async () => {
     setNote(null);
-    const res = await fetch(base, { cache: "no-store" }).catch(() => null);
-    const data = res ? ((await res.json().catch(() => null)) as Setup | null) : null;
+    let data: Setup | null;
+    if (demo) {
+      window.sessionStorage.setItem(CODE_KEY, code.trim());
+      const res = await demoPost({ action: "pass", name: t("Anfitriona", "Host") });
+      if (res?.status === 403) {
+        setNote(t("Ese código de anfitrión no es correcto.", "That host code isn't right."));
+        return;
+      }
+      const pass = res?.ok ? ((await res.json().catch(() => null)) as { url?: string; token?: string } | null) : null;
+      data = { configured: true, url: pass?.url, token: pass?.token };
+    } else {
+      const res = await fetch(base, { cache: "no-store" }).catch(() => null);
+      data = res ? ((await res.json().catch(() => null)) as Setup | null) : null;
+    }
     setSetup(data);
     if (!data || !data.configured) return;
     if (!data.url || !data.token) {
@@ -45,10 +81,11 @@ export default function StudioVideo({ webinarId, demo, hands, recordingWanted, l
   const synced = useRef<string>("");
   useEffect(() => {
     const key = `${video.status}:${recordingWanted}:${live}`;
-    if (demo || video.status !== "joined" || synced.current === key) return;
+    if (video.status !== "joined" || synced.current === key) return;
     synced.current = key;
-    void fetch(base, { method: "POST" }).catch(() => null);
-  }, [demo, video.status, recordingWanted, live, base]);
+    if (demo) void demoPost({ action: "record", on: recordingWanted && live });
+    else void fetch(base, { method: "POST" }).catch(() => null);
+  }, [demo, video.status, recordingWanted, live, base, demoPost]);
 
   // The stage: who may send, from the class's raised hands.
   const onStage = useMemo(() => new Set(hands.filter((h) => h.state === "on_stage").map((h) => h.entryId)), [hands]);
@@ -59,12 +96,12 @@ export default function StudioVideo({ webinarId, demo, hands, recordingWanted, l
   }, [people, onStage, allow, status]);
 
   const loadRecordings = useCallback(async () => {
-    const res = await fetch(`${base}?recordings=1`, { cache: "no-store" }).catch(() => null);
+    const res = demo ? await demoPost({ action: "recordings" }) : await fetch(`${base}?recordings=1`, { cache: "no-store" }).catch(() => null);
     const data = res?.ok ? ((await res.json().catch(() => null)) as { recordings?: Recording[] } | null) : null;
     setRecordings(data?.recordings ?? []);
-  }, [base]);
+  }, [base, demo, demoPost]);
   const download = async (id: string) => {
-    const res = await fetch(`${base}?download=${encodeURIComponent(id)}`, { cache: "no-store" }).catch(() => null);
+    const res = demo ? await demoPost({ action: "download", id }) : await fetch(`${base}?download=${encodeURIComponent(id)}`, { cache: "no-store" }).catch(() => null);
     const data = res?.ok ? ((await res.json().catch(() => null)) as { url?: string } | null) : null;
     if (data?.url) window.open(data.url, "_blank", "noopener,noreferrer");
     else setNote(t("Esa grabación todavía no está lista.", "That recording isn't ready yet."));
@@ -74,7 +111,7 @@ export default function StudioVideo({ webinarId, demo, hands, recordingWanted, l
   const guests = video.people.filter((p) => !p.team && !p.local && (p.canSend.length > 0 || p.video));
   const joined = video.status === "joined";
 
-  if (demo)
+  if (demo && !demoReady)
     return (
       <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4" data-testid="studio-video">
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{t("Tu cámara", "Your camera")}</p>
@@ -89,7 +126,7 @@ export default function StudioVideo({ webinarId, demo, hands, recordingWanted, l
           <span className={BTN_ON}>{t("Cámara", "Camera")}</span>
           <span className={BTN}>{t("Compartir pantalla", "Share screen")}</span>
         </div>
-        <p className="mt-2 text-[12px] text-slate-400">{t("Muestra: en una clase real aquí entras a la sala con tu cámara (Daily).", "Sample: in a real class you join the room here with your camera (Daily).")}</p>
+        <p className="mt-2 text-[12px] text-slate-400">{t("Muestra: para video real en la demo, configura DAILY_API_KEY y DEMO_VIDEO_CODE (docs/WEBINAR-STEP3.md).", "Sample: for real video on the demo, set DAILY_API_KEY and DEMO_VIDEO_CODE (docs/WEBINAR-STEP3.md).")}</p>
       </div>
     );
 
@@ -110,7 +147,13 @@ export default function StudioVideo({ webinarId, demo, hands, recordingWanted, l
 
       {!joined ? (
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <button type="button" className={GOLD} disabled={video.status === "joining"} onClick={() => void join()} data-testid="studio-join">
+          {demo && (
+            <label className="flex items-center gap-2 text-[12.5px] text-slate-300">
+              {t("Código de anfitrión", "Host code")}
+              <input type="password" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} className="min-h-10 w-40 rounded-full border border-white/20 bg-white/5 px-3 text-[13.5px] text-white" data-testid="studio-host-code" />
+            </label>
+          )}
+          <button type="button" className={GOLD} disabled={video.status === "joining" || (demo && code.trim().length < 8)} onClick={() => void join()} data-testid="studio-join">
             {video.status === "joining" ? t("Entrando…", "Joining…") : t("Entrar con cámara y micrófono", "Join with camera and mic")}
           </button>
           <span className="text-[12.5px] text-slate-400">{t("Lo que compartas lo ven todos. La grabación sigue el botón «Grabar la clase».", "What you share, everyone sees. The recording follows “Record the class”.")}</span>

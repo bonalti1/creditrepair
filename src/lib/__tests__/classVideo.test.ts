@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { DailyParticipant } from "@daily-co/daily-js";
 import { mainPicture, stageChanges, toPerson } from "@/components/video/useClassVideo";
 import { viewerPass, staffPass } from "@/lib/webinars/classVideo";
-import { DAILY_API, dailyConfigured, ensureRoom, forgetRooms, joinPass, listRecordings, recordingLink, roomProperties, setRecording } from "@/lib/webinars/daily";
+import { DAILY_API, dailyConfigured, ensureRoom, forgetRooms, joinPass, listRecordings, recordingLink, roomPresence, roomProperties, setRecording } from "@/lib/webinars/daily";
+import { DEMO_HOST_ID, DEMO_ROOM_ID, demoHostPass, demoRoomClass, demoVideoReady, demoViewerPass, hostCodeMatches } from "@/lib/webinars/demoVideo";
 import { roomNameFor } from "@/lib/webinars/room/roles";
 
 // Level A: the class's video against a fake Daily (no network, made-up people).
@@ -170,5 +171,58 @@ describe("what the screens draw", () => {
       { sessionId: "s4", kinds: false },
     ]);
     expect(stageChanges([{ ...marco, canSend: ["video", "audio"] }], new Set(["entry-marco"]))).toEqual([]);
+  });
+});
+
+describe("the demo's live room (no database)", () => {
+  const demoEnv = { DAILY_API_KEY: KEY, DEMO_VIDEO_CODE: "made-up-host-code" };
+  const demoRoom = roomNameFor(DEMO_ROOM_ID);
+  const tokens = () => ({ status: 200, body: { token: "t.e.st" } });
+
+  it("needs both the key and a host code of 8+ characters, and only the exact code opens it", () => {
+    expect(demoVideoReady({ DAILY_API_KEY: KEY })).toBe(false);
+    expect(demoVideoReady({ DAILY_API_KEY: KEY, DEMO_VIDEO_CODE: "short" })).toBe(false);
+    expect(demoVideoReady(demoEnv)).toBe(true);
+    expect(hostCodeMatches("made-up-host-code", demoEnv)).toBe(true);
+    expect(hostCodeMatches(" made-up-host-code ", demoEnv)).toBe(true);
+    expect(hostCodeMatches("made-up-host-cod", demoEnv)).toBe(false);
+    expect(hostCodeMatches("", { DAILY_API_KEY: KEY })).toBe(false);
+    expect(hostCodeMatches(undefined, demoEnv)).toBe(false);
+  });
+
+  it("gives viewers nothing while no host is in the room, then a watch-only pass", async () => {
+    let inRoom: Array<{ userId: string }> = [{ userId: "viewer-aaaa" }];
+    const d = fakeDaily({
+      [`GET /rooms/${demoRoom}/presence`]: () => ({ status: 200, body: { total_count: inRoom.length, data: inRoom } }),
+      [`GET /rooms/${demoRoom}`]: () => ({ status: 200, body: { name: demoRoom, url: `https://credalti.daily.co/${demoRoom}`, config: { exp: 9999999999 } } }),
+      "POST /meeting-tokens": tokens,
+    });
+    expect(await demoViewerPass("Lucía", now, demoEnv, d.fetcher)).toEqual({ ok: true, value: "waiting" });
+    expect(d.calls.some((c) => c.url.includes("meeting-tokens"))).toBe(false);
+    inRoom = [{ userId: DEMO_HOST_ID }];
+    const pass = await demoViewerPass("Lucía", now, demoEnv, d.fetcher);
+    expect(pass.ok && pass.value !== "waiting" && pass.value.role).toBe("attendee");
+    const props = d.calls.find((c) => c.url.includes("meeting-tokens"))!.body!.properties as { is_owner: boolean; user_name: string; permissions: { canSend: unknown } };
+    expect(props.is_owner).toBe(false);
+    expect(props.permissions.canSend).toBe(false);
+    expect(props.user_name).toBe("Lucía");
+  });
+
+  it("gives the host a host pass on the rolling demo room", async () => {
+    const d = fakeDaily({
+      [`GET /rooms/${demoRoom}`]: () => ({ status: 404, body: {} }),
+      "POST /rooms": (b) => ({ status: 200, body: { name: b!.name, url: `https://credalti.daily.co/${String(b!.name)}` } }),
+      "POST /meeting-tokens": tokens,
+    });
+    const pass = await demoHostPass("Carmen Ruiz", now, demoEnv, d.fetcher);
+    expect(pass.ok && pass.value.role).toBe("host");
+    const props = d.calls.find((c) => c.url.includes("meeting-tokens"))!.body!.properties as { is_owner: boolean; user_id: string };
+    expect(props).toMatchObject({ is_owner: true, user_id: DEMO_HOST_ID });
+    expect(demoRoomClass(now).startsAt).toBe("2027-01-15T00:00:00.000Z");
+  });
+
+  it("a room Daily doesn't know yet has nobody in it", async () => {
+    const d = fakeDaily({});
+    expect(await roomPresence(DEMO_ROOM_ID, demoEnv, d.fetcher)).toEqual({ ok: true, value: { count: 0, ids: [] } });
   });
 });

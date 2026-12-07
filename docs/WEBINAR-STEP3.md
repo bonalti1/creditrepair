@@ -49,3 +49,24 @@ viewer passes are issued, and the viewer's pass can't send camera or mic; starti
 empty room comes back as "nobody in the room", as the code expects; the recordings list reads; the test room was
 deleted afterwards. **Still to do (part 2):** a real class on staging with two or three devices, a guest on
 stage, a few minutes of recording and its download.
+
+## The demo's live room (real video before the database)
+
+The owner asked for real video on the demo site (Render, no Supabase yet). The demo has no login, so:
+
+- **Host:** in the studio (`/equipo/webinars/w-demo/estudio`) type the host code and press "Join with camera and
+  mic". The code is `DEMO_VIDEO_CODE` in the site's environment settings (8+ characters, chosen by the owner,
+  never in chat or the repo). Camera, mic, screen share, guests' mute and the recording all work as in a real class.
+  The recording follows the studio's "Record the class" switch.
+- **Viewers:** open the demo class page (`/webinar/credito-en-vivo/sala`), come in through the door and open the
+  class. They get a watch-only pass, and only while the host is in the room; until then they see the sample class
+  and the page checks every 15 seconds. When the host has been gone a minute, viewers leave the room too, so no
+  minutes are spent on an empty room.
+- One room for the whole demo (`credalti-demolive`), rolling forward hour by hour. On a site with the database
+  this is switched off: the route answers 404.
+- Settings on Render: `DAILY_API_KEY` (Credalti's Daily key) and `DEMO_VIDEO_CODE`. Without either, the demo stays
+  the sample.
+
+Checked on 2026-12-07 against Daily with the real key: the host pass is issued, a wrong code is refused, a viewer
+waits while no host is in, the recordings list reads. The picture and sound themselves (Daily's call engine and
+WebRTC) can't run from the build machine: **the first real test is the owner's, on Render, with two devices.**
