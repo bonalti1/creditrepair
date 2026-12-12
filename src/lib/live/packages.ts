@@ -19,7 +19,16 @@ export function isPackageKey(value: unknown): value is PackageKey {
   return value === "complete" || value === "diy";
 }
 
-export const PACKAGE_TEXT: Record<"en" | "es", Record<PackageKey, { name: string; what: string; who: string; charged: string }> & { upgrade: string; charges: string }> = {
+/**
+ * The packages a person may be offered now: Complete only while Credalti DIY
+ * is not offered to the public (the switch on /equipo/planes,
+ * src/lib/service/diyLaunch.ts); both, Complete first, once it is.
+ */
+export function offeredPackages(diyOffered: boolean): readonly PackageKey[] {
+  return diyOffered ? PACKAGES : ["complete"];
+}
+
+export const PACKAGE_TEXT: Record<"en" | "es", Record<PackageKey, { name: string; what: string; who: string; charged: string }> & { upgrade: string; charges: string; chargesComplete: string }> = {
   en: {
     complete: {
       name: "Credalti Complete",
@@ -35,6 +44,8 @@ export const PACKAGE_TEXT: Record<"en" | "es", Record<PackageKey, { name: string
     },
     upgrade: "Start with DIY, upgrade anytime and keep everything you've done.",
     charges: "With Complete, you're charged each month right after your letters are mailed; DIY is a simple monthly subscription.",
+    /** While Credalti DIY is not offered: Complete alone, nothing about another package. */
+    chargesComplete: "With Credalti Complete, you're charged each month right after your letters are mailed, never before the work.",
   },
   es: {
     complete: {
@@ -51,5 +62,6 @@ export const PACKAGE_TEXT: Record<"en" | "es", Record<PackageKey, { name: string
     },
     upgrade: "Empieza con DIY, cambia a Complete cuando quieras y conserva todo lo que ya hiciste.",
     charges: "Con Complete, se cobra cada mes justo después de enviar tus cartas; DIY es una suscripción mensual sencilla.",
+    chargesComplete: "Con Credalti Complete, se cobra cada mes justo después de enviar tus cartas, nunca antes del trabajo.",
   },
 };

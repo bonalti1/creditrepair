@@ -90,4 +90,6 @@ export const PRIVATE_PATHS = [
   // The live funnel (docs/LIVE-FUNNEL.md): a campaign page, and the private video links.
   "/live",
   "/v/",
+  // The Lead Audit's private links (docs/LIVE-FUNNEL.md "The Lead Audit").
+  "/auditoria/",
 ];

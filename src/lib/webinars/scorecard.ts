@@ -1,4 +1,5 @@
 import { addDays } from "../ads/window";
+import type { OfferTap } from "./offer";
 import { reportUploaded, signupStarted, type FunnelLead, type VideoEvents } from "./live";
 import { SERVICE_OPTIONS, type Campaign, type CampaignCost, type PurchaseKind, type Registration, type ServiceOption, type Webinar } from "./types";
 
@@ -91,6 +92,8 @@ export interface Scorecard {
     registered: number;
     attended: number;
     leads: number;
+    /** «Fix my credit» tapped on the campaign's webinars in its dates: people (browsers), not leads. Null: not readable. */
+    tapped: number | null;
     reportsUploaded: number;
     videosSent: number | null;
     videosWatched: number | null;
@@ -124,6 +127,8 @@ export interface ScorecardInput {
   values: ReadonlyMap<string, ClientValueFacts>;
   /** A lead's day on Texas's calendar. */
   dayOf: (iso: string) => string;
+  /** «Fix my credit» taps (offer.ts), by webinar and time; null or absent: not readable. */
+  taps?: ReadonlyArray<Pick<OfferTap, "webinarId" | "at">> | null;
 }
 
 export function cacFigure(costCents: number, signed: number, min = MIN_SIGNED_FOR_CAC): CacFigure {
@@ -222,6 +227,7 @@ export function buildScorecard(input: ScorecardInput): Scorecard {
       registered: registrations.length,
       attended: registrations.filter((r) => r.attended).length,
       leads: members.length,
+      tapped: input.taps ? input.taps.filter((t) => webinarIds.has(t.webinarId) && inDates(input.dayOf(t.at), campaign)).length : null,
       reportsUploaded: memberLeads.filter((l) => reportUploaded(l, input.reportClients, input.videos)).length,
       videosSent: input.videos ? memberLeads.filter((l) => input.videos!.sent.has(l.id)).length : null,
       videosWatched: input.videos ? memberLeads.filter((l) => input.videos!.watched.has(l.id)).length : null,

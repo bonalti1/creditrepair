@@ -4,7 +4,8 @@ import SiteShell from "@/components/site/SiteShell";
 import { Container, CtaGroup, PageHero, SectionTitle } from "@/components/site/ui";
 import { BRAND, aiByline } from "@/lib/brand";
 import { requestLocale } from "@/lib/i18n/server";
-import { SITE_COPY } from "@/lib/site/copy";
+import { siteCopy } from "@/lib/site/copy";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { OWNER_STORY } from "@/lib/site/owner";
 import { siteMetadata } from "@/lib/site/seo";
 
@@ -13,14 +14,14 @@ import { siteMetadata } from "@/lib/site/seo";
 // the page says it is coming and invents nothing.
 
 export async function generateMetadata() {
-  return siteMetadata("about", (await requestLocale()).locale);
+  return siteMetadata("about", (await requestLocale()).locale, undefined, await diyOffered());
 }
 
 const RULE_ICONS: IconName[] = ["info", "check", "calc", "mail", "globe"];
 
 export default async function About() {
-  const { locale } = await requestLocale();
-  const c = SITE_COPY[locale];
+  const [{ locale }, diy] = await Promise.all([requestLocale(), diyOffered()]);
+  const c = siteCopy(locale, diy);
   const a = c.about;
   const story = OWNER_STORY;
 
@@ -105,7 +106,7 @@ export default async function About() {
                 <p className="mt-3 text-[17px] leading-relaxed text-blue-100">{a.where}</p>
               </div>
               <div className="mt-6 shrink-0 lg:mt-0">
-                <CtaGroup locale={locale} secondary={false} />
+                <CtaGroup locale={locale} diy={diy} secondary={false} />
               </div>
             </div>
           </Container>

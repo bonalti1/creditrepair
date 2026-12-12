@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { auditEventFromRow } from "../audits/rows";
 import { clientTimeZone, isQuietHour } from "../autopilot/clock";
 import { currentOptOut } from "../autopilot/optout";
 import { storeMessage } from "../chat/history";
@@ -207,6 +208,8 @@ export async function loadLeadThread(reader: SupabaseClient, id: string, provide
     rows(reader.from("lead_stage_events").select("*").eq("lead_id", id).order("at", { ascending: true }), "lead_stage_events"),
     rows(reader.from("lead_auto_messages").select("*").eq("lead_id", id).order("created_at", { ascending: true }), "lead_auto_messages"),
   ]);
+  // The Lead Audit's timeline (migration 0051). A database without it reads as none.
+  const { data: auditRows } = await reader.from("lead_audit_events").select("*").eq("lead_id", id).order("at", { ascending: true }).limit(100);
   const messages: LeadMessage[] = chat
     .reverse()
     .map((m) => ({
@@ -237,6 +240,7 @@ export async function loadLeadThread(reader: SupabaseClient, id: string, provide
     })),
     autoMessages: autos.map(autoMessageFromRow),
     external,
+    auditEvents: ((auditRows as Row[] | null) ?? []).map(auditEventFromRow),
   };
 }
 

@@ -6,6 +6,8 @@ import { TEXT_SIZE_SCRIPT } from "@/lib/ux/textSizeCore";
 import { documentLang, inRequestLocale } from "@/lib/i18n/server";
 import { siteUrl } from "@/lib/site/routes";
 import AttributionCapture from "@/components/AttributionCapture";
+import DiyOfferProvider from "@/components/service/DiyOfferProvider";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 
 // The brand kit's typefaces (brand/typography/TYPOGRAPHY.md, confirmed by the
 // owner): Inter for body and interface text, Poppins for headings and display
@@ -61,7 +63,7 @@ export const viewport: Viewport = {
 // visitor's saved choice, else their browser's language, else English. The
 // staff console stays Spanish.
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const lang = await documentLang();
+  const [lang, offered] = await Promise.all([documentLang(), diyOffered()]);
   return (
     // suppressHydrationWarning: the "Letra grande" script below may set data-text-size before React loads.
     <html lang={lang} className={`${inter.variable} ${poppins.variable}`} suppressHydrationWarning>
@@ -70,7 +72,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <script dangerouslySetInnerHTML={{ __html: TEXT_SIZE_SCRIPT }} />
       </head>
       <body className="font-sans">
-        {children}
+        {/* Whether Credalti DIY is offered to the public (the switch on /equipo/planes, read per request). */}
+        <DiyOfferProvider offered={offered}>{children}</DiyOfferProvider>
         {/* An ad link's marketing tags, kept so the signup can credit the lead to its ad (src/lib/ads/capture.ts). */}
         <AttributionCapture />
       </body>

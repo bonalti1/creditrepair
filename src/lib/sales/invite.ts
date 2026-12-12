@@ -87,17 +87,19 @@ export const toPartnerCode = (value: string | null | undefined): string | null =
  * `o=complete|diy` (the website's comparison, a salesperson's invitation).
  * Anything else: null (the person picks with nothing preselected). A
  * preselection only: the person still sees both and can choose the other.
+ * `diyOffered` false (the launch): `diy` reads as Complete.
  */
-export function linkOption(params: { get(name: string): string | null }): "full_service" | "diy" | null {
+export function linkOption(params: { get(name: string): string | null }, diyOffered = false): "full_service" | "diy" | null {
   for (const raw of [params.get("option"), params.get("o")]) {
     const value = raw?.trim().toLowerCase();
-    if (value === "diy") return "diy";
+    // While Credalti DIY is not offered to the public (src/lib/service/diyLaunch.ts), a DIY link opens Complete, silently.
+    if (value === "diy") return diyOffered ? "diy" : "full_service";
     if (value === "complete" || value === "full_service") return "full_service";
   }
   return null;
 }
 
-export function parseInvite(params: { get(name: string): string | null }): Invite | null {
+export function parseInvite(params: { get(name: string): string | null }, diyOffered = false): Invite | null {
   const goal = params.get("g");
   const state = params.get("s")?.toUpperCase() ?? null;
   const invite: Invite = {
@@ -111,7 +113,7 @@ export function parseInvite(params: { get(name: string): string | null }): Invit
   if (partner) invite.partner = partner;
   const lang = params.get("lang");
   if (lang === "es" || lang === "en") invite.lang = lang;
-  const option = linkOption(params);
+  const option = linkOption(params, diyOffered);
   if (option) invite.option = option;
   // A link with nothing usable in it is just the ordinary onboarding.
   return invite.name || invite.goal || invite.state || invite.ref ? invite : null;
@@ -205,3 +207,46 @@ export const SALES_MAY_NOT_SAY_EN: readonly string[] = [
   "Pressure: no “today only” or “last spots”. The client decides calmly, between Complete and DIY too: don't push either.",
   "Payments by phone. Everything in writing on WhatsApp: don't close sales or take payments on a call.",
 ];
+
+// While Credalti DIY is not offered to the public (the switch on /equipo/planes,
+// src/lib/service/diyLaunch.ts; off at launch), the salesperson presents
+// Credalti Complete only: the lines about two options are replaced, and
+// nothing hints at another package or a cheaper option.
+
+const SALES_MAY_SAY_COMPLETE: readonly string[] = [
+  "Cómo trabajamos: el cliente revisa su reporte y dice qué es inexacto. Con Credalti Complete nuestro equipo prepara y envía las cartas, en rondas de unos 40 días.",
+  SALES_MAY_SAY[1]!,
+  SALES_MAY_SAY[2]!,
+  "El plan se explica antes de firmar, tal como está en el acuerdo. Con Complete se cobra cada mes justo después de enviar sus cartas, nunca antes del trabajo.",
+  SALES_MAY_SAY[4]!,
+];
+
+const SALES_MAY_NOT_SAY_COMPLETE: readonly string[] = [
+  SALES_MAY_NOT_SAY[0]!,
+  SALES_MAY_NOT_SAY[1]!,
+  "Precios, descuentos u otros paquetes que no estén en el plan. Credalti DIY todavía no se ofrece: no lo menciones.",
+  "Presión: nada de «solo hoy» ni «últimos lugares». El cliente decide con calma.",
+  SALES_MAY_NOT_SAY[4]!,
+];
+
+const SALES_MAY_SAY_COMPLETE_EN: readonly string[] = [
+  "How we work: the client reviews their report and says what's inaccurate. With Credalti Complete our team prepares and mails the letters, in rounds of about 40 days.",
+  SALES_MAY_SAY_EN[1]!,
+  SALES_MAY_SAY_EN[2]!,
+  "The plan is explained before signing, exactly as it is in the agreement. With Complete, they're charged each month right after their letters are mailed, never before the work.",
+  SALES_MAY_SAY_EN[4]!,
+];
+
+const SALES_MAY_NOT_SAY_COMPLETE_EN: readonly string[] = [
+  SALES_MAY_NOT_SAY_EN[0]!,
+  SALES_MAY_NOT_SAY_EN[1]!,
+  "Prices, discounts or other packages that aren't in the plan. Credalti DIY isn't offered yet: don't mention it.",
+  "Pressure: no “today only” or “last spots”. The client decides calmly.",
+  SALES_MAY_NOT_SAY_EN[4]!,
+];
+
+/** What a salesperson may and may not say, in the console's language, for what is offered now. */
+export function salesRules(lang: "es" | "en", diyOffered: boolean): { may: readonly string[]; mayNot: readonly string[] } {
+  if (diyOffered) return lang === "es" ? { may: SALES_MAY_SAY, mayNot: SALES_MAY_NOT_SAY } : { may: SALES_MAY_SAY_EN, mayNot: SALES_MAY_NOT_SAY_EN };
+  return lang === "es" ? { may: SALES_MAY_SAY_COMPLETE, mayNot: SALES_MAY_NOT_SAY_COMPLETE } : { may: SALES_MAY_SAY_COMPLETE_EN, mayNot: SALES_MAY_NOT_SAY_COMPLETE_EN };
+}

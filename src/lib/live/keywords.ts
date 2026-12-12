@@ -116,6 +116,8 @@ export interface FunnelOrigin {
   keyword: string | null;
   campaign: string | null;
   src: string | null;
+  /** The webinar «Fix my credit» came from (/live's `w`, webinars/offer.ts), so the lead is credited to it. */
+  webinarId?: string | null;
 }
 
 /**
@@ -145,7 +147,9 @@ export function originFromParams(params: { get(name: string): string | null }): 
                 : src && /(webinar|live|vivo|zoom)/.test(src)
                   ? "webinar"
                   : "link";
-  return { tag, platform, keyword, campaign, src };
+  const w = (params.get("w") ?? "").trim().toLowerCase();
+  const webinarId = /^[a-z0-9-]{3,64}$/.test(w) ? w : null;
+  return { tag, platform, keyword, campaign, src, ...(webinarId ? { webinarId } : {}) };
 }
 
 function platformOf(value: string | null): FunnelPlatform | null {

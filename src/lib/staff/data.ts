@@ -1,5 +1,6 @@
 import { applyAutopilotDemoActions, loadAutopilotDemo, resetAutopilotDemo } from "../autopilot/data";
 import { applyFulfillmentDemo, loadFulfillmentDemo, resetFulfillmentDemo } from "../fulfillment/demo";
+import { applyAuditDemo, resetDemoAudits } from "../audits/demoStore";
 import { PAUSE_REASON_MIN_CHARS } from "../billing/api";
 import { createMemoryChargeStore, runClientBilling } from "../billing/collect";
 import { rearmAfterNewPaymentMethod } from "../billing/dunning";
@@ -378,9 +379,12 @@ function createDemoData(): StaffData & {
     const team = loadTeamActions();
     // Last, the holds and opt-outs a person recorded on the autopilot (autopilot/data.ts).
     // Then the monitoring checks and document reviews a person recorded (fulfillment/demo.ts).
-    return applyFulfillmentDemo(
-      applyAutopilotDemoActions(applyDemoSends(applyTeamActions(applyDemoActions([...s.base, ...team.added], s.actions), team), loadDemoSends()), loadAutopilotDemo()),
-      loadFulfillmentDemo(),
+    // And the Lead Audit timeline a teammate made in this browser (audits/demoStore.ts).
+    return applyAuditDemo(
+      applyFulfillmentDemo(
+        applyAutopilotDemoActions(applyDemoSends(applyTeamActions(applyDemoActions([...s.base, ...team.added], s.actions), team), loadDemoSends()), loadAutopilotDemo()),
+        loadFulfillmentDemo(),
+      ),
     );
   };
 
@@ -570,6 +574,7 @@ function createDemoData(): StaffData & {
         window.localStorage.removeItem(STORAGE_KEY);
         window.localStorage.removeItem(SAMPLES_KEY);
         resetFulfillmentDemo();
+        resetDemoAudits();
       } catch {
         // ignore
       }

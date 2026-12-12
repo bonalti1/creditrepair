@@ -12511,3 +12511,514 @@ create policy "own learning progress read" on public.staff_learning_progress
 
 create policy "admins read the team's learning progress" on public.staff_learning_progress
   for select using (public.staff_role() = 'admin');
+
+-- ===== 0048_webinar_offer.sql =====
+-- The webinar's «Fix my credit» button (docs/WEBINARS.md, «The Fix my credit
+-- button»; docs/LIVE-FUNNEL.md, «From a class»).
+--
+--   webinar_offer_switches   The host's «Show the offer now» switch in the live
+--                            console: each time it was turned on or off, by whom
+--                            and when. The newest row is the current state.
+--                            Append-only.
+--   webinar_offer_taps       «Fix my credit» tapped (the button on /webinar/<slug>
+--                            or the short link /webinar/<slug>/empezar), once per
+--                            visitor per webinar. Privacy-safe: no IP, no browser,
+--                            no name, no phone; only the SHA-256 of a random id
+--                            kept in that browser (with the webinar's id), the
+--                            phase (before, live, replay), the platform the link
+--                            named, whether the offer was being shown and whether
+--                            the person had registered. Append-only.
+--
+-- Who reads: every active member of staff (is_staff(): the console's counters,
+-- like the webinars themselves). Anonymous visitors, clients and partners read
+-- nothing: the public page asks the server for the switch's state. Who writes:
+-- only the server, with the service role (the switch after
+-- requireCapability('webinars.view'); a tap from the public route).
+
+create table public.webinar_offer_switches (
+  id uuid primary key default gen_random_uuid(),
+  webinar_id uuid not null references public.webinars (id) on delete restrict,
+  shown boolean not null,
+  by_user uuid references auth.users (id) on delete set null,
+  by_name text not null check (char_length(btrim(by_name)) between 1 and 80),
+  at timestamptz not null default now()
+);
+
+create index webinar_offer_switches_webinar_idx on public.webinar_offer_switches (webinar_id, at desc);
+alter table public.webinar_offer_switches enable row level security;
+create policy "staff read offer switches" on public.webinar_offer_switches for select using (public.is_staff());
+create trigger webinar_offer_switches_append_only before update or delete on public.webinar_offer_switches
+  for each row execute function public.control_append_only();
+
+create table public.webinar_offer_taps (
+  id uuid primary key default gen_random_uuid(),
+  webinar_id uuid not null references public.webinars (id) on delete restrict,
+  visitor_hash text not null check (visitor_hash ~ '^[0-9a-f]{64}$'),
+  phase text not null check (phase in ('before', 'live', 'replay')),
+  platform text check (platform is null or platform ~ '^[a-z]{2,20}$'),
+  offer_shown boolean not null default false,
+  registered boolean not null default false,
+  at timestamptz not null default now(),
+  constraint webinar_offer_taps_once unique (webinar_id, visitor_hash)
+);
+
+create index webinar_offer_taps_webinar_idx on public.webinar_offer_taps (webinar_id, at);
+alter table public.webinar_offer_taps enable row level security;
+create policy "staff read offer taps" on public.webinar_offer_taps for select using (public.is_staff());
+create trigger webinar_offer_taps_append_only before update or delete on public.webinar_offer_taps
+  for each row execute function public.control_append_only();
+
+-- ===== 0049_diy_launch.sql =====
+-- «Offer Credalti DIY to the public» (docs/SERVICE-OPTIONS.md, «Launch: only
+-- Credalti Complete»). The owner's decision: at launch only Credalti Complete
+-- is sold; Credalti DIY keeps being built and tested by the team and is
+-- announced later, by flipping this switch on /equipo/planes. No redeploy.
+--
+--   diy_launch_changes   Each time an administrator turned the switch on or
+--                        off: who and when. The newest row is the current
+--                        state; with no row, the switch is OFF. Append-only.
+--
+-- The switch only decides whether DIY is OFFERED to new people (the website,
+-- the signup, the video page, Alti, invitations, "My option"). It never
+-- bypasses the attorney gate: a DIY agreement is signed only when its text is
+-- approved (NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION) and an approved DIY
+-- plan is offered (readiness.ts). Clients who already signed DIY keep their
+-- service untouched.
+--
+-- Who reads: administrators (the console's history). Everyone else learns the
+-- state from the server, which reads it with the service role
+-- (public.diy_offered() for the database itself). Who writes: an
+-- administrator, as themselves (the policy checks the role and the author);
+-- the server writes it with the service role after requireCapability.
+
+create table public.diy_launch_changes (
+  seq bigint generated always as identity primary key,
+  offered boolean not null,
+  changed_by uuid references auth.users (id) on delete set null,
+  changed_by_name text not null check (char_length(btrim(changed_by_name)) between 1 and 80),
+  changed_at timestamptz not null default now()
+);
+
+alter table public.diy_launch_changes enable row level security;
+
+create policy "admins read diy launch" on public.diy_launch_changes
+  for select using (public.staff_role() = 'admin');
+
+create policy "admins switch diy launch" on public.diy_launch_changes
+  for insert with check (public.staff_role() = 'admin' and changed_by = auth.uid());
+
+create trigger diy_launch_changes_append_only
+  before update or delete on public.diy_launch_changes
+  for each row execute function public.control_append_only();
+
+-- The current state, for the database's own checks and the server: false
+-- until an administrator turns it on.
+create function public.diy_offered()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((select c.offered from public.diy_launch_changes c order by c.seq desc limit 1), false);
+$$;
+
+revoke all on function public.diy_offered() from public;
+grant execute on function public.diy_offered() to authenticated;
+
+-- ===== 0050_score_entries.sql =====
+-- Score history across the three bureaus (docs/BRAND.md «Score history»,
+-- decided by the owner on 2026-12-11; src/lib/scores/history.ts).
+--
+-- The history is the scores of the stored reports (report_pulls.raw, read-only)
+-- merged with the dated entries the team types here:
+--
+--   score_entries                 One dated set of scores for a client, typed by
+--                                 a teammate (source 'manual'): up to three
+--                                 scores 300–850, at least one, and an optional
+--                                 note. One standing entry per client per date. Who added
+--                                 it and when; who last changed it and when; the
+--                                 earlier versions (history, written by the
+--                                 trigger, never by the writer). "Removing" an
+--                                 entry marks it removed (who and when): the row
+--                                 stays.
+--
+--   score_history_setting_changes «Show score history to clients»: each time an
+--                                 administrator turned it on or off, who and
+--                                 when. The newest row is the current state;
+--                                 with no row it is ON (the owner asked for the
+--                                 feature). Append-only.
+--
+-- Who reads score_entries: the client, their own rows only; the team members
+-- who can see the client's case (staff_can_see_case: administrators, and a
+-- specialist for the clients assigned to them). Who writes: those same team
+-- members, as themselves (the policies check the author); clients never write.
+-- The server writes with the service role after requireCapability("scores.edit")
+-- and the same scope check.
+--
+-- Who reads the switch: administrators (its history). Everyone else learns the
+-- state from public.score_history_shown(), which the client's own connection
+-- calls (GET /api/report).
+
+create table public.score_entries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  entry_date date not null,
+  equifax smallint check (equifax is null or equifax between 300 and 850),
+  experian smallint check (experian is null or experian between 300 and 850),
+  transunion smallint check (transunion is null or transunion between 300 and 850),
+  note text check (note is null or char_length(note) <= 280),
+  source text not null default 'manual' check (source = 'manual'),
+  created_by uuid references auth.users (id) on delete set null,
+  created_by_name text not null check (char_length(btrim(created_by_name)) between 1 and 80),
+  created_at timestamptz not null default now(),
+  updated_by uuid references auth.users (id) on delete set null,
+  updated_by_name text check (updated_by_name is null or char_length(btrim(updated_by_name)) between 1 and 80),
+  updated_at timestamptz,
+  removed_by uuid references auth.users (id) on delete set null,
+  removed_by_name text check (removed_by_name is null or char_length(btrim(removed_by_name)) between 1 and 80),
+  removed_at timestamptz,
+  -- The earlier versions, oldest first: [{at, by, equifax, experian, transunion, note}].
+  history jsonb not null default '[]',
+  constraint score_entries_one_score check (equifax is not null or experian is not null or transunion is not null),
+  constraint score_entries_removed_pair check ((removed_at is null) = (removed_by_name is null))
+);
+
+-- One standing entry per client per date (a removed one does not count).
+create unique index score_entries_one_per_day on public.score_entries (user_id, entry_date) where removed_at is null;
+
+alter table public.score_entries enable row level security;
+
+-- The writer sets the scores, the note and their own name; the trigger keeps
+-- the rest honest: the client, the date's sanity, the author and the creation
+-- time never change, every change is dated and its previous version kept, and
+-- a removed entry stays removed.
+create function public.score_entries_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.entry_date > (now() at time zone 'America/Chicago')::date + 1 or new.entry_date < date '2000-01-01' then
+    raise exception 'score_entries: the date must be a real day, not in the future';
+  end if;
+  if tg_op = 'INSERT' then
+    new.created_at := now();
+    new.updated_by := null;
+    new.updated_by_name := null;
+    new.updated_at := null;
+    new.removed_by := null;
+    new.removed_by_name := null;
+    new.removed_at := null;
+    new.history := '[]'::jsonb;
+    return new;
+  end if;
+  if new.user_id is distinct from old.user_id or new.source is distinct from old.source
+     or new.created_by is distinct from old.created_by or new.created_by_name is distinct from old.created_by_name
+     or new.created_at is distinct from old.created_at then
+    raise exception 'score_entries: the client, the source and who added it never change';
+  end if;
+  if old.removed_at is not null then
+    raise exception 'score_entries: a removed entry stays removed';
+  end if;
+  if new.removed_at is not null or new.removed_by_name is not null then
+    -- Removing: only the mark changes.
+    if new.removed_by_name is null then
+      raise exception 'score_entries: removing needs who removed it';
+    end if;
+    new.entry_date := old.entry_date;
+    new.equifax := old.equifax;
+    new.experian := old.experian;
+    new.transunion := old.transunion;
+    new.note := old.note;
+    new.updated_by := old.updated_by;
+    new.updated_by_name := old.updated_by_name;
+    new.updated_at := old.updated_at;
+    new.history := old.history;
+    new.removed_at := now();
+    return new;
+  end if;
+  if new.updated_by_name is null then
+    raise exception 'score_entries: a change needs who made it';
+  end if;
+  new.removed_by := null;
+  new.history := old.history || jsonb_build_array(jsonb_build_object(
+    'at', coalesce(old.updated_at, old.created_at),
+    'by', coalesce(old.updated_by_name, old.created_by_name),
+    'date', old.entry_date,
+    'equifax', old.equifax,
+    'experian', old.experian,
+    'transunion', old.transunion,
+    'note', old.note
+  ));
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+create trigger score_entries_guard
+  before insert or update on public.score_entries
+  for each row execute function public.score_entries_guard();
+
+create policy "own score entries read" on public.score_entries
+  for select using (user_id = auth.uid());
+
+create policy "staff read score entries" on public.score_entries
+  for select using (public.staff_can_see_case(user_id));
+
+create policy "staff add score entries" on public.score_entries
+  for insert with check (public.staff_can_see_case(user_id) and created_by = auth.uid());
+
+create policy "staff change score entries" on public.score_entries
+  for update using (public.staff_can_see_case(user_id))
+  with check (
+    public.staff_can_see_case(user_id)
+    and ((removed_at is null and updated_by = auth.uid()) or (removed_at is not null and removed_by = auth.uid()))
+  );
+
+-- No delete policy: an entry is marked removed, never deleted (the service
+-- role still can, and deleting the client's account removes their entries).
+
+-- ── «Show score history to clients» ───────────────────────────────────────
+
+create table public.score_history_setting_changes (
+  seq bigint generated always as identity primary key,
+  shown boolean not null,
+  changed_by uuid references auth.users (id) on delete set null,
+  changed_by_name text not null check (char_length(btrim(changed_by_name)) between 1 and 80),
+  changed_at timestamptz not null default now()
+);
+
+alter table public.score_history_setting_changes enable row level security;
+
+create policy "admins read score history setting" on public.score_history_setting_changes
+  for select using (public.staff_role() = 'admin');
+
+create policy "admins switch score history" on public.score_history_setting_changes
+  for insert with check (public.staff_role() = 'admin' and changed_by = auth.uid());
+
+create trigger score_history_setting_changes_append_only
+  before update or delete on public.score_history_setting_changes
+  for each row execute function public.control_append_only();
+
+-- The current state, for the client's own connection and the server: true
+-- until an administrator turns it off.
+create function public.score_history_shown()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((select c.shown from public.score_history_setting_changes c order by c.seq desc limit 1), true);
+$$;
+
+revoke all on function public.score_history_shown() from public;
+grant execute on function public.score_history_shown() to authenticated;
+
+-- ===== 0051_report_imports.sql =====
+-- The Lead Audit and the one-click credit report import (docs/LIVE-FUNNEL.md,
+-- docs/LIVE-FUNNEL.md "The Lead Audit", docs/FULFILLMENT.md "Importing a
+-- credit report"). A sales tool and a fulfillment tool, both read-only on
+-- the credit record: neither writes what a person said about an item.
+--
+-- What it adds:
+--   live_reviews.scores  The per-bureau scores of a /live upload, kept apart
+--                        from the reading (which drops them, migration 0043)
+--                        only for the Lead Audit's plain snapshot. Deleted
+--                        with the review.
+--   lead_audits          One Lead Audit: a lead's (from their /live review)
+--                        or a client's (from their newest report). The
+--                        audit as it was generated (a frozen snapshot, never
+--                        recomputed), its language, its private expiring
+--                        link (only the token's SHA-256), and what happened
+--                        to it: sent (email or a WhatsApp message the
+--                        teammate copied), opened. A lead's audit is deleted
+--                        with their review (30 days if they do not sign up).
+--   lead_audit_events    The timeline facts: generated, sent by email,
+--                        WhatsApp message copied, opened. No credit data, so
+--                        whoever sees the lead (sales included) or the
+--                        client sees them.
+--   report_imports       Each «Import Credit Report» run: the provider
+--                        (IdentityIQ, SmartCredit, an upload, the demo), the
+--                        result (succeeded, waiting for partner access,
+--                        failed with its reason), the items found, what
+--                        changed against the report before, and the audit it
+--                        generated, if any.
+--
+-- Who writes: only the server (service role), after the route checked the
+-- member's capability (reviews.video for a lead's audit, reports.import for a
+-- client's audit and the imports). Nobody gets an insert, update or delete
+-- policy. Who reads: a lead's audit, administrators and specialists (like the
+-- review it comes from); a client's audit and their imports, whoever sees the
+-- case (staff_can_see_case: never sales). The person the audit is for opens
+-- it only through its private link, which the server reads with the service
+-- role. A client, a partner and anon read nothing here.
+
+-- ── The scores of a /live upload ────────────────────────────────────────
+
+alter table public.live_reviews
+  add column scores jsonb check (scores is null or (jsonb_typeof(scores) = 'object' and octet_length(scores::text) <= 400));
+
+alter table public.live_reviews drop constraint live_reviews_deleted_is_empty;
+alter table public.live_reviews add constraint live_reviews_deleted_is_empty
+  check (deleted_at is null or (raw is null and overview is null and scores is null));
+
+-- ── The Lead Audit ──────────────────────────────────────────────────────
+
+create table public.lead_audits (
+  id uuid primary key default gen_random_uuid(),
+  -- A lead's audit (from their /live review) or a client's (from their report): one of the two.
+  lead_id uuid references public.leads (id) on delete cascade,
+  user_id uuid references auth.users (id) on delete cascade,
+  review_id uuid references public.live_reviews (id) on delete set null,
+  locale text not null check (locale in ('en', 'es')),
+  -- The audit as generated (src/lib/audits/leadAudit.ts LeadAuditView). Never recomputed.
+  snapshot jsonb check (snapshot is null or (jsonb_typeof(snapshot) = 'object' and octet_length(snapshot::text) <= 400000)),
+  -- The link is /auditoria/<token>; only its SHA-256 is kept. Replaced each time it is sent.
+  token_hash text unique check (token_hash is null or token_hash ~ '^[0-9a-f]{64}$'),
+  expires_at timestamptz,
+  created_by uuid references auth.users (id) on delete set null,
+  created_by_name text not null check (char_length(btrim(created_by_name)) between 1 and 80),
+  created_at timestamptz not null default now(),
+  sent_at timestamptz,
+  sent_via text[] not null default '{}' check (sent_via <@ array['email', 'whatsapp']::text[]),
+  opened_at timestamptz,
+  deleted_at timestamptz,
+  constraint lead_audits_subject check ((lead_id is null) <> (user_id is null)),
+  constraint lead_audits_deleted_is_empty check (deleted_at is null or (snapshot is null and token_hash is null))
+);
+
+create index lead_audits_lead_idx on public.lead_audits (lead_id, created_at desc) where lead_id is not null;
+create index lead_audits_user_idx on public.lead_audits (user_id, created_at desc) where user_id is not null;
+
+alter table public.lead_audits enable row level security;
+
+create policy "staff read lead audits" on public.lead_audits
+  for select using (
+    (lead_id is not null and coalesce(public.staff_role() in ('admin', 'specialist'), false))
+    or (user_id is not null and public.staff_can_see_case(user_id))
+  );
+
+-- Who it is for and when it was made never change; what happened to it only moves forward.
+create function public.lead_audits_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    if (old.lead_id is not null and exists (select 1 from public.leads l where l.id = old.lead_id))
+       or (old.user_id is not null and exists (select 1 from auth.users u where u.id = old.user_id)) then
+      raise exception 'lead_audits: an audit is marked deleted, never removed';
+    end if;
+    return old;
+  end if;
+  if new.lead_id is distinct from old.lead_id or new.user_id is distinct from old.user_id
+     or new.created_at <> old.created_at or new.locale <> old.locale then
+    raise exception 'lead_audits: who it is for, its language and when it was made never change';
+  end if;
+  if old.snapshot is not null and new.snapshot is not null and new.snapshot <> old.snapshot then
+    raise exception 'lead_audits: an audit is kept as it was generated';
+  end if;
+  if old.deleted_at is not null and (new.token_hash is not null or new.snapshot is not null) then
+    raise exception 'lead_audits: a deleted audit has no link and no content';
+  end if;
+  if old.sent_at is not null then new.sent_at := old.sent_at; end if;
+  if old.opened_at is not null then new.opened_at := old.opened_at; end if;
+  if old.deleted_at is not null then new.deleted_at := old.deleted_at; end if;
+  return new;
+end;
+$$;
+
+create trigger lead_audits_guard
+  before update or delete on public.lead_audits
+  for each row execute function public.lead_audits_guard();
+
+-- ── The timeline facts ──────────────────────────────────────────────────
+
+create table public.lead_audit_events (
+  id uuid primary key default gen_random_uuid(),
+  audit_id uuid not null references public.lead_audits (id) on delete cascade,
+  lead_id uuid references public.leads (id) on delete cascade,
+  user_id uuid references auth.users (id) on delete cascade,
+  kind text not null check (kind in ('generated', 'sent_email', 'whatsapp_copied', 'opened')),
+  locale text not null check (locale in ('en', 'es')),
+  by_name text check (by_name is null or char_length(btrim(by_name)) between 1 and 80),
+  at timestamptz not null default now(),
+  constraint lead_audit_events_subject check ((lead_id is null) <> (user_id is null))
+);
+
+create index lead_audit_events_lead_idx on public.lead_audit_events (lead_id, at) where lead_id is not null;
+create index lead_audit_events_user_idx on public.lead_audit_events (user_id, at) where user_id is not null;
+
+alter table public.lead_audit_events enable row level security;
+
+create policy "staff read lead audit events" on public.lead_audit_events
+  for select using (
+    (lead_id is not null and (public.staff_can_see_lead_id(lead_id) or coalesce(public.staff_role() in ('admin', 'specialist'), false)))
+    or (user_id is not null and public.staff_can_see_client(user_id))
+  );
+
+-- A fact is never changed (it goes only with its lead, client or audit).
+create trigger lead_audit_events_no_update
+  before update on public.lead_audit_events
+  for each row execute function public.control_append_only();
+
+-- ── «Import Credit Report» runs ─────────────────────────────────────────
+
+create table public.report_imports (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  provider text not null check (provider in ('identityiq', 'smartcredit', 'upload', 'demo')),
+  status text not null check (status in ('succeeded', 'waiting_partner', 'failed')),
+  reason text check (reason is null or char_length(reason) between 1 and 300),
+  item_count integer check (item_count is null or item_count between 0 and 5000),
+  added_count integer check (added_count is null or added_count between 0 and 5000),
+  removed_count integer check (removed_count is null or removed_count between 0 and 5000),
+  changed_count integer check (changed_count is null or changed_count between 0 and 5000),
+  pull_id uuid references public.report_pulls (id) on delete set null,
+  auto_audit boolean not null default false,
+  audit_id uuid references public.lead_audits (id) on delete set null,
+  by_user uuid references auth.users (id) on delete set null,
+  by_name text not null check (char_length(btrim(by_name)) between 1 and 80),
+  created_at timestamptz not null default now(),
+  constraint report_imports_reason check ((status = 'succeeded') = (reason is null))
+);
+
+create index report_imports_user_idx on public.report_imports (user_id, created_at desc);
+
+alter table public.report_imports enable row level security;
+
+create policy "staff read report imports" on public.report_imports
+  for select using (public.staff_can_see_case(user_id));
+
+-- A run is a record: only the audit it generated is added afterwards, once.
+create function public.report_imports_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    if exists (select 1 from auth.users u where u.id = old.user_id) then
+      raise exception 'report_imports: an import run is kept';
+    end if;
+    return old;
+  end if;
+  if (to_jsonb(new) - 'audit_id' - 'pull_id') <> (to_jsonb(old) - 'audit_id' - 'pull_id') then
+    raise exception 'report_imports: an import run is kept as it was';
+  end if;
+  if old.audit_id is not null and new.audit_id is distinct from old.audit_id and new.audit_id is not null then
+    raise exception 'report_imports: the audit of a run is set once';
+  end if;
+  if old.pull_id is not null and new.pull_id is not null and new.pull_id <> old.pull_id then
+    raise exception 'report_imports: the report of a run is set once';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger report_imports_guard
+  before update or delete on public.report_imports
+  for each row execute function public.report_imports_guard();

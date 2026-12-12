@@ -125,7 +125,7 @@ Also set, with no account needed:
 | `NEXT_PUBLIC_MONITORING_SIGNUP_URL` | The partner link from IdentityIQ (when you have it) |
 | `NEXT_PUBLIC_MONITORING_PRICE` | The price on that link's checkout page, for example `$31.49` |
 | `MONITORING_PROVIDER` | Leave empty until report reading is built |
-| `NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION` | Only to offer Credalti DIY: the DIY agreement version, set after the attorney approves it (`docs/SERVICE-OPTIONS.md`). The old `NEXT_PUBLIC_SERVICE_MODE` is retired: each client chooses Credalti Complete or Credalti DIY. |
+| `NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION` | Not for launch (only Credalti Complete is sold). Only to offer Credalti DIY later: the DIY agreement version, set after the attorney approves it (`docs/SERVICE-OPTIONS.md`). Offering DIY also needs the switch "Offer Credalti DIY to the public" on `/equipo/planes`, which stays Off at launch. The old `NEXT_PUBLIC_SERVICE_MODE` is retired. |
 
 ### The service agreement
 
@@ -149,6 +149,7 @@ In short:
 - [ ] Check every UNVERIFIED item in `docs/BILLING.md` against the processor's sandbox: charge, decline, refund, void, an ACH return, a webhook
 - [ ] Set the fee estimates `NEXT_PUBLIC_BILLING_FEE_*` from your merchant pricing
 - [ ] Pay per delete and referral credits stay off unless the attorney approves them in writing
+- [ ] **Launch sells only Credalti Complete.** Leave "Offer Credalti DIY to the public" (top of `/equipo/planes`) **Off**: the website, the signup, the video page, the classes and Alti then show only Credalti Complete, and the DIY agreement is not needed for launch (`/equipo/lanzamiento` lists it under "Later"). On announcement day: the attorney approves the DIY agreement (`NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION`) and a DIY plan, then turn the switch on; it takes effect at once, no redeploy (`docs/SERVICE-OPTIONS.md`, «Launch: only Credalti Complete»)
 
 ## Step 3 — Three one-time setups
 
@@ -183,6 +184,7 @@ shows a key.
 Then run one full pass yourself (the database part in detail: `docs/DATABASE.md`, step 7):
 
 - [ ] Sign in at `/login` with your own number: you land on the console (`/equipo`), with no "Demo" pill
+- [ ] With "Offer Credalti DIY to the public" Off, open `/`, `/precios` and `/registro` signed out: only Credalti Complete, no comparison, no "DIY"
 - [ ] Open `/equipo/invitar`, create a link for a test client with a **second** phone, open it on that phone
 - [ ] Sign in with that phone number; write the mailing address in "Mis cartas"
 - [ ] Upload a photo of an ID and a proof of address

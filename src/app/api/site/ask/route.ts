@@ -3,6 +3,7 @@ import { z } from "zod";
 import { replyLanguage } from "@/lib/coach/language";
 import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { ASK_LIMITS, countAsk, suggestionsAfter, type AskReply } from "@/lib/site/askAlti";
 import { askAltiReply } from "@/lib/site/askAltiServer";
 
@@ -55,5 +56,7 @@ export async function POST(req: Request) {
   };
 
   // Personal data, greetings and off-topic questions never reach a model (askAltiServer.ts).
-  return answer(await askAltiReply(messages, locale, { where: "api/site/ask" }));
+  // Credalti DIY is mentioned only while it is offered to the public (the switch, read per request).
+  const diy = await diyOffered();
+  return answer(await askAltiReply(messages, locale, { where: "api/site/ask", diy }));
 }

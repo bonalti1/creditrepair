@@ -7,7 +7,8 @@ import { IncludedGrid, RightsCard, TrustSection } from "@/components/site/sectio
 import { ArrowLink, CheckList, Container, CtaGroup, Eyebrow, FaqList, Lead, SectionTitle } from "@/components/site/ui";
 import { BRAND, aiByline } from "@/lib/brand";
 import { requestLocale } from "@/lib/i18n/server";
-import { SITE_COPY } from "@/lib/site/copy";
+import { siteCopy } from "@/lib/site/copy";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { ONLINE_START } from "@/lib/site/cta";
 import { demoCases } from "@/lib/site/demo";
 import { siteMetadata } from "@/lib/site/seo";
@@ -23,7 +24,7 @@ import { siteMetadata } from "@/lib/site/seo";
 // labelled AI wherever he appears beside words.
 
 export async function generateMetadata() {
-  return siteMetadata("home", (await requestLocale()).locale);
+  return siteMetadata("home", (await requestLocale()).locale, undefined, await diyOffered());
 }
 
 /** The FAQ answers the home page previews, by position in the full list. */
@@ -36,8 +37,8 @@ const STORY_SCREENS = ["welcome", "case", "review", "letters", "build"] as const
 const ofFigure = (figure: string) => Number(/(\d+)\s*$/.exec(figure)?.[1] ?? 0);
 
 export default async function Home() {
-  const { locale } = await requestLocale();
-  const c = SITE_COPY[locale];
+  const [{ locale }, diy] = await Promise.all([requestLocale(), diyOffered()]);
+  const c = siteCopy(locale, diy);
   const h = c.home;
   const live = c.live;
   const cases = demoCases(locale);
@@ -64,7 +65,7 @@ export default async function Home() {
               </Lead>
               <CheckList items={h.heroPoints} onNavy className="mt-6" />
               <div className="mt-8">
-                <CtaGroup locale={locale} />
+                <CtaGroup locale={locale} diy={diy} />
               </div>
             </div>
 
@@ -291,7 +292,7 @@ export default async function Home() {
 
         {/* ── Trust: real reviews only, else how we earn it ───────────── */}
         <div className="border-t border-slate-200 bg-white">
-          <TrustSection locale={locale} />
+          <TrustSection locale={locale} diy={diy} />
         </div>
 
         {/* ── Partners ─────────────────────────────────────────────────── */}
@@ -345,7 +346,7 @@ export default async function Home() {
               {h.final.lead}
             </Lead>
             <div className="mx-auto mt-8 max-w-2xl">
-              <CtaGroup locale={locale} secondary={false} align="center" />
+              <CtaGroup locale={locale} diy={diy} secondary={false} align="center" />
             </div>
           </Container>
         </section>

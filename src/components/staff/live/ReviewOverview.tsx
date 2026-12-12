@@ -4,6 +4,8 @@ const BUREAU_LABEL = { equifax: "Equifax", experian: "Experian", transunion: "Tr
 import { CHECK_KIND_LABEL } from "@/lib/domain/checks";
 import type { ReviewOverview as Overview } from "@/lib/live/overview";
 import { LIVE_SOURCES, LIVE_TEXT } from "@/lib/live/text";
+import { offeredPackages } from "@/lib/live/packages";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import { shortDay } from "@/lib/staff/format";
 import { useStaffLocale, useText, useTx } from "@/lib/staff/i18n/StaffLocale";
 import Icon from "@/components/Icon";
@@ -17,6 +19,8 @@ import Icon from "@/components/Icon";
 
 export default function ReviewOverview({ overview, plans, compact = false }: { overview: Overview; plans: string[]; compact?: boolean }) {
   const x = useText(LIVE_TEXT);
+  // Credalti DIY offered to the public (the switch on /equipo/planes): until then the video presents Complete only.
+  const diy = useDiyOffered();
   const t = useTx();
   const { locale } = useStaffLocale();
   const c = overview.counts;
@@ -165,10 +169,11 @@ export default function ReviewOverview({ overview, plans, compact = false }: { o
       <section className="card px-4 py-4 sm:px-5" data-testid="overview-fit">
         <h3 className="console-label">{x.fit.title}</h3>
         <p className="mt-1 text-[13px] text-slate-500">{x.fit.intro}</p>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          {(["complete", "diy"] as const).map((key) => {
+        {!diy && <p className="mt-2 rounded-[10px] bg-amber-50 px-3 py-2 text-[13px] font-medium leading-snug text-blue-900" data-testid="fit-complete-only">{x.fit.completeOnly}</p>}
+        <div className={`mt-3 grid gap-3 ${diy ? "sm:grid-cols-2" : ""}`}>
+          {offeredPackages(diy).map((key) => {
             const p = x.fit[key];
-            const best = suggested === key;
+            const best = diy && suggested === key;
             return (
               <div key={key} className={`rounded-[12px] px-3.5 py-3 ${best ? "bg-blue-900 text-white" : "bg-slate-50 text-slate-800"}`} data-package={key}>
                 <p className="flex flex-wrap items-center gap-2 font-display text-[16px] font-semibold">
@@ -182,8 +187,8 @@ export default function ReviewOverview({ overview, plans, compact = false }: { o
             );
           })}
         </div>
-        {suggested === "either" && <p className="mt-2 text-[13px] font-semibold text-slate-700">{x.fit.either}</p>}
-        {overview.fit.reasons.length > 0 && (
+        {diy && suggested === "either" && <p className="mt-2 text-[13px] font-semibold text-slate-700">{x.fit.either}</p>}
+        {diy && overview.fit.reasons.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-1.5">
             {overview.fit.reasons.map((r) => (
               <li key={r} className="rounded-full bg-white px-2.5 py-1 text-[12px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200">
@@ -192,8 +197,8 @@ export default function ReviewOverview({ overview, plans, compact = false }: { o
             ))}
           </ul>
         )}
-        <p className="mt-3 text-[13.5px] leading-snug text-slate-700">{x.fit.upgrade}</p>
-        <p className="mt-1 text-[13.5px] leading-snug text-slate-700">{x.fit.charges}</p>
+        {diy && <p className="mt-3 text-[13.5px] leading-snug text-slate-700">{x.fit.upgrade}</p>}
+        <p className="mt-1 text-[13.5px] leading-snug text-slate-700">{diy ? x.fit.charges : x.fit.chargesComplete}</p>
         <p className="mt-2 text-[12.5px] text-slate-500">{plans.length > 0 ? `${x.fit.approvedPlans} ${plans.join(", ")}` : x.fit.noPlans}</p>
       </section>
 

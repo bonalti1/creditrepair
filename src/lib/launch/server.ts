@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { loadDiyGate, loadDiyLaunch } from "../service/diyLaunchServer";
 import { CRON_JOB_NAMES, type CronJobName } from "../control/heartbeat";
 import { ORIGINAL_TEMPLATE_KEYS } from "../letters/templates";
 import { listLetterVersions } from "../letters/versions/server";
@@ -161,6 +162,13 @@ export async function loadLaunchFacts(db: SupabaseClient | null, now: Date, env:
     if (facts.ticks[item] || !MANUAL_ITEMS.includes(item)) continue;
     const t: Tick = { done: r.done === true, byName: String(r.by_name ?? ""), at: iso(r.created_at) ?? facts.now, note: (r.note as string | null) ?? null };
     facts.ticks[item] = t;
+  }
+  // «Offer Credalti DIY to the public» (migration 0049): off when it cannot be read.
+  try {
+    const [state, gate] = await Promise.all([loadDiyLaunch(db), loadDiyGate(db, env)]);
+    facts.diy = { offered: state.offered, planApproved: gate.planApproved };
+  } catch {
+    facts.diy = { offered: false, planApproved: null };
   }
   return facts;
 }

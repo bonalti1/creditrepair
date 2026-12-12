@@ -187,14 +187,26 @@ export const DEMO_FLAGS: ItemFlag[] = [];
 
 /**
  * Score history across pulls, in the shape the client's own history arrives in
- * (/api/report). The demo has a single pull, equal to today's scores. The
- * client app shows only the current scores, never a change between pulls
- * (docs/BRAND.md, "Scores in the client app").
+ * (/api/report): eight pulls over about eight months, oldest first, uneven,
+ * with a few dips, ending with today's scores (the newest entry equals the
+ * sample report's). Invented for the demo. The client's Home shows it below
+ * the current scores while «Show score history to clients» is on, with the
+ * source note and the disclaimer (docs/BRAND.md, "Score history"); the screen
+ * moves the dates so the newest falls on the day the demo is opened.
  */
 export const DEMO_SCORE_HISTORY: Array<{
   date: string;
   scores: Partial<Record<"equifax" | "experian" | "transunion", number>>;
-}> = [{ date: "2026-07-01", scores: { equifax: 561, experian: 574, transunion: 558 } }];
+}> = [
+  { date: "2025-11-03", scores: { equifax: 532, experian: 541, transunion: 527 } },
+  { date: "2025-12-08", scores: { equifax: 538, experian: 539, transunion: 533 } },
+  { date: "2026-01-14", scores: { equifax: 535, experian: 548, transunion: 529 } },
+  { date: "2026-02-19", scores: { equifax: 544, experian: 553, transunion: 538 } },
+  { date: "2026-03-23", scores: { equifax: 541, experian: 562, transunion: 545 } },
+  { date: "2026-04-30", scores: { equifax: 552, experian: 558, transunion: 541 } },
+  { date: "2026-06-02", scores: { equifax: 556, experian: 569, transunion: 551 } },
+  { date: "2026-07-01", scores: { equifax: 561, experian: 574, transunion: 558 } },
+];
 
 /**
  * The demo report reads as imported today, whenever the demo is opened. Call

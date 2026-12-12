@@ -271,7 +271,58 @@ arrows, and no average in large type.
 `compliance.test.ts` ("scores in the client app") scans the client app for
 the removed patterns: change-since-first-report copy, the ring, SVG/CSS
 gauges, score arithmetic between pulls, arrows or green/red on a line with a
-score, and any screen reading the score history.
+score, and any screen reading the score history (except the one card below).
+
+### Score history
+
+**Decided by the owner on 2026-12-11** (reverses part of the 2026-11-22
+decision above): the client's Home also shows **"Your score history" / "Tu
+historial de puntajes"**, the Equifax, Experian and TransUnion scores over
+time, with each bureau's starting score, current score and change, matching
+what Credit Repair Cloud offers. The team sees the same on each client's page
+and can add or correct a dated entry. Migration 0050, `src/lib/scores/`.
+
+Safeguards, all required:
+
+- **Neutral.** A plain line chart and a table. No green or red (the bureau
+  lines are blue, amber and magenta, told apart by name and marker shape as
+  well), no arrows, no gauge or dial, no average in large type. The change is
+  a plain signed number ("+12", "−5") in the text colour.
+- **No praise, no credit taken, no projection.** No "great job", no
+  "improved thanks to us", no goal line, no forecast. A change is never
+  attributed to Credalti.
+- **Always the source and the disclaimer** right under the numbers: the
+  source note ("VantageScore 3.0 per your monitoring service. Results vary.")
+  and "Scores change for many reasons, including your own payments and
+  balances. Past changes don't predict future ones. Nobody can promise a
+  score change." (Spanish: "Los puntajes cambian por muchas razones, incluidos
+  tus propios pagos y saldos. Los cambios pasados no predicen los futuros.
+  Nadie puede prometer un cambio de puntaje."). Rows the team typed are marked
+  "Added by your team".
+- **An administrator's switch, «Show score history to clients»**
+  (`/equipo/planes`, "What clients see"; `score_history_setting_changes`, who
+  and when). **On by default** (the owner asked for it). Off: Home goes back
+  to the plain current numbers only. If the server cannot read the switch, it
+  is treated as off. The team always sees the history.
+- **Only in the signed-in client app.** Never in marketing pages, ads,
+  WhatsApp messages or the public site; the marketing guardrails
+  (`checkMarketingCopy`) are unchanged.
+- **Data.** Report points are the stored reports' own scores (read-only).
+  Team entries (`score_entries`): date, up to three scores 300–850, an
+  optional note the client can read (it passes the reply promise rules), who
+  added and changed it and when, every earlier version kept; removing one
+  marks it removed. One entry per date; an entry on a report's date overrides
+  that report's numbers bureau by bureau in the history, never the report.
+  Ask for VantageScore 3.0 numbers from the client's monitoring service so the
+  line compares like with like.
+
+`compliance.test.ts` ("score history on the client's Home") checks that the
+history lives only in `ClientScoreHistory`, behind the switch, with the source
+note and the disclaimer; that no green/red classes, arrows or gauges appear in
+`src/components/scores`; that the copy has no praise, goal or projection and
+passes the marketing rules; and that nothing in the site, marketing, ads or
+WhatsApp code mentions it. The bans of "Scores in the client app" still apply
+everywhere else, including "your score went up" / "subió tu puntaje".
 
 ## Characters
 

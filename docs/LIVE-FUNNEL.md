@@ -244,6 +244,30 @@ engines (a campaign page).
   `src/lib/ads/capture.ts`), go into the lead's first touch.
 - The word "free" is never used: the review is "at no cost".
 
+### From a class («Fix my credit», docs/WEBINARS.md)
+
+A class page's «Fix my credit» button and its short link
+(`/webinar/<slug>/empezar`) land here with `from=class`, `w=<webinar id>`,
+`src=webinar`, `c=<campaign tag>`, `p=<platform>` and the `utm_*` tags. Then:
+
+- **«What happens next»** comes first, above the form (no "home" choice): share
+  your report → a person on our team records a short video explaining it →
+  you decide whether to start Credalti Complete (charged each month right
+  after your letters are mailed), or not; with "you decide what is
+  inaccurate… results vary". A "Chat with our team on WhatsApp" link stays
+  under it. Credalti Complete only on this page, for now.
+- **A Texas registrant is not asked again**: known by the httpOnly cookie
+  (`offerToken.ts`), the form shows their first name and "your WhatsApp
+  number ending in 0142" (and hides the email field when they gave one),
+  with «Use a different number». It sends `fromRegistration: true` instead of a
+  number; `/api/live` reads the cookie and uses the registration's number and
+  email. A missing or expired cookie answers `code: "registration"` and the
+  number field shows. The two consents are asked as always, never pre-ticked.
+- **Credited to the webinar**: `w` goes into the lead's first touch as
+  `webinarId` (`keywords.ts` `originFromParams`, `server.ts`
+  `ensureFunnelLead`), which the Webinars section reads (`leadTags`).
+- In the demo the tap is counted in the browser (`webinars/offerDemo.ts`).
+
 ## Step 4: report intake and the review overview
 
 - The files go to the private **live-reports** bucket (administrators and
@@ -319,6 +343,63 @@ In the demo, a video "sent" from the review queue gets its lead's own link
 does there (watched, «Get started») is kept in that browser, so the review
 queue's stage line and the Webinars live console move with it.
 
+## The Lead Audit
+
+A one-click, printable credit audit for the person (December 11, 2026; the
+"Simple Audit" Credit Repair Cloud offers; migration `0051_report_imports.sql`).
+On a review in `/equipo/revisiones`, under the personal video, and on a
+client's Reports tab (`docs/FULFILLMENT.md`, "Importing a credit report").
+
+- **Generate Lead Audit**: English or Spanish (the lead's language by
+  default), from the review's reading. Kept as it was generated
+  (`lead_audits.snapshot`, `src/lib/audits/leadAudit.ts`): a later report
+  never changes an audit already sent.
+- **What it shows**, only from the report: each bureau's current score as a
+  plain number, the report's date and a note on the score model (no change,
+  no trend, no gauge, no arrow, no green or red); the negative accounts and
+  public records as **"Items you may want to review" / "Cuentas que quizá
+  quieras revisar"**, with creditor, type, status, dates and balance, and the
+  bureaus that list them; the key factors (payment history, utilization, age,
+  inquiries, collections) as facts and general education, never a
+  prediction; the next steps: **Credalti Complete** ("charged each month right
+  after your letters are mailed, never before the work"), Credalti DIY only
+  while it is offered to the public (`diyOffered()`), "You decide what is
+  inaccurate" and "You can dispute errors with the credit bureaus yourself, at
+  no cost."; and the footer: no one can promise results, results vary, Texas,
+  not legal advice. Never "inaccurate", "wrong", "remove" or "free".
+- **Scores.** The reading of a /live upload drops the scores (step 4); the
+  per-bureau numbers are kept apart in `live_reviews.scores` only for this
+  snapshot, and deleted with the review.
+- **Open PDF view**: `/auditoria/<audit id>` for the team (read through the
+  member's own connection; it does not count as opened). «Print or save as
+  PDF» uses the browser.
+- **Send Audit to Lead**:
+  - **Email** only when they left an email AND gave the messages consent on
+    /live ("…by email if I gave one, about my credit report review"), they did
+    not opt out, and email is set up on the server (`EMAIL_API_KEY`,
+    `EMAIL_FROM`, `UNSUBSCRIBE_SECRET`, `NEXT_PUBLIC_COMPANY_ADDRESS`). It goes
+    from the server (`src/lib/integrations/email.ts`) with the legal footer and
+    a lead unsubscribe link (`/auditoria/baja`, signed with
+    `UNSUBSCRIBE_SECRET`: one tap records an opt-out of their number, like
+    BAJA). A client's audit email uses the clients' `/baja` link and their
+    notification settings.
+  - **WhatsApp**: the exact message is copied and a `wa.me` link opens
+    WhatsApp with it; the teammate sends it themselves. The app sends nothing
+    by WhatsApp here, and **never SMS**. An opt-out blocks both channels.
+  - Each send makes a **new private link** `/auditoria/<token>` (only its
+    SHA-256 is kept) valid **14 days**; the earlier one stops working. The
+    lead's page has «Get started» (their invitation, Complete preselected).
+- **Timeline**: "Audit generated", "Audit sent (email)", "Audit sent
+  (WhatsApp copied)", "Audit opened" (`lead_audit_events`, no credit data) on
+  the review, in the lead's History in the Lead Manager, and in a client's
+  "Who did what".
+- **Retention**: a lead's audits go with their review (content and link
+  deleted; the bare record kept).
+- **Demo**: «Generate» builds the audit from the sample report, «Open PDF
+  view» shows it (`/auditoria/demo-…`), and «Send» shows the exact email
+  (subject and body) and WhatsApp message with "Demo: nothing is sent"; the
+  timeline fills in this browser.
+
 ## Step 5 in the Lead Manager: the funnel's stages
 
 Every funnel lead carries a line beside its pipeline stage: **New → Reviewing
@@ -362,7 +443,8 @@ must keep `'live'`.
 - Signed: it waits for «Import as the first report» (at most 60 more days),
   and the funnel's copy goes as soon as it is imported.
 - «Delete now (if they ask)» on the review deletes it at once.
-- Upload tokens expire after 24 hours. Video links after 14 days.
+- Upload tokens expire after 24 hours. Video and Lead Audit links after 14 days.
+- A lead's Lead Audits are deleted with their review (migration 0051).
 
 ## Security and privacy
 

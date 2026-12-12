@@ -19,6 +19,7 @@ import { readStoredAgreement } from "@/lib/ux/agreementLocal";
 import { OPTION_PENDING_KEY, writeStoredOption } from "@/lib/service/optionLocal";
 import { OPTION_NAME, type ServiceOption } from "@/lib/service/options";
 import OptionComparison from "@/components/service/OptionComparison";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import { useOptionPrices } from "@/components/service/OptionPricesProvider";
 import { isFullName } from "@/lib/agreement/signature";
 import { markMilestone, readMilestones, resumeStep, type FirstWeekStep } from "@/lib/ux/firstWeek";
@@ -109,6 +110,9 @@ function Onboarding() {
   const [presetOption, setPresetOption] = useState<ServiceOption | null>(null);
   const [optionConfirmed, setOptionConfirmed] = useState(false);
   const optionPrices = useOptionPrices();
+  // Credalti DIY offered to the public (the switch on /equipo/planes). Off: a link's option=diy opens Complete and
+  // there is no comparison to show.
+  const diy = useDiyOffered();
   // "Do you have a Social Security number or an ITIN?" Only the kind is kept, never the number (src/lib/aftercare/itin.ts).
   const [idType, setIdType] = useState<IdType | null>(null);
   // "Anyone at home joining too?": a household member of their own (src/lib/household).
@@ -149,7 +153,7 @@ function Onboarding() {
       } catch {
         // ignore
       }
-      const invited = parseInvite(new URLSearchParams(saved));
+      const invited = parseInvite(new URLSearchParams(saved), diy);
       if (invited) {
         setInvite(invited);
         if (invited.goal) setGoal(invited.goal);
@@ -159,8 +163,8 @@ function Onboarding() {
       setReady(true);
       return;
     }
-    const parsed = parseInvite(query);
-    const preset = linkOption(query);
+    const parsed = parseInvite(query, diy);
+    const preset = linkOption(query, diy);
     // Back again after signing: straight to the first step not done (no welcome a second time).
     const signed = Boolean(readStoredAgreement()?.signedAt);
     if (signed) {
@@ -249,7 +253,7 @@ function Onboarding() {
   };
 
   /** After the state: the preselected option's comparison, once, then the ID question. */
-  const afterState = (): "option" | "idtype" => (presetOption && !optionConfirmed ? "option" : "idtype");
+  const afterState = (): "option" | "idtype" => (presetOption && !optionConfirmed && diy ? "option" : "idtype");
 
   const chooseOption = (option: ServiceOption) => {
     writeStoredOption({ chosen: option, signed: null });
@@ -525,7 +529,7 @@ function Onboarding() {
         </div>
       )}
 
-      {step === "option" && presetOption && (
+      {step === "option" && presetOption && diy && (
         <div className="animate-rise flex flex-1 flex-col pt-10" data-testid="onboarding-option">
           <h1 className="font-display text-[30px] font-bold leading-tight text-blue-700">{locale === "es" ? "Dos formas de trabajar con nosotros" : "Two ways to work with us"}</h1>
           <p className="mt-3 text-[17px] leading-relaxed text-slate-500" data-testid="onboarding-option-preset">

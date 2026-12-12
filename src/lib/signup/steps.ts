@@ -175,7 +175,12 @@ export type SignupQuestion =
   | "agreement"
   | "done";
 
-export function currentQuestion(p: SignupProgress): SignupQuestion {
+/**
+ * `diy`: Credalti DIY is offered to the public (src/lib/service/diyLaunch.ts).
+ * While it is not, there is no choice to make: the chat skips the option step
+ * and the person continues with Credalti Complete.
+ */
+export function currentQuestion(p: SignupProgress, diy = false): SignupQuestion {
   if (p.path === null) return "choose";
   const a = p.answers;
   if (!a.firstName) return "firstName";
@@ -187,7 +192,7 @@ export function currentQuestion(p: SignupProgress): SignupQuestion {
   if (!p.signedIn) return "phone";
   if (!p.identity) return "identity";
   if (!p.reportSeen) return "report";
-  if (!p.option) return "option";
+  if (!p.option && diy) return "option";
   if (!p.planSeen) return "plan";
   if (p.stage !== "done") return "agreement";
   return "done";

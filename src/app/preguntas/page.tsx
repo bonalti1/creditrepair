@@ -5,20 +5,21 @@ import { ReportQuiz, Tools } from "@/components/site/islands";
 import { Reveal } from "@/components/site/motion";
 import { ONLINE_START } from "@/lib/site/cta";
 import { requestLocale } from "@/lib/i18n/server";
-import { SITE_COPY } from "@/lib/site/copy";
+import { siteCopy } from "@/lib/site/copy";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { faqJsonLd, jsonLd, siteMetadata } from "@/lib/site/seo";
 
 // /preguntas: the honest answers, with FAQPage structured data built from the
 // same list the page shows (so the two can never differ).
 
 export async function generateMetadata() {
-  return siteMetadata("faq", (await requestLocale()).locale);
+  return siteMetadata("faq", (await requestLocale()).locale, undefined, await diyOffered());
 }
 
 export default async function Faq() {
-  const { locale } = await requestLocale();
-  const f = SITE_COPY[locale].faq;
-  const live = SITE_COPY[locale].live;
+  const [{ locale }, diy] = await Promise.all([requestLocale(), diyOffered()]);
+  const f = siteCopy(locale, diy).faq;
+  const live = siteCopy(locale, diy).live;
   return (
     <SiteShell>
       <main>
@@ -59,7 +60,7 @@ export default async function Faq() {
             <div className="rounded-3xl bg-blue-900 p-7 text-white sm:p-10">
               <p className="font-display text-[24px] font-bold leading-tight">{f.still}</p>
               <div className="mt-6">
-                <CtaGroup locale={locale} secondary={false} />
+                <CtaGroup locale={locale} diy={diy} secondary={false} />
               </div>
             </div>
           </Container>

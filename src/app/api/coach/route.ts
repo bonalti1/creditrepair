@@ -3,6 +3,7 @@ import { z } from "zod";
 import Anthropic from "@anthropic-ai/sdk";
 import { COACH_SAFE_FALLBACK, replyLanguage } from "@/lib/coach/language";
 import { coachSystemPrompt, replyLanguageLine } from "@/lib/coach/systemPrompt";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { containsTaxpayerNumber } from "@/lib/aftercare/itin";
 import { checkClaimGuardrails } from "@/lib/compliance/guardrails";
 import { DEMO_SAVED_ANSWERS, libraryReplyFor, libraryReplyText, type SavedAnswer } from "@/lib/staff/answers";
@@ -94,7 +95,7 @@ export async function POST(req: Request) {
     const response = await client.messages.create({
       model: "claude-sonnet-5",
       max_tokens: 1024,
-      system: `${coachSystemPrompt(mode, parsed.data.locale ?? "en")}\n\n${replyLanguageLine(language)}`,
+      system: `${coachSystemPrompt(mode, parsed.data.locale ?? "en", { diyOffered: await diyOffered() })}\n\n${replyLanguageLine(language)}`,
       messages,
     });
     reply = response.content

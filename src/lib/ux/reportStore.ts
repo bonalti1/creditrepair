@@ -17,12 +17,18 @@ import type { JourneyState } from "./journey";
 // account (GET /api/report, their own rows only). Until there is one, `waiting`
 // is true and the screens say that the team is importing it.
 
-export type ScoreHistory = ReadonlyArray<{ date: string; scores: Partial<Record<"equifax" | "experian" | "transunion", number>> }>;
+export type ScoreHistory = ReadonlyArray<{ date: string; scores: Partial<Record<"equifax" | "experian" | "transunion", number>>; source?: "report" | "manual" }>;
 
 export interface ClientReportView {
   report: NormalizedReport;
   items: ReportItem[];
   scoreHistory: ScoreHistory;
+  /**
+   * «Show score history to clients» (docs/BRAND.md «Score history»): with a
+   * database, the server's answer. In the demo, true here; the history card
+   * reads this browser's switch itself.
+   */
+  historyShown: boolean;
   /** The name and address the letters carry; null in the demo. */
   profile: { fullName: string; addressLines: string[] } | null;
   /** True when this is the client's own record, not the sample. */
@@ -39,6 +45,7 @@ const DEMO_VIEW: ClientReportView = {
   report: DEMO_CLIENT_REPORT,
   items: DEMO_CLIENT_REPORT.items,
   scoreHistory: DEMO_SCORE_HISTORY,
+  historyShown: true,
   profile: null,
   live: false,
   ready: true,
@@ -50,13 +57,14 @@ const EMPTY_REPORT: NormalizedReport = { pulledAt: "", source: "", items: [], sc
 
 /** The view a server answer gives. Signed out (no account): the sample, as everywhere else in the app. */
 export function reportView(answer: ReportAnswer | null): ClientReportView {
-  if (!answer) return { ...DEMO_VIEW, report: EMPTY_REPORT, items: [], scoreHistory: [], live: true, ready: false };
+  if (!answer) return { ...DEMO_VIEW, report: EMPTY_REPORT, items: [], scoreHistory: [], historyShown: false, live: true, ready: false };
   if (!answer.authenticated) return DEMO_VIEW;
   const report = answer.report ?? EMPTY_REPORT;
   return {
     report,
     items: report.items,
     scoreHistory: answer.scoreHistory,
+    historyShown: answer.scoreHistoryShown === true,
     profile: answer.profile,
     live: true,
     ready: true,

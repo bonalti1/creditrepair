@@ -108,6 +108,8 @@ export interface LiveCounters {
   registered: number;
   attended: number;
   keywordMessages: number;
+  /** «Fix my credit» tapped on the class page or the short link: people (browsers), once each. Null: not readable. */
+  tapped: number | null;
   reportsUploaded: number;
   /** Null: the live funnel is not connected (no data yet). */
   videosSent: number | null;
@@ -123,12 +125,15 @@ export function liveCounters(input: {
   keyword: string;
   reportClients: ReadonlySet<string>;
   videos: VideoEvents | null;
+  /** «Fix my credit» taps on this webinar (offer.ts), or null when they could not be read. */
+  taps?: number | null;
 }): LiveCounters {
   return {
     registered: input.registrations.length,
     attended: input.registrations.filter((r) => r.attended).length,
     // The webinar's leads who sent a keyword: its own (CREDIT) or the Spanish one (CREDITO), whichever they typed.
     keywordMessages: input.leads.filter((l) => Boolean(l.keyword)).length,
+    tapped: input.taps ?? null,
     reportsUploaded: input.leads.filter((l) => reportUploaded(l, input.reportClients, input.videos)).length,
     videosSent: input.videos ? input.leads.filter((l) => input.videos!.sent.has(l.id)).length : null,
     videosWatched: input.videos ? input.leads.filter((l) => input.videos!.watched.has(l.id)).length : null,

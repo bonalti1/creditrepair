@@ -2,7 +2,7 @@ import Link from "next/link";
 import Icon from "@/components/Icon";
 import type { Locale } from "@/lib/i18n/dictionaries";
 import { primaryCta } from "@/lib/site/cta";
-import { SITE_COPY } from "@/lib/site/copy";
+import { siteCopy } from "@/lib/site/copy";
 
 // Building blocks of the public website. Server components: no JavaScript
 // reaches the browser for any of them. Colours are the brand tokens only
@@ -66,13 +66,16 @@ export function CtaGroup({
   onNavy = true,
   secondary = true,
   align = "start",
+  diy = false,
 }: {
   locale: Locale;
   onNavy?: boolean;
   secondary?: boolean;
   align?: "start" | "center";
+  /** Credalti DIY is offered to the public (the switch, read by the page): the small print names both options. */
+  diy?: boolean;
 }) {
-  const c = SITE_COPY[locale].common;
+  const c = siteCopy(locale, diy).common;
   const cta = primaryCta(locale);
   const ghost = onNavy
     ? "bg-white/10 text-white hover:bg-white/15 ring-1 ring-inset ring-white/15"

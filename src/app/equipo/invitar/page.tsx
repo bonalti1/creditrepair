@@ -7,10 +7,7 @@ import {
   buildInvitePath,
   GOALS,
   inviteMessage,
-  SALES_MAY_NOT_SAY,
-  SALES_MAY_NOT_SAY_EN,
-  SALES_MAY_SAY,
-  SALES_MAY_SAY_EN,
+  salesRules,
   type GoalKey,
 } from "@/lib/sales/invite";
 import { formatPhone } from "@/lib/staff/format";
@@ -24,6 +21,8 @@ import { useTx } from "@/lib/staff/i18n/StaffLocale";
 import { getLeadData } from "@/lib/leads/data";
 import { leadLanguage } from "@/lib/leads/inbox";
 import OptionComparison from "@/components/service/OptionComparison";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
+import NotLaunchedBadge from "@/components/staff/NotLaunchedBadge";
 import { OPTION_NAME, OPTION_SUBTITLE, SERVICE_OPTIONS, type ServiceOption } from "@/lib/service/options";
 import { getPlanCatalogue } from "@/lib/billing/planData";
 import { monitoringNote, optionPricesFrom, type OptionPrice } from "@/lib/site/planText";
@@ -66,7 +65,11 @@ export default function Invitar() {
   // The person the page was opened for: a household member can be added for them.
   const [record, setRecord] = useState<StaffClient | null>(null);
   // The option the client said they want (docs/SERVICE-OPTIONS.md). Nothing by default: they choose in the app.
-  const [option, setOption] = useState<ServiceOption | null>(null);
+  const [chosenOption, setOption] = useState<ServiceOption | null>(null);
+  // Credalti DIY offered to the public (the switch on /equipo/planes). Until then an invitation is for Credalti Complete:
+  // no option to preset, no comparison, and the message describes Complete.
+  const diy = useDiyOffered();
+  const option = diy ? chosenOption : null;
   const [comparing, setComparing] = useState(false);
   const [prices, setPrices] = useState<Record<ServiceOption, OptionPrice | null>>({ full_service: null, diy: null });
 
@@ -227,6 +230,15 @@ export default function Invitar() {
             </p>
           )}
         </div>
+        {!diy && (
+          <p className="flex flex-wrap items-center gap-2 rounded-2xl bg-slate-50 px-4 py-3 text-[13.5px] leading-snug text-slate-600" data-testid="invite-complete-only">
+            <span>{t("Las invitaciones son para Credalti Complete.", "Invitations are for Credalti Complete.")}</span>
+            <span>
+              {OPTION_NAME.diy[locale]} <NotLaunchedBadge />
+            </span>
+          </p>
+        )}
+        {diy && (
         <fieldset data-testid="invite-option">
           <legend className={label}>{t("La opción que quiere", "The option they want")}</legend>
           <div className="space-y-2">
@@ -256,6 +268,7 @@ export default function Invitar() {
             </div>
           )}
         </fieldset>
+        )}
         <div>
           <label className={label} htmlFor="phone">{t("WhatsApp del cliente (opcional)", "Client's WhatsApp (optional)")}</label>
           <input
@@ -332,7 +345,7 @@ export default function Invitar() {
       <section className="mt-8" data-testid="sales-may-say">
         <p className={label}>{t("Lo que sí puedes decir", "What you can say")}</p>
         <ul className="card divide-y divide-slate-100 text-[15px] leading-snug text-slate-700">
-          {t(SALES_MAY_SAY, SALES_MAY_SAY_EN).map((rule) => (
+          {salesRules(locale, diy).may.map((rule) => (
             <li key={rule} className="px-5 py-3.5">{rule}</li>
           ))}
         </ul>
@@ -341,7 +354,7 @@ export default function Invitar() {
       <section className="mt-6" data-testid="sales-may-not-say">
         <p className={label}>{t("Lo que no puedes decir ni hacer", "What you can't say or do")}</p>
         <ul className="card divide-y divide-slate-100 text-[15px] leading-snug text-slate-700">
-          {t(SALES_MAY_NOT_SAY, SALES_MAY_NOT_SAY_EN).map((rule) => (
+          {salesRules(locale, diy).mayNot.map((rule) => (
             <li key={rule} className="px-5 py-3.5">{rule}</li>
           ))}
         </ul>

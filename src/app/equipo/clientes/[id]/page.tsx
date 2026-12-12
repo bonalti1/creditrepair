@@ -70,6 +70,7 @@ import Conversation from "@/components/staff/Conversation";
 import { ClientPulse } from "@/components/staff/PulseCards";
 import ReportImport from "@/components/staff/ReportImport";
 import ReportsTab from "@/components/staff/ReportsTab";
+import ScoreHistoryCard from "@/components/staff/ScoreHistoryCard";
 import HouseholdMemberCard from "@/components/staff/HouseholdMember";
 import AftercareCard, { ItinBadge } from "@/components/staff/AftercareCard";
 import PartnerThreadCard from "@/components/staff/PartnerThreadCard";
@@ -508,7 +509,7 @@ export default function ClientePage() {
       <div className="mt-6 grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         {caseView && tab === "reports" ? (
           <div className="min-w-0">
-            <ReportsTab client={client} demo={data.demo} locale={locale} />
+            <ReportsTab client={client} demo={data.demo} locale={locale} data={data} canImport={can("reports.import")} teammate={(viewer?.name ?? staffAuthor()).split(" ")[0] ?? ""} onChanged={reload} />
           </div>
         ) : (
         <div className="min-w-0 space-y-6">
@@ -655,6 +656,7 @@ export default function ClientePage() {
           )}
 
           {caseView && client.pulses && client.pulses.length > 0 && <ClientPulse client={client} />}
+          {caseView && <ScoreHistoryCard client={client} demo={data.demo} canEdit={can("scores.edit")} viewerName={viewer?.name ?? staffAuthor()} />}
 
           {caseView && (
           <section aria-labelledby="reporte">
@@ -919,7 +921,7 @@ export default function ClientePage() {
 
           <MessagesCard client={client} />
 
-          <MonitoringCard client={client} now={now} demo={data.demo} canRecord={can("clients.followup")} viewerName={viewer?.name ?? staffAuthor()} onChanged={reload} />
+          <MonitoringCard client={client} now={now} demo={data.demo} canRecord={can("clients.followup")} viewerName={viewer?.name ?? staffAuthor()} onChanged={reload} data={data} canImport={can("reports.import")} />
 
           {can("clients.add") && viewer && (
             <section aria-labelledby="hogar">

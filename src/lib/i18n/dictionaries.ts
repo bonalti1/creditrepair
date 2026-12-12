@@ -42,6 +42,23 @@ const es = {
   },
   scores: {
     title: "Tus puntajes",
+    // «Tu historial de puntajes» (docs/BRAND.md «Score history», 2026-12-11): plain facts, always with the disclaimer.
+    historyTitle: "Tu historial de puntajes",
+    historyLead: "Los números de cada buró en cada fecha, del más antiguo al más reciente.",
+    chartLabel: (from: string, to: string) => `Gráfica de tus puntajes de Equifax, Experian y TransUnion, del ${from} al ${to}. La tabla de abajo tiene los mismos números.`,
+    chartHint: "Toca la gráfica para ver los números de cada fecha.",
+    summaryCaption: "Puntaje inicial, puntaje actual y cambio de cada buró",
+    bureau: "Buró",
+    starting: "Inicial",
+    current: "Actual",
+    change: "Cambio",
+    datesCaption: "Tus puntajes por fecha",
+    datesTitle: "Por fecha",
+    date: "Fecha",
+    teamEntry: "Agregado por tu equipo",
+    teamEntryNote: "«Agregado por tu equipo»: tu equipo escribió esos números de un reporte de crédito que tú o tu servicio de monitoreo compartieron.",
+    disclaimer:
+      "Los puntajes cambian por muchas razones, incluidos tus propios pagos y saldos. Los cambios pasados no predicen los futuros. Nadie puede prometer un cambio de puntaje.",
   },
   responses: {
     title: "¿Recibiste respuesta de los burós?",
@@ -289,6 +306,22 @@ const en: Dict = {
   },
   scores: {
     title: "Your scores",
+    historyTitle: "Your score history",
+    historyLead: "Each bureau's number on each date, oldest to newest.",
+    chartLabel: (from: string, to: string) => `Chart of your Equifax, Experian and TransUnion scores, from ${from} to ${to}. The table below has the same numbers.`,
+    chartHint: "Tap the chart to see the numbers for each date.",
+    summaryCaption: "Starting score, current score and change for each bureau",
+    bureau: "Bureau",
+    starting: "Starting",
+    current: "Current",
+    change: "Change",
+    datesCaption: "Your scores by date",
+    datesTitle: "By date",
+    date: "Date",
+    teamEntry: "Added by your team",
+    teamEntryNote: "“Added by your team”: your team typed those numbers from a credit report you or your monitoring service shared.",
+    disclaimer:
+      "Scores change for many reasons, including your own payments and balances. Past changes don't predict future ones. Nobody can promise a score change.",
   },
   responses: {
     title: "Did the bureaus respond?",

@@ -8,7 +8,7 @@ import { MARKETING, marketingStrings } from "@/lib/i18n/marketing";
 import { primaryCta } from "@/lib/site/cta";
 import { SITE_COPY } from "@/lib/site/copy";
 import { CLIENT_FALLBACK_REPLIES, CLIENT_FALLBACK_REPLY, LEAD_GREETING, LEAD_GREETINGS, renderMessage, type WhatsAppEvent } from "@/lib/integrations/whatsapp";
-import { inviteMessageEs, SALES_MAY_NOT_SAY, SALES_MAY_SAY } from "@/lib/sales/invite";
+import { inviteMessageEs, salesRules, SALES_MAY_NOT_SAY, SALES_MAY_NOT_SAY_EN, SALES_MAY_SAY, SALES_MAY_SAY_EN } from "@/lib/sales/invite";
 import { DEFAULT_SERVICE_MODE, type ServiceMode } from "@/lib/service/mode";
 import { HUMAN_HELP } from "@/lib/ux/humanHelp";
 import { LETTERS_OUT_LINE, reviewCompleteLine, reviewFinishedLine, reviewIntroLine } from "@/lib/ux/reviewChatCopy";
@@ -500,11 +500,12 @@ describe("WhatsApp messages", () => {
 });
 
 describe("the assistant's instructions", () => {
-  const full = coachSystemPrompt("full_service");
+  // Credalti DIY offered to the public (the switch on /equipo/planes): both options.
+  const full = coachSystemPrompt("full_service", "en", { diyOffered: true });
   const self = coachSystemPrompt("diy");
 
   it("describe full service for a client with no other option", () => {
-    expect(COACH_SYSTEM_PROMPT).toBe(full);
+    expect(COACH_SYSTEM_PROMPT).toBe(coachSystemPrompt("full_service", "en", { diyOffered: false }));
     expect(full).toMatch(/servicio completo/);
     expect(full).toMatch(/prepara las cartas de disputa y las envía por correo a nombre del cliente/);
     expect(full).toMatch(/El cliente no aprueba ni envía cartas/);
@@ -534,6 +535,16 @@ describe("the assistant's instructions", () => {
     }
     expect(full).toMatch(/NUNCA digas que el equipo decide qué disputar, ni que se disputa todo lo negativo/);
     expect(full).toMatch(/pásalo al equipo/);
+  });
+
+  it("while Credalti DIY is not offered, a Complete client's Alti knows only Complete; a DIY client keeps both", () => {
+    const launch = coachSystemPrompt("full_service", "en");
+    expect(launch).toBe(COACH_SYSTEM_PROMPT);
+    expect(launch).toMatch(/Credalti Complete/);
+    expect(launch).not.toMatch(/\bDIY\b|Hazlo tú|hazlo tú/);
+    expect(launch).toMatch(/NUNCA menciones ni insinúes otra opción/);
+    expect(launch).toMatch(/justo después de enviar sus cartas, nunca antes del trabajo/);
+    expect(coachSystemPrompt("diy", "es", { diyOffered: false })).toMatch(/Credalti DIY/);
   });
 
   it("describe Credalti DIY to a DIY client: the client disputes and sends", () => {
@@ -575,9 +586,18 @@ describe("what sales says", () => {
 
   it("shows both lists on the invite page", () => {
     const page = readFileSync("src/app/equipo/invitar/page.tsx", "utf8");
-    // In the member's language: the Spanish lists or their English twins.
-    expect(page).toContain("t(SALES_MAY_SAY, SALES_MAY_SAY_EN).map");
-    expect(page).toContain("t(SALES_MAY_NOT_SAY, SALES_MAY_NOT_SAY_EN).map");
+    // In the member's language, for what is offered now (Credalti DIY only once the switch is on).
+    expect(page).toContain("salesRules(locale, diy).may.map");
+    expect(page).toContain("salesRules(locale, diy).mayNot.map");
+    expect(salesRules("es", true)).toEqual({ may: SALES_MAY_SAY, mayNot: SALES_MAY_NOT_SAY });
+    expect(salesRules("en", true)).toEqual({ may: SALES_MAY_SAY_EN, mayNot: SALES_MAY_NOT_SAY_EN });
+    // Off (the launch): Complete only, nothing about DIY or a cheaper option except the rule not to mention it.
+    for (const lang of ["es", "en"] as const) {
+      const off = salesRules(lang, false);
+      expect(off.may.join(" ")).not.toMatch(/DIY|dos opciones|two options/);
+      expect(off.mayNot.join(" ")).toMatch(/Credalti DIY/);
+      for (const line of off.may) expect(checkMarketingCopy(line, "full_service"), line).toEqual([]);
+    }
     expect(page).not.toMatch(/[uú]nico costo|aprueba todo/);
   });
 });

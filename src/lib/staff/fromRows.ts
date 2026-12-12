@@ -148,6 +148,30 @@ export interface StaffRows {
   serviceOptions?: Row[];
   /** mail_requests: DIY "Mail them for me". */
   mailRequests?: Row[];
+  // The Lead Audit (migration 0051). Absent or empty on a database without it.
+  /** lead_audit_events of clients (the timeline facts; no credit data). */
+  auditEvents?: Row[];
+}
+
+/** The client's Lead Audit timeline (migration 0051), oldest first. */
+function auditEventFields(id: string, rows: Row[] | undefined): Pick<StaffClient, "auditEvents"> {
+  const mine = (rows ?? []).filter((r) => String(r.user_id) === id);
+  if (mine.length === 0) return {};
+  const kinds = ["generated", "sent_email", "whatsapp_copied", "opened"] as const;
+  return {
+    auditEvents: mine
+      .map((r) => ({
+        id: String(r.id),
+        auditId: String(r.audit_id),
+        leadId: null,
+        clientId: id,
+        kind: kinds.find((k) => k === r.kind) ?? "generated",
+        locale: r.locale === "es" ? ("es" as const) : ("en" as const),
+        by: typeof r.by_name === "string" && r.by_name.trim() ? r.by_name : null,
+        at: new Date(String(r.at)).toISOString(),
+      }))
+      .sort((a, b) => a.at.localeCompare(b.at)),
+  };
 }
 
 export const EMPTY_STAFF_ROWS: StaffRows = {
@@ -789,6 +813,7 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
         clientFiles: rows.clientFiles,
         documents: documentsBy.get(id),
       }),
+      ...auditEventFields(id, rows.auditEvents),
     };
     return client;
   });

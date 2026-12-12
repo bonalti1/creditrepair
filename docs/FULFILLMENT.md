@@ -129,6 +129,60 @@ client page, route `/api/staff/monitoring` (`action: "check"`), table
   client, a partner, a specialist or sales. The commission disclosure on the
   client's monitoring step is unchanged.
 
+## Importing a credit report
+
+«Import Credit Report» (December 11, 2026; migration `0051_report_imports.sql`):
+one modal, opened from the **Credit monitoring** card on the client's Case tab
+and from the top of the client's **Reports** tab
+(`src/components/staff/reports/`). Capability `reports.import` to import and
+generate (administrators; specialists for their assigned clients); the
+history is read with `case.view`. Never sales.
+
+- **Provider import.** IdentityIQ (the primary partner) or SmartCredit. The
+  card shows the client's monitoring status: provider, whether their provider
+  account is linked (an account id on record, never their password), the last
+  import and the subscription status where known (the provider's word, else
+  the team's last check). «Import now» calls a provider only when its adapter
+  has report access built (`importReady`, `src/lib/monitoring/providers.ts`).
+  Today neither has: nothing is called, and the run is recorded as **waiting
+  for partner** with the words "IdentityIQ import isn't connected yet: waiting
+  for partner API access. Use Upload PDF / saved HTML meanwhile. (Needs:
+  MONITORING_PROVIDER, MONITORING_API_KEY, MONITORING_API_BASE_URL.)" No
+  endpoint is guessed (`docs/IDENTITYIQ.md`).
+- **Upload PDF / saved HTML.** The AI reader (`src/lib/intake`,
+  `ReportImport` on the AI reader), with the same preview, the "compare the
+  marked items" confirmation and the same save (`/api/staff/reports`).
+- **What changed.** Against the report on file (`reports/merge.ts`
+  `importPreview`): new items, items no longer reported, changed balances or
+  status. The run records the counts from the pull's own import summary,
+  never the browser's numbers.
+- **Auto-generate Simple Audit** (on by default): after a successful import,
+  the client's Lead Audit (`docs/LIVE-FUNNEL.md`, "The Lead Audit") is made
+  from the new report in the client's language and linked from the run.
+- **Import History** (Reports tab): date, provider (IdentityIQ, SmartCredit,
+  Upload, Demo), status (succeeded, waiting for partner, failed with the
+  reason), items found, what changed, and a link to the generated audit.
+  Table `report_imports`: written only by the server, read by whoever sees the
+  case; a run is kept as it was (only its audit is added, once).
+- **Demo.** The whole flow runs in the browser with the demo adapter's data
+  (`reports/importRuns.ts` `demoProviderPull`): the report on file, dated now,
+  with one negative account no longer reported, one balance changed and one
+  new hard inquiry, so the diff has something to show. Scores do not move.
+
+### SmartCredit
+
+`src/lib/monitoring/smartcredit.ts` is a **stub** adapter registered in
+`ADAPTERS` (`smartcredit`), so the import screen can offer it for clients who
+already use SmartCredit. It calls nothing: report access needs SmartCredit's
+partner API documentation and test credentials (their report format is not
+public; a guessed mapping would put wrong items into letters without an
+error). Until then «Import now» answers "waiting for partner access" and the
+team uploads the PDF. The settings it will need are named on the screen, in
+`.env.example` and in the launch checklist (item `smartcredit_reports`,
+"later"): `SMARTCREDIT_API_KEY`, `SMARTCREDIT_API_BASE_URL`. To turn it on:
+implement `fetchReport` against the documented API, map the payload to
+`RawReport` with tests on a real export, set `importReady: true`.
+
 ## Documents
 
 `src/lib/fulfillment/documents.ts`; client `/documentos` ("My documents" under
@@ -231,6 +285,9 @@ their role may open.
   in Meta along with the others (`docs/AUTOPILOT.md`).
 - Apply migration `0041_fulfillment.sql` (or `supabase/setup.sql`); the bucket
   `client-files` is created by it.
+- Apply migration `0051_report_imports.sql` («Import Credit Report» and the
+  Lead Audit). Ask IdentityIQ and SmartCredit for partner report access
+  (documentation and test credentials); until then provider imports wait.
 
 ## Questions for the attorney
 

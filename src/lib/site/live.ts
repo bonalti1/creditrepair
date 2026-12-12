@@ -195,7 +195,7 @@ export interface LiveCopy {
   mobileBar: { start: string; ask: string };
 }
 
-const en: LiveCopy = {
+const enLive = (diy: boolean): LiveCopy => ({
   ask: {
     launcher: `Ask ${alti}`,
     title: `Ask ${alti}`,
@@ -221,11 +221,11 @@ const en: LiveCopy = {
     footnote: `${alti} is AI and gives general information, not legal advice. Results vary. We keep no record of this chat.`,
     whatsappText: `Hi! I have a question for the ${brand} team.`,
     library: [
-      {
+      ...(diy ? [{
         q: "What is the difference between Credalti Complete and Credalti DIY?",
         a: "Both start with your review: you decide what is inaccurate. With Credalti Complete our team prepares and mails your letters, and every charge waits for the work. With Credalti DIY, Alti prepares your letters and you print and mail them, for a monthly subscription after your 3 business days to cancel. You can start with Credalti DIY, upgrade to Credalti Complete anytime and keep everything you've done.",
         keys: "difference options option complete diy do it yourself done for you which plan choose mail myself print upgrade",
-      },
+      }] : []),
       {
         q: "What is a collection?",
         a: "A collection means a debt collector says you owe a debt, often an old bill handed or sold to them. If it isn't yours, or the amount is wrong, you can dispute it.",
@@ -282,7 +282,9 @@ const en: LiveCopy = {
     tabExample: "Try the example",
     tabAsk: `Ask ${alti}`,
     tabsLabel: "What to show in the phone",
-    facts: ["Every letter, with its dates", "Complete: charged after letters are mailed", "DIY: a simple monthly subscription", "3 business days to cancel at no cost", "English or Spanish"],
+    facts: diy
+      ? ["Every letter, with its dates", "Complete: charged after letters are mailed", "DIY: a simple monthly subscription", "3 business days to cancel at no cost", "English or Spanish"]
+      : ["Every letter, with its dates", "Charged after letters are mailed", "3 business days to cancel at no cost", "English or Spanish"],
   },
   stats: { of: (n) => `1 of ${n}` },
   quiz: {
@@ -381,7 +383,7 @@ const en: LiveCopy = {
   },
   timeline: {
     title: "When would I pay with Credalti Complete?",
-    lead: "Slide through your first months. See when letters go out and when a charge can happen. (Credalti DIY is a simple monthly subscription instead.)",
+    lead: `Slide through your first months. See when letters go out and when a charge can happen.${diy ? " (Credalti DIY is a simple monthly subscription instead.)" : ""}`,
     slider: "Months since you sign",
     month: (n) => (n === 1 ? "1 month" : `${n} months`),
     planLabel: "Plan",
@@ -464,9 +466,9 @@ const en: LiveCopy = {
     again: "Change my answers",
   },
   mobileBar: { start: "Start my review", ask: `Ask ${alti}` },
-};
+});
 
-const es: LiveCopy = {
+const esLive = (diy: boolean): LiveCopy => ({
   ask: {
     launcher: `Pregúntale a ${alti}`,
     title: `Pregúntale a ${alti}`,
@@ -492,11 +494,11 @@ const es: LiveCopy = {
     footnote: `${alti} es IA y da información general, no asesoría legal. Los resultados varían. No guardamos este chat.`,
     whatsappText: `¡Hola! Tengo una pregunta para el equipo de ${brand}.`,
     library: [
-      {
+      ...(diy ? [{
         q: "¿Qué diferencia hay entre Credalti Complete y Credalti DIY?",
         a: "Las dos empiezan con tu revisión: tú decides qué es inexacto. Con Credalti Complete nuestro equipo prepara y envía tus cartas, y cada cobro espera al trabajo. Con Credalti DIY, Alti prepara tus cartas y tú las imprimes y las envías. Es una suscripción mensual que empieza después de tus 3 días hábiles para cancelar. Puedes empezar con Credalti DIY, cambiar a Credalti Complete cuando quieras y conservar todo lo que ya hiciste.",
         keys: "diferencia opciones opcion complete diy hazlo tu lo hacemos por ti cual elegir enviar yo imprimir cambiar",
-      },
+      }] : []),
       {
         q: "¿Qué es una cobranza?",
         a: "Una cobranza quiere decir que un cobrador dice que debes una deuda, muchas veces una cuenta vieja que le pasaron o vendieron. Si no es tuya, o el monto está mal, puedes disputarla.",
@@ -553,7 +555,9 @@ const es: LiveCopy = {
     tabExample: "Prueba el ejemplo",
     tabAsk: `Pregúntale a ${alti}`,
     tabsLabel: "Qué mostrar en el teléfono",
-    facts: ["Cada carta, con sus fechas", "Complete: se cobra después de enviar las cartas", "DIY: una suscripción mensual sencilla", "3 días hábiles para cancelar sin costo", "En inglés o en español"],
+    facts: diy
+      ? ["Cada carta, con sus fechas", "Complete: se cobra después de enviar las cartas", "DIY: una suscripción mensual sencilla", "3 días hábiles para cancelar sin costo", "En inglés o en español"]
+      : ["Cada carta, con sus fechas", "Se cobra después de enviar las cartas", "3 días hábiles para cancelar sin costo", "En inglés o en español"],
   },
   stats: { of: (n) => `1 de ${n}` },
   quiz: {
@@ -652,7 +656,7 @@ const es: LiveCopy = {
   },
   timeline: {
     title: "¿Cuándo pagaría con Credalti Complete?",
-    lead: "Recorre tus primeros meses. Mira cuándo salen las cartas y cuándo puede haber un cobro. (Credalti DIY es, en cambio, una suscripción mensual sencilla).",
+    lead: `Recorre tus primeros meses. Mira cuándo salen las cartas y cuándo puede haber un cobro.${diy ? " (Credalti DIY es, en cambio, una suscripción mensual sencilla)." : ""}`,
     slider: "Meses desde que firmas",
     month: (n) => (n === 1 ? "1 mes" : `${n} meses`),
     planLabel: "Plan",
@@ -735,6 +739,14 @@ const es: LiveCopy = {
     again: "Cambiar mis respuestas",
   },
   mobileBar: { start: "Empezar mi revisión", ask: `Pregúntale a ${alti}` },
-};
+});
 
-export const LIVE_COPY: Record<Locale, LiveCopy> = { en, es };
+/** Credalti Complete only: while Credalti DIY is not offered to the public (src/lib/service/diyLaunch.ts). */
+export const LIVE_COPY: Record<Locale, LiveCopy> = { en: enLive(false), es: esLive(false) };
+
+/** Once Credalti DIY is launched: both options. */
+export const LIVE_COPY_WITH_DIY: Record<Locale, LiveCopy> = { en: enLive(true), es: esLive(true) };
+
+export function liveCopy(locale: Locale, diyOffered: boolean): LiveCopy {
+  return (diyOffered ? LIVE_COPY_WITH_DIY : LIVE_COPY)[locale];
+}

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { agreementReadiness } from "@/lib/agreement/readiness";
 import { resolveTerms, withOption, withPlan } from "@/lib/agreement/terms";
+import { offerableOption } from "@/lib/service/diyLaunch";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { loadClientOption } from "@/lib/service/server";
 import { offeredSnapshot } from "@/lib/billing/planStore";
 import { getAdminClient } from "@/lib/supabase/admin";
@@ -39,7 +41,8 @@ export async function GET() {
   const admin = getAdminClient();
   // The option the client chose (or signed): the agreement shown is that option's (migration 0042).
   const choice = admin ? await loadClientOption(admin, user.id).catch(() => null) : null;
-  const option = choice ? (choice.chosen ?? choice.option) : "full_service";
+  // A DIY choice is a new offer: only while Credalti DIY is offered to the public; a client who signed DIY keeps it.
+  const option = choice ? offerableOption(choice.chosen ?? choice.option, await diyOffered(), choice.signed) : "full_service";
   const plan = admin ? await offeredSnapshot(admin, user.id, option).catch(() => null) : null;
   const state = typeof profile?.state === "string" ? (profile.state as string) : null;
   const readiness = agreementReadiness({ terms: withOption(withPlan(resolveTerms(), plan), option), state });

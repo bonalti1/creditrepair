@@ -15,6 +15,7 @@ import SafeBoundary from "@/components/staff/control/SafeBoundary";
 import Recorder from "@/components/staff/live/Recorder";
 import ReviewOverview from "@/components/staff/live/ReviewOverview";
 import VideoPanel from "@/components/staff/live/VideoPanel";
+import LeadAuditPanel from "@/components/staff/audits/LeadAuditPanel";
 import { BACK_LINK, DemoNote, EmptyState, NoAccess, pillTab, PRIMARY_BUTTON, QUIET_BUTTON, ROW_BUTTON } from "@/components/staff/ui";
 
 // Report reviews (/equipo/revisiones, docs/LIVE-FUNNEL.md): the reports that
@@ -229,6 +230,19 @@ export default function ReviewsPage() {
                             }}
                           />
                         ))}
+                    </div>
+                  )}
+                  {/* The Lead Audit (docs/LIVE-FUNNEL.md): a printable EN or ES audit of their report, and its private link. */}
+                  {review.status === "ready" && !review.signed && (
+                    <div className="mt-3">
+                      <LeadAuditPanel
+                        key={review.id}
+                        target={{ kind: "lead", reviewId: review.id, leadId: review.leadId, firstName: review.firstName }}
+                        defaultLocale={review.locale}
+                        teammate={teammate}
+                        demo={queue?.demo === true}
+                        personLabel={t("Prospecto", "Lead")}
+                      />
                     </div>
                   )}
                 </div>

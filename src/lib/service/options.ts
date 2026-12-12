@@ -129,6 +129,12 @@ export const BOTH_OPTIONS_NOTE: Bilingual = {
   es: "Con cualquiera de las dos, tú decides qué es inexacto y tienes 3 días hábiles para cancelar sin costo. Nadie puede prometer cómo responden los burós. Puedes cambiar después.",
 };
 
+/** The same note when only Credalti Complete is offered (Credalti DIY not launched: diyLaunch.ts). Says nothing of another option. */
+export const COMPLETE_ONLY_NOTE: Bilingual = {
+  en: "You decide what is inaccurate, and you have 3 business days to cancel at no cost. Nobody can promise how the bureaus respond.",
+  es: "Tú decides qué es inexacto, y tienes 3 días hábiles para cancelar sin costo. Nadie puede prometer cómo responden los burós.",
+};
+
 export const NO_PRICE_YET: Bilingual = {
   en: "Shown in your agreement before you sign",
   es: "Aparece en tu acuerdo antes de firmar",
@@ -143,6 +149,18 @@ export const OPTIONS_SECTION_TEXT: Record<L, { title: string; lead: string }> = 
   es: {
     title: "Dos formas de trabajar con nosotros. Tú eliges.",
     lead: "Credalti Complete: nuestro equipo prepara y envía tus cartas, y cada cobro espera al trabajo. Credalti DIY: Alti prepara tus cartas y tú las envías, con una suscripción mensual. Las dos empiezan con tu revisión: tú decides qué es inexacto.",
+  },
+};
+
+/** The website's section when only Credalti Complete is offered (Credalti DIY not launched). */
+export const COMPLETE_SECTION_TEXT: Record<L, { title: string; lead: string }> = {
+  en: {
+    title: "Credalti Complete: done for you.",
+    lead: "You review your report with Alti and decide what is inaccurate. Our team prepares and mails your letters, and you're charged each month right after your letters are mailed.",
+  },
+  es: {
+    title: "Credalti Complete: lo hacemos por ti.",
+    lead: "Revisas tu reporte con Alti y tú decides qué es inexacto. Nuestro equipo prepara y envía tus cartas, y se cobra cada mes justo después de enviar tus cartas.",
   },
 };
 

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { BRAND } from "../brand";
 import type { Locale } from "../i18n/dictionaries";
-import { SITE_COPY, type Qa } from "./copy";
+import { SITE_COPY, siteCopy, type Qa } from "./copy";
 import { hreflangAlternates, localizedUrl, sitePath, siteUrl, type SitePageKey } from "./routes";
 import { publishedReviews } from "./socialProof";
 
@@ -22,9 +22,9 @@ import { publishedReviews } from "./socialProof";
  */
 export const OG_IMAGE = { url: "/opengraph-image", width: 1200, height: 630, alt: BRAND.name };
 
-export function siteMetadata(key: SitePageKey, locale: Locale, base: string = siteUrl()): Metadata {
+export function siteMetadata(key: SitePageKey, locale: Locale, base: string = siteUrl(), diy = false): Metadata {
   const path = sitePath(key);
-  const { title, description } = SITE_COPY[locale].meta[key];
+  const { title, description } = siteCopy(locale, diy).meta[key];
   return {
     title: { absolute: title },
     description,

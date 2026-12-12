@@ -719,13 +719,23 @@ describe("team: what the staff routes accept", () => {
     expect(read("src/app/api/staff/webinars/route.ts")).toMatch(/requireCapability\(campaigns \? "campaigns\.view" : "webinars\.view"\)/);
     expect(read("src/app/api/staff/webinars/route.ts")).toMatch(/requireCapability\(CAPABILITY\[input\.action\]\)/);
     expect(read("src/app/api/staff/signup-chats/route.ts")).toMatch(/requireCapability\("leads\.work"\)/);
+    expect(read("src/app/api/staff/diy-launch/route.ts")).toMatch(/requireCapability\("billing\.plans"\)/);
+    // Score history (migration 0050): reading is the case's, adding and changing is scores.edit; the client switch is scores.share.
+    expect(read("src/app/api/staff/scores/route.ts")).toMatch(/requireCapability\("case\.view"\)/);
+    expect(read("src/app/api/staff/scores/route.ts")).toMatch(/requireCapability\("scores\.edit"\)/);
+    expect(read("src/app/api/staff/score-history-setting/route.ts")).toMatch(/requireCapability\("scores\.share"\)/);
+    // The Lead Audit and «Import Credit Report» (migration 0051): a lead's audit is the review queue's, a client's the case's.
+    expect(read("src/app/api/staff/audits/route.ts")).toMatch(/requireCapability\(CAPABILITY\[input\.kind\]\)/);
+    expect(read("src/app/api/staff/audits/route.ts")).toMatch(/requireCapability\(forLead \? "reviews\.video" : "case\.view"\)/);
+    expect(read("src/app/api/staff/report-imports/route.ts")).toMatch(/requireCapability\("reports\.import"\)/);
+    expect(read("src/app/api/staff/report-imports/route.ts")).toMatch(/requireCapability\("case\.view"\)/);
     // The class studio (migration 0046): the whole team runs the class; Alti's autopilot is the administrators'.
     expect(read("src/app/api/staff/webinars/[id]/class/route.ts")).toMatch(/requireCapability\("webinars\.view"\)/);
     expect(read("src/app/api/staff/webinars/[id]/class/route.ts")).toMatch(/ADMIN_ONLY\.has\(action\.action\) && !admin/);
     // The learning center (migration 0047): every teammate saves their own progress; the board is the administrators'.
     expect(read("src/app/api/staff/training/progress/route.ts")).toMatch(/requireCapability\("clients\.followup"\)/);
     expect(read("src/app/api/staff/training/board/route.ts")).toMatch(/requireCapability\("team\.manage"\)/);
-    expect(staffRoutes.length).toBe(59);
+    expect(staffRoutes.length).toBe(64);
   });
 });
 

@@ -8,6 +8,8 @@ import { HUMAN_HELP, humanHelpHref } from "@/lib/ux/humanHelp";
 import Icon, { type IconName } from "@/components/Icon";
 import { OPTION_NAME, OPTION_SUBTITLE } from "@/lib/service/options";
 import { useServiceOption } from "@/lib/service/useServiceOption";
+import { offerableOption } from "@/lib/service/diyLaunch";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import MailingAddress from "@/components/MailingAddress";
 import { useTextSize } from "@/lib/ux/textSize";
 import { NOTIFICATION_COPY } from "@/lib/fulfillment/notifications";
@@ -65,7 +67,10 @@ export default function Mas() {
   const { locale, setLocale, d } = useLocale();
   const es = locale === "es";
   // Credalti Complete or Credalti DIY: both have an agreement, payments and documents.
-  const { option } = useServiceOption();
+  const { option, signed } = useServiceOption();
+  const diy = useDiyOffered();
+  // The option shown: a choice of DIY made while it was offered, not signed, reads as Complete once it is not.
+  const shown = offerableOption(option, diy, signed);
   // A WhatsApp chat with the team, or null in the demo, where nobody is online.
   const humanHref = humanHelpHref(locale);
   const humanTitle = es ? "Hablar con una persona" : "Talk to a person";
@@ -151,11 +156,14 @@ export default function Mas() {
               href="/mas/opcion"
               icon="team"
               tint="bg-amber-500"
-              title={es ? `Mi opción: ${OPTION_NAME[option].es}` : `My option: ${OPTION_NAME[option].en}`}
+              title={es ? `Mi opción: ${OPTION_NAME[shown].es}` : `My option: ${OPTION_NAME[shown].en}`}
               desc={
-                es
-                  ? `${OPTION_SUBTITLE[option].es}. Compara las dos y cambia cuando quieras.`
-                  : `${OPTION_SUBTITLE[option].en}. Compare the two and change anytime.`
+                // While Credalti DIY is not offered (src/lib/service/diyLaunch.ts), nothing to compare or switch to.
+                !diy && shown === "full_service"
+                  ? OPTION_SUBTITLE.full_service[locale]
+                  : es
+                    ? `${OPTION_SUBTITLE[shown].es}. Compara las dos y cambia cuando quieras.`
+                    : `${OPTION_SUBTITLE[shown].en}. Compare the two and change anytime.`
               }
             />
             <Row

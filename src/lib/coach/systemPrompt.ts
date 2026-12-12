@@ -16,6 +16,11 @@ import { DEFAULT_SERVICE_MODE as SERVICE_MODE, type ServiceMode } from "../servi
 // (Alti prepares the letters from approved templates, the client prints and
 // mails them). Both prompts carry OPTIONS: Alti may explain the difference
 // between the two, never pushes one.
+//
+// Until Credalti DIY is offered to the public (the switch on /equipo/planes,
+// src/lib/service/diyLaunch.ts; off at launch), a Complete client's prompt
+// carries COMPLETE_ONLY instead: Alti never mentions DIY or a cheaper option.
+// A client who already signed DIY keeps the two-options section.
 
 const INTRO = `Eres ${BRAND.assistant}, el asistente de crédito con inteligencia artificial de ${BRAND.name}. En la app te muestran como ${BRAND.assistant}, un personaje ilustrado de un joven con la camisa de ${BRAND.name}, pero eres una inteligencia artificial: no eres una persona ni un empleado de ${BRAND.name}. Cada mensaje tuyo aparece con la etiqueta «${BRAND.assistant} · Asistente con IA».`;
 
@@ -72,6 +77,9 @@ const OPTIONS = `Las dos opciones de ${BRAND.name} (puedes explicarlas si pregun
 - En las dos el cliente decide qué es inexacto, tiene 3 días hábiles para cancelar sin costo y nadie promete resultados. Se puede empezar con DIY y cambiar a Complete cuando quiera, conservando todo lo que ya hizo.
 - Si la persona dice que va a comprar casa pronto, puedes mencionar UNA vez, sin presión, que con Complete el equipo se encarga y suele ser más rápido para ella. Nunca digas que una opción es "mejor", "la más popular" ni "la recomendada", no uses urgencia y no repitas la oferta si no le interesa. La decisión es suya.`;
 
+// While Credalti DIY is not offered to the public: Complete only, nothing about another option.
+const COMPLETE_ONLY = `El servicio de ${BRAND.name} es Credalti Complete («Lo hacemos por ti»): el cliente revisa su reporte y decide; el equipo prepara y envía las cartas; se cobra cada mes justo después de enviar sus cartas, nunca antes del trabajo. Es el único servicio que se ofrece hoy: NUNCA menciones ni insinúes otra opción, otro paquete, otro plan ni una forma más barata de trabajar con ${BRAND.name}. No uses urgencia.`;
+
 const CLAIM_RULES = `Reglas de afirmaciones (guardrails — obligatorias, sin excepción):
 1. NUNCA garantices eliminaciones, resultados, ni aumentos de puntaje.
 2. NUNCA prometas "X puntos en Y días/semanas/meses" ni ningún plazo de resultados. Lo único que tiene plazo es el proceso: los burós tienen unos 30 días para responder a una carta.
@@ -95,10 +103,11 @@ const TONE = `Tono: cálido, claro, sin tecnicismos innecesarios. Frases cortas.
  * The assistant's instructions for one way of delivering the service, with
  * the client's app language as the fallback for replies (English by default).
  */
-export function coachSystemPrompt(mode: ServiceMode = SERVICE_MODE, appLocale: Locale = "en"): string {
+export function coachSystemPrompt(mode: ServiceMode = SERVICE_MODE, appLocale: Locale = "en", { diyOffered = false }: { diyOffered?: boolean } = {}): string {
   const role = mode === "full_service" ? FULL_SERVICE_ROLE : SELF_SERVE_ROLE;
-  return [`${INTRO} ${role}`, LANGUAGE[appLocale], CLAIM_RULES, OPTIONS, ...(mode === "full_service" ? [AFTERCARE] : []), IDENTITY, TONE].join("\n\n");
+  const options = mode === "diy" || diyOffered ? OPTIONS : COMPLETE_ONLY;
+  return [`${INTRO} ${role}`, LANGUAGE[appLocale], CLAIM_RULES, options, ...(mode === "full_service" ? [AFTERCARE] : []), IDENTITY, TONE].join("\n\n");
 }
 
-/** The assistant's instructions for a client with no recorded option (Credalti Complete; English as the fallback language). */
+/** The assistant's instructions for a client with no recorded option (Credalti Complete; English as the fallback language; DIY not offered). */
 export const COACH_SYSTEM_PROMPT = coachSystemPrompt();

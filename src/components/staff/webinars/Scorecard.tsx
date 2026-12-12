@@ -282,12 +282,13 @@ function CampaignCard({ card, view, data, onChanged, manage }: { card: Scorecard
       </header>
 
       <h3 className="console-label mt-4">{t("El embudo", "The funnel")}</h3>
-      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" data-testid="campaign-funnel">
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6" data-testid="campaign-funnel">
         <Figure label={t("Gasto en Meta", "Meta spend")} value={money(card.spend.metaCents)} sub={view.adsConnected || view.sample ? undefined : t("Meta no está conectada", "Meta is not connected")} />
         <Figure label={t("Otros costos", "Other costs")} value={money(card.spend.otherCents)} />
         <Figure label={text.counters.registered} value={f.registered} />
         <Figure label={text.counters.attended} value={f.attended} />
         <Figure label={t("Prospectos", "Leads")} value={f.leads} />
+        <Figure label={text.counters.tapped} value={f.tapped} testId="campaign-tapped" />
         <Figure label={text.counters.reportsUploaded} value={f.reportsUploaded} />
         <Figure label={text.counters.videosSent} value={f.videosSent} sub={f.videosSent === null ? text.noDataVideos : undefined} />
         <Figure label={text.counters.videosWatched} value={f.videosWatched} sub={f.videosWatched === null ? text.noDataVideos : undefined} />

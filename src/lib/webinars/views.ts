@@ -1,5 +1,6 @@
 import { liveCounters, type FunnelLead, type LiveCounters, type VideoEvents } from "./live";
 import { shortName } from "./register";
+import { startPath, type OfferState, type OfferTap, type StartLinks } from "./offer";
 import { buildScorecard, type ClientValueFacts, type Scorecard } from "./scorecard";
 import { phaseOf } from "./time";
 import { REMINDER_KINDS, type Campaign, type CampaignCost, type ClientPurchase, type Registration, type ReminderKind, type Webinar, type WebinarPhase } from "./types";
@@ -46,6 +47,8 @@ export interface ReminderStat {
 export interface WebinarLinks {
   page: string;
   signup: string;
+  /** «Fix my credit»'s short link, for any stream chat (offer.ts). */
+  start: string;
 }
 
 export interface WebinarDetail {
@@ -75,6 +78,10 @@ export interface LiveView {
   webinar: Webinar;
   phase: WebinarPhase;
   links: WebinarLinks;
+  /** The host's «Show the offer now» switch, with when it was turned on and off. */
+  offer: OfferState;
+  /** The short link, and one per platform the class streams on. */
+  startLinks: StartLinks;
   counters: LiveCounters;
   leads: LiveLeadView[];
   sample: boolean;
@@ -95,7 +102,7 @@ export interface CampaignsView {
 export function webinarLinks(webinar: Pick<Webinar, "slug" | "campaignTag">, origin: string): WebinarLinks {
   const base = origin.replace(/\/+$/, "");
   const tag = encodeURIComponent(webinar.campaignTag ?? webinar.slug);
-  return { page: `${base}/webinar/${webinar.slug}`, signup: `${base}/registro?utm_source=webinar&utm_medium=live&utm_campaign=${tag}` };
+  return { page: `${base}/webinar/${webinar.slug}`, signup: `${base}/registro?utm_source=webinar&utm_medium=live&utm_campaign=${tag}`, start: `${base}${startPath(webinar.slug)}` };
 }
 
 export function summarize(webinars: readonly Webinar[], registrations: readonly Registration[], now: Date): WebinarSummary[] {
@@ -162,8 +169,8 @@ export function liveLeadViews(leads: readonly FunnelLead[], limit = 40): LiveLea
     }));
 }
 
-export function countersFor(webinar: Webinar, registrations: readonly Registration[], leads: readonly FunnelLead[], reportClients: ReadonlySet<string>, videos: VideoEvents | null): LiveCounters {
-  return liveCounters({ registrations: registrations.filter((r) => r.webinarId === webinar.id), leads, keyword: webinar.keyword, reportClients, videos });
+export function countersFor(webinar: Webinar, registrations: readonly Registration[], leads: readonly FunnelLead[], reportClients: ReadonlySet<string>, videos: VideoEvents | null, taps: readonly Pick<OfferTap, "webinarId">[] | null = null): LiveCounters {
+  return liveCounters({ registrations: registrations.filter((r) => r.webinarId === webinar.id), leads, keyword: webinar.keyword, reportClients, videos, taps: taps ? taps.filter((t) => t.webinarId === webinar.id).length : null });
 }
 
 /**
@@ -201,6 +208,8 @@ export function scorecardsFor(input: {
   videos: VideoEvents | null;
   values: ReadonlyMap<string, ClientValueFacts>;
   dayOf: (iso: string) => string;
+  /** «Fix my credit» taps (offer.ts); null or absent: "No data yet". */
+  taps?: ReadonlyArray<Pick<OfferTap, "webinarId" | "at">> | null;
 }): Scorecard[] {
   const live = input.costs.filter((c) => !c.voidedAt);
   return input.campaigns.map((campaign) => buildScorecard({ ...input, campaign, costs: live.filter((c) => c.campaignId === campaign.id) }));

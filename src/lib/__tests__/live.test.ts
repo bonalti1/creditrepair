@@ -8,7 +8,7 @@ import { demoReviews } from "../live/demo";
 import { demoLeadFunnels } from "../live/demoFunnels";
 import { cleanCampaign, DEFAULT_KEYWORDS, liveLink, matchKeyword, originFromParams, parseKeywords, plainWord, prefillText } from "../live/keywords";
 import { buildOverview, mergeRaw, packageFit } from "../live/overview";
-import { isPackageKey, OPTION_PARAM, PACKAGE_TEXT } from "../live/packages";
+import { isPackageKey, offeredPackages, OPTION_PARAM, PACKAGE_TEXT } from "../live/packages";
 import { decideKeywordReply, funnelWordsProblem, keywordReplyText, REPLY_WINDOW_HOURS } from "../live/replies";
 import { clock, reviewNeedsYou, type ReviewItem } from "../live/review";
 import { hashToken, newToken, sniffVideo, startHref, TOKEN_PATTERN } from "../live/server";
@@ -278,7 +278,12 @@ describe("the words", () => {
       expect(readFileSync(file, "utf8"), file).not.toMatch(/Nothing is charged until the work is done/i);
     }
     const view = readFileSync("src/components/live/VideoView.tsx", "utf8");
-    expect(view.indexOf('"complete"')).toBeLessThan(view.indexOf('"diy"'));
+    // Complete first, once Credalti DIY is offered to the public; Complete alone until then.
+    expect(offeredPackages(true)).toEqual(["complete", "diy"]);
+    expect(offeredPackages(false)).toEqual(["complete"]);
+    expect(view).toMatch(/offeredPackages\(diy\)/);
+    expect(PACKAGE_TEXT.en.chargesComplete).not.toMatch(/DIY/);
+    expect(PACKAGE_TEXT.es.chargesComplete).not.toMatch(/DIY/);
   });
 
   it("the signup link carries the invitation and the chosen package (option=complete|diy)", () => {

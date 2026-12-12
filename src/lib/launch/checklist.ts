@@ -90,6 +90,11 @@ export interface LaunchFacts {
   probes: Partial<Record<ProbeService, ProbeResult>>;
   ticks: Record<string, Tick>;
   now: string;
+  /**
+   * «Offer Credalti DIY to the public» (migration 0046, src/lib/service/diyLaunch.ts)
+   * and whether an approved DIY plan is offered. Missing: the switch is off.
+   */
+  diy?: { offered: boolean; planApproved: boolean | null };
 }
 
 /** A note on an item's status: a key of text.ts LAUNCH_TEXT.notes, with its values. */
@@ -132,7 +137,11 @@ export type NoteCode =
   | "audited"
   | "not_audited"
   | "demo_provider"
-  | "provider_set";
+  | "provider_set"
+  | "diy_not_launched"
+  | "diy_hidden"
+  | "diy_offered"
+  | "diy_gate_missing";
 
 export interface Evaluation {
   state: ItemState;
@@ -159,6 +168,8 @@ export interface LaunchItem {
   /** Lower comes first in "the next things to do". */
   priority: number;
   evaluate?(facts: LaunchFacts): Evaluation;
+  /** When how much it is needed depends on the facts (Credalti DIY: only once it is offered to the public). */
+  neededWhen?(facts: LaunchFacts): Needed;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -346,7 +357,14 @@ export const MIGRATION_SENTINELS: Record<string, { table: string; column?: strin
   "0045_live_classes": { table: "webinar_room_entries" },
   "0046_class_room": { table: "webinar_class_messages" },
   "0047_learning_progress": { table: "staff_learning_progress" },
+  "0048_webinar_offer": { table: "webinar_offer_taps" },
+  "0049_diy_launch": { table: "diy_launch_changes" },
+  "0050_score_entries": { table: "score_entries" },
+  "0051_report_imports": { table: "report_imports" },
 };
+
+/** Credalti DIY is offered to the public (the switch on /equipo/planes). Off when nothing says so. */
+const diyOffered = (f: LaunchFacts) => f.diy?.offered === true;
 
 // ── The registry ──────────────────────────────────────────────────────────
 
@@ -372,11 +390,13 @@ const ITEMS: LaunchItem[] = [
     priority: 2,
     evaluate: (f) => (f.env.agreementApproved ? { state: "ready", notes: [{ code: "approved_current" }] } : { state: "missing", notes: [{ code: "not_approved_current" }], missingEnv: ["NEXT_PUBLIC_AGREEMENT_APPROVED_VERSION"] }),
   },
-  // Credalti DIY (docs/SERVICE-OPTIONS.md): its own agreement text and version. Only needed to offer DIY.
+  // Credalti DIY (docs/SERVICE-OPTIONS.md): its own agreement text and version. Only needed to offer DIY:
+  // not for launch while «Offer Credalti DIY to the public» is off (only Complete is sold); required once it is on.
   {
     key: "diy_agreement_approved",
     group: "legal",
     needed: "later",
+    neededWhen: (f) => (diyOffered(f) ? "required" : "later"),
     who: "attorney",
     kind: "auto",
     env: ["NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION"],
@@ -387,7 +407,25 @@ const ITEMS: LaunchItem[] = [
     evaluate: (f) =>
       f.env.diyAgreementApproved
         ? { state: "ready", notes: [{ code: "approved_current" }] }
-        : { state: "missing", notes: [{ code: "not_approved_current" }], missingEnv: ["NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION"] },
+        : { state: "missing", notes: [{ code: "not_approved_current" }, ...(diyOffered(f) ? [] : [{ code: "diy_not_launched" as const }])], missingEnv: ["NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION"] },
+  },
+  // The switch itself (/equipo/planes): off at launch, and that is the launch state (ready). On, it needs the
+  // attorney gate met (the DIY agreement above and an approved, offered DIY plan), or clients see an option nobody can sign.
+  {
+    key: "diy_public",
+    group: "business",
+    needed: "later",
+    neededWhen: (f) => (diyOffered(f) ? "required" : "later"),
+    who: "owner",
+    kind: "auto",
+    docs: { file: "docs/SERVICE-OPTIONS.md", section: "Launch: only Credalti Complete" },
+    blocks: [],
+    priority: 93.5,
+    evaluate: (f) => {
+      if (!diyOffered(f)) return { state: "ready", notes: [{ code: "diy_hidden" }] };
+      const missing = [...(f.env.diyAgreementApproved ? [] : ["NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION"]), ...(f.diy?.planApproved === true ? [] : ["plan"])];
+      return missing.length === 0 ? { state: "ready", notes: [{ code: "diy_offered" }] } : { state: "missing", notes: [{ code: "diy_offered" }, { code: "diy_gate_missing", args: [missing.join(", ")] }] };
+    },
   },
   {
     key: "statutes_verified",
@@ -574,6 +612,18 @@ const ITEMS: LaunchItem[] = [
     blocks: [],
     priority: 90,
     evaluate: (f) => (f.env.monitoringProvider === "demo" ? { state: "missing", notes: [{ code: "demo_provider" }] } : { state: "ready", notes: [{ code: "provider_set" }] }),
+  },
+  {
+    key: "smartcredit_reports",
+    group: "accounts",
+    needed: "later",
+    who: "owner",
+    kind: "auto",
+    env: ["SMARTCREDIT_API_KEY", "SMARTCREDIT_API_BASE_URL"],
+    docs: { file: "docs/FULFILLMENT.md", section: "SmartCredit" },
+    blocks: [],
+    priority: 90.5,
+    evaluate: allSet(["SMARTCREDIT_API_KEY", "SMARTCREDIT_API_BASE_URL"]),
   },
   { key: "email", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["EMAIL_API_KEY", "EMAIL_FROM", "UNSUBSCRIBE_SECRET", "EMAIL_API_URL"], docs: { file: "docs/AUTOPILOT.md", section: "Channels" }, blocks: ["automation"], priority: 31, evaluate: allSet(["EMAIL_API_KEY", "EMAIL_FROM", "UNSUBSCRIBE_SECRET"]) },
   { key: "error_alerts", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["ERROR_WEBHOOK_URL"], docs: { file: GO_LIVE, section: "Step 2 — Open the accounts" }, blocks: ["alerts"], priority: 32, evaluate: allSet(["ERROR_WEBHOOK_URL"]) },

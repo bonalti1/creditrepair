@@ -1,6 +1,6 @@
 import Icon, { type IconName } from "@/components/Icon";
 import type { Locale } from "@/lib/i18n/dictionaries";
-import { SITE_COPY } from "@/lib/site/copy";
+import { SITE_COPY, siteCopy } from "@/lib/site/copy";
 import { publishedPress, publishedReviews, type PressMention, type Review } from "@/lib/site/socialProof";
 import { ArrowLink, Container, Lead, SectionTitle } from "./ui";
 
@@ -27,8 +27,8 @@ export function IncludedGrid({ locale, compact = false }: { locale: Locale; comp
 }
 
 /** The honest comparison: a table on a wide screen, one card per question on a phone. */
-export function Comparison({ locale }: { locale: Locale }) {
-  const c = SITE_COPY[locale].home.compare;
+export function Comparison({ locale, diy = false }: { locale: Locale; diy?: boolean }) {
+  const c = siteCopy(locale, diy).home.compare;
   return (
     <div>
       {/* Wide screens: a real table. */}
@@ -105,12 +105,15 @@ export function TrustSection({
   locale,
   reviews = publishedReviews(),
   press = publishedPress(),
+  diy = false,
 }: {
   locale: Locale;
   reviews?: Review[];
   press?: PressMention[];
+  /** Credalti DIY is offered to the public (the switch): «You know when you pay» names both options. */
+  diy?: boolean;
 }) {
-  const c = SITE_COPY[locale].home;
+  const c = siteCopy(locale, diy).home;
   const icons: IconName[] = ["mail", "calc", "clock", "info"];
   return (
     <section aria-labelledby="trust" className="py-16 sm:py-24" data-testid={reviews.length ? "reviews" : "trust-new"}>

@@ -33,6 +33,9 @@ import { useTx } from "@/lib/staff/i18n/StaffLocale";
 import { CARD_BRAND_NAME, CARD_BRANDS, DEFAULT_ACCEPTED_CARDS, type AcceptedCards } from "@/lib/billing/cardBrands";
 import { Chip, DemoNote, NoAccess, PRIMARY_BUTTON, QUIET_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, SectionTitle } from "@/components/staff/ui";
 import OptionBadge from "@/components/staff/OptionBadge";
+import NotLaunchedBadge from "@/components/staff/NotLaunchedBadge";
+import DiyLaunchCard from "@/components/staff/DiyLaunchCard";
+import ScoreHistorySwitchCard from "@/components/staff/ScoreHistorySwitchCard";
 import { OPTION_NAME, OPTION_SUBTITLE, SERVICE_OPTIONS, type ServiceOption } from "@/lib/service/options";
 
 // Billing plans, the way Credit Repair Cloud's "Manage Plans" lays them out
@@ -51,6 +54,10 @@ import { OPTION_NAME, OPTION_SUBTITLE, SERVICE_OPTIONS, type ServiceOption } fro
 // (a monthly subscription from the start, after the cancellation window, with
 // an optional fee per letter we mail). One default plan per option. Prices are
 // the owner's to set here; each version still needs the attorney's approval.
+//
+// «Offer Credalti DIY to the public» (DiyLaunchCard, migration 0049): off at
+// launch, so only Credalti Complete is sold; DIY plans can still be built,
+// approved and offered here, marked «Not launched · hidden from clients».
 
 type L = "es" | "en";
 
@@ -331,7 +338,9 @@ function Editor({ form, setForm, onSave, saving, problems, l, switches }: { form
                 data-testid={`plan-option-${option}`}
               />
               <span className="min-w-0">
-                <span className="block text-[14.5px] font-semibold text-slate-900">{OPTION_NAME[option][l]}</span>
+                <span className="block text-[14.5px] font-semibold text-slate-900">
+                  {OPTION_NAME[option][l]} {option === "diy" && <NotLaunchedBadge className="ml-1" />}
+                </span>
                 <span className="mt-0.5 block text-[12.5px] leading-snug text-slate-600">
                   {OPTION_SUBTITLE[option][l]}.{" "}
                   {option === "diy"
@@ -678,7 +687,7 @@ function CardBrandsCard({ cards, onSave }: { cards: AcceptedCards; onSave: (next
 }
 
 export default function PlanesPage() {
-  const { ready, can, locale } = useStaff();
+  const { ready, can, locale, viewer } = useStaff();
   const t = useTx();
   const l: L = locale;
   const data = useMemo(() => getPlanCatalogue(), []);
@@ -768,6 +777,23 @@ export default function PlanesPage() {
         </p>
       )}
 
+      <section className="mt-6" aria-labelledby="lanzamiento-diy">
+        <SectionTitle>
+          <span id="lanzamiento-diy">{t("Credalti DIY para el público", "Credalti DIY for the public")}</span>
+        </SectionTitle>
+        <DiyLaunchCard diyPlanApproved={plans.some((p) => p.status === "active" && p.attorney !== null && planOption(p.terms) === "diy")} by={viewer?.name ?? staffAuthor()} />
+      </section>
+
+      {/* «Show score history to clients» (migration 0050, docs/BRAND.md «Score history»): on by default. */}
+      {can("scores.share") && (
+        <section className="mt-6" aria-labelledby="historial-puntajes">
+          <SectionTitle>
+            <span id="historial-puntajes">{t("Lo que ven los clientes", "What clients see")}</span>
+          </SectionTitle>
+          <ScoreHistorySwitchCard by={viewer?.name ?? staffAuthor()} />
+        </section>
+      )}
+
       <section className="mt-6" aria-labelledby="catalogo">
         <SectionTitle>
           <span id="catalogo">{t("Catálogo", "Catalogue")}</span>
@@ -800,7 +826,10 @@ export default function PlanesPage() {
                       <span className="ml-1.5 text-[12px] text-slate-500">v{p.version}</span>
                       {p.isDefault && <Chip tone="ml-1.5 bg-blue-50 text-blue-700">{t("Predeterminado", "Default")}</Chip>}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5"><OptionBadge option={planOption(p.terms)} /></td>
+                    <td className="whitespace-nowrap px-3 py-2.5">
+                      <OptionBadge option={planOption(p.terms)} />
+                      {planOption(p.terms) === "diy" && <NotLaunchedBadge className="ml-1.5" />}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-2.5">{PLAN_TYPE_LABEL[p.terms.type][l]}</td>
                     <td className="px-3 py-2.5 tabular-nums">{p.terms.firstWorkFeeCents > 0 ? formatCents(p.terms.firstWorkFeeCents) : t("No", "No")}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{amountText(p.terms, l)}</td>

@@ -16,13 +16,20 @@ import type { LiveView } from "@/lib/webinars/views";
 import Icon from "@/components/Icon";
 import SafeBoundary from "@/components/staff/control/SafeBoundary";
 import { BACK_LINK, Chip, DemoNote, NoAccess } from "@/components/staff/ui";
-import { Figure, PhaseChip } from "./bits";
+import { CopyButton, Figure, PhaseChip } from "./bits";
+import { PLATFORM_NAMES } from "@/lib/webinars/publicCopy";
+import { OFFER_CHANGED_EVENT } from "@/lib/webinars/offerDemo";
+import type { OfferState } from "@/lib/webinars/offer";
 import { ModeratorMessages, RunOfShow } from "./ScriptView";
 
 // The live console (docs/WEBINARS.md, «During»). Polls every 5 seconds (no
 // realtime in the app); the timer ticks every second. Leads show as a first
 // name and an initial, with the start of their message. Nothing here sends
 // anything: the moderator copies the messages into the stream's chat.
+// «Show the offer now» (docs/WEBINARS.md, «The Fix my credit button») is the
+// one switch that changes what viewers see: the class page's button becomes
+// prominent for everyone watching within a few seconds; each on and off is
+// recorded with who and when.
 
 const POLL_MS = 5_000;
 const WHATSAPP = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || null;
@@ -35,7 +42,7 @@ function clock(minutes: number): string {
   return `${h > 0 ? `${h}:` : ""}${String(m).padStart(h > 0 ? 2 : 1, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export default function LiveConsole({ prices }: { prices: { complete: string; diy: string } }) {
+export default function LiveConsole({ prices, diy = false }: { prices: { complete: string; diy: string }; diy?: boolean }) {
   const t = useTx();
   const { locale } = useStaffLocale();
   const text = useText(WEBINARS_TEXT);
@@ -60,6 +67,17 @@ export default function LiveConsole({ prices }: { prices: { complete: string; di
   }, [data, id, locale, worksLeads, chats]);
 
   useEffect(() => {
+    // The demo's switch and taps live in this browser: another tab's tap shows at once.
+    const again = () => void load();
+    window.addEventListener(OFFER_CHANGED_EVENT, again);
+    window.addEventListener("storage", again);
+    return () => {
+      window.removeEventListener(OFFER_CHANGED_EVENT, again);
+      window.removeEventListener("storage", again);
+    };
+  }, [load]);
+
+  useEffect(() => {
     if (!ready || !viewer) return;
     void load();
     const poll = window.setInterval(() => void load(), POLL_MS);
@@ -76,7 +94,7 @@ export default function LiveConsole({ prices }: { prices: { complete: string; di
   if (view === null) return <p className="card px-5 py-4 text-[14px] text-slate-600">{t("No encontramos este webinar.", "We couldn't find this webinar.")}</p>;
 
   const w = view.webinar;
-  const vars: ScriptVars = { keyword: w.keyword, signupLink: view.links.signup, pageLink: view.links.page, whatsapp: WHATSAPP, prices };
+  const vars: ScriptVars = { keyword: w.keyword, signupLink: view.links.signup, pageLink: view.links.page, startLink: view.links.start, whatsapp: WHATSAPP, prices, diy };
   const mins = minutesIn(w, now);
   const show = runOfShow(vars);
   const current = [...show].reverse().find((s) => mins >= s.at) ?? null;
@@ -128,12 +146,22 @@ export default function LiveConsole({ prices }: { prices: { complete: string; di
         </div>
       </section>
 
+      <OfferPanel
+        view={view}
+        onSwitch={async (shown) => {
+          const out = await data.setOffer(w.id, shown);
+          if (out.ok && out.offer) setView((v) => (v ? { ...v, offer: out.offer! } : v));
+          return out.ok ? null : out.message[locale];
+        }}
+      />
+
       <section className="mt-4" aria-labelledby="counters-title">
         <h2 id="counters-title" className="sr-only">{t("Contadores", "Counters")}</h2>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="live-counters">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" data-testid="live-counters">
           <Figure label={text.counters.registered} value={c.registered} />
           <Figure label={text.counters.attended} value={c.attended} />
           <Figure label={text.counters.keywordMessages} value={c.keywordMessages} />
+          <Figure label={text.counters.tapped} value={c.tapped} testId="live-counter-tapped" />
           <Figure label={text.counters.reportsUploaded} value={c.reportsUploaded} />
           <Figure label={text.counters.videosSent} value={c.videosSent} sub={c.videosSent === null ? text.noDataVideos : undefined} />
           <Figure label={text.counters.videosWatched} value={c.videosWatched} sub={c.videosWatched === null ? text.noDataVideos : undefined} />
@@ -204,5 +232,77 @@ export default function LiveConsole({ prices }: { prices: { complete: string; di
         </section>
       </div>
     </main>
+  );
+}
+
+/** «Show the offer now», the short link for any chat (one per platform), and when the switch was turned on and off. */
+function OfferPanel({ view, onSwitch }: { view: LiveView; onSwitch: (shown: boolean) => Promise<string | null> }) {
+  const t = useTx();
+  const { locale } = useStaffLocale();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const offer: OfferState = view.offer;
+  const canShow = view.webinar.status === "published" && (view.phase === "live" || view.phase === "ended" || view.phase === "upcoming");
+  const flip = async () => {
+    setBusy(true);
+    setError(await onSwitch(!offer.shown));
+    setBusy(false);
+  };
+  return (
+    <section className={`mt-4 rounded-[14px] border px-5 py-4 ${offer.shown ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`} aria-labelledby="offer-title" data-testid="live-offer">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 id="offer-title" className="font-display text-[17px] font-semibold text-blue-900">
+            {t("Mostrar la oferta ahora", "Show the offer now")}
+          </h2>
+          <p className="mt-0.5 text-[13.5px] leading-snug text-slate-600" data-testid="live-offer-state">
+            {offer.shown
+              ? t("Encendida: en la página de la clase, «Arreglar mi crédito» está resaltado y fijo abajo en los teléfonos de todos los que la ven.", "On: on the class page, “Fix my credit” is highlighted and stays at the bottom of every viewer's phone.")
+              : t("Apagada: el botón «Arreglar mi crédito» está en la página de la clase, discreto. Enciéndela cuando la presentadora invite a empezar.", "Off: the “Fix my credit” button is on the class page, quiet. Turn it on when the host invites people to start.")}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={offer.shown}
+          disabled={busy || !canShow}
+          onClick={() => void flip()}
+          className={`pressable inline-flex h-11 shrink-0 items-center gap-2 rounded-full px-4 text-[14px] font-semibold disabled:opacity-60 ${offer.shown ? "bg-amber-400 text-blue-900" : "border border-slate-300 bg-white text-blue-900"}`}
+          data-testid="live-offer-switch"
+        >
+          <span className={`relative inline-block h-5 w-9 rounded-full transition-colors ${offer.shown ? "bg-blue-900" : "bg-slate-300"}`} aria-hidden="true">
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${offer.shown ? "left-[18px]" : "left-0.5"}`} />
+          </span>
+          {offer.shown ? t("Encendida", "On") : t("Apagada", "Off")}
+        </button>
+      </div>
+      {error && <p className="mt-2 text-[13px] text-red-700" role="alert">{error}</p>}
+      {offer.history.length > 0 && (
+        <p className="mt-2 text-[12.5px] text-slate-500 [overflow-wrap:anywhere]" data-testid="live-offer-history">
+          {offer.history
+            .slice(0, 4)
+            .map((h) => `${h.shown ? t("Encendida", "On") : t("Apagada", "Off")} ${shortDateTime(h.at, locale)} · ${h.by}`)
+            .join("  ·  ")}
+        </p>
+      )}
+      <div className="mt-3 space-y-1.5">
+        <p className="text-[12.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">{t("Enlace corto para cualquier chat", "Short link for any chat")}</p>
+        <LinkRow label={t("Cualquier chat", "Any chat")} url={view.startLinks.main} testId="live-offer-link" />
+        {view.startLinks.byPlatform.map((l) => (
+          <LinkRow key={l.platform} label={PLATFORM_NAMES[l.platform]} url={l.url} />
+        ))}
+        <p className="text-[12px] leading-snug text-slate-500">{t("Abre la página «Lo que sigue» atribuida a este webinar. Cada plataforma tiene el suyo para saber de dónde vino cada toque.", "Opens the “What happens next” page credited to this webinar. Each platform has its own, so you know where each tap came from.")}</p>
+      </div>
+    </section>
+  );
+}
+
+function LinkRow({ label, url, testId }: { label: string; url: string; testId?: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <span className="w-[84px] shrink-0 text-[13px] font-semibold text-slate-700">{label}</span>
+      <code className="min-w-0 flex-1 truncate rounded-[8px] bg-slate-100 px-2 py-1.5 text-[12.5px] text-blue-900" title={url}>{url.replace(/^https?:\/\/[^/]+/, "")}</code>
+      <CopyButton text={url} label={label} testId={testId ? `${testId}-copy` : undefined} />
+    </div>
   );
 }

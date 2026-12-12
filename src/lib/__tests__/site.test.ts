@@ -266,7 +266,8 @@ describe("pricing: only attorney-approved, offered plans", () => {
   });
 
   it("the page reads the plans from the catalogue, not from the copy", () => {
-    expect(read("src/app/precios/page.tsx")).toMatch(/await publicPlans\(locale\)/);
+    // With the switch's state: Credalti DIY's plans only once DIY is offered to the public.
+    expect(read("src/app/precios/page.tsx")).toMatch(/await publicPlans\(locale, diy\)/);
   });
 });
 

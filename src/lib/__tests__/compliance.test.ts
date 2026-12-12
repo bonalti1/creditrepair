@@ -154,7 +154,14 @@ describe("wording", () => {
 // dials and gauges, before/after scores, green up-arrows. The owner decided on
 // 2026-11-22 that the signed-in client app still shows the client's own scores,
 // but only as plain current numbers from the report (docs/BRAND.md, "Scores in
-// the client app"). The staff console keeps its numbers and is not scanned.
+// the client app"). On 2026-12-11 the owner asked for a score history with the
+// change per bureau on Home: it lives in ONE client component
+// (ClientScoreHistory), behind «Show score history to clients», neutral, with
+// the source note and the disclaimer (docs/BRAND.md, "Score history"). The
+// bans below still hold everywhere else. The staff console keeps its numbers
+// and is not scanned.
+const SCORE_HISTORY_CARD = "src/components/scores/ClientScoreHistory.tsx";
+
 describe("scores in the client app", () => {
   const CLIENT_DIRS = ["src/app/(app)", "src/app/onboarding", "src/app/registro", "src/components", "src/lib/ux", "src/lib/signup"];
   const CLIENT_FILES = ["src/lib/i18n/dictionaries.ts", "src/lib/demo.ts", "src/lib/integrations/whatsapp.ts"];
@@ -186,9 +193,9 @@ describe("scores in the client app", () => {
       banned.filter(([, pattern]) => pattern.test(text)).map(([what]) => `${file}: ${what}`),
     );
     expect(offenders).toEqual([]);
-    // The score history (/api/report) is data only: no screen reads it, so no screen can compare pulls.
+    // The score history (/api/report) is read by one screen only: the history card on Home.
     const screens = sources.filter(({ file }) => !file.startsWith("src/lib/"));
-    expect(screens.filter(({ text }) => /scoreHistory/.test(text)).map(({ file }) => file)).toEqual([]);
+    expect(screens.filter(({ text }) => /scoreHistory/.test(text)).map(({ file }) => file)).toEqual([SCORE_HISTORY_CARD]);
   });
 
   it("never puts an arrow, green or red beside a score", async () => {
@@ -225,5 +232,69 @@ describe("scores in the client app", () => {
     // The source note keeps its wording.
     expect(DICTS.es.audit.scoreNote).toBe("VantageScore 3.0 según tu servicio de monitoreo. Los resultados varían.");
     expect(DICTS.en.audit.scoreNote).toBe("VantageScore 3.0 per your monitoring service. Results vary.");
+  });
+});
+
+// The owner's decision of 2026-12-11 (docs/BRAND.md, "Score history"): the
+// client's Home may show their score history with the change per bureau, with
+// these safeguards, and nowhere outside the client app.
+describe("score history on the client's Home", () => {
+  it("lives in one component, behind the switch, with the source note and the disclaimer", async () => {
+    const { readFileSync } = await import("node:fs");
+    const card = readFileSync(SCORE_HISTORY_CARD, "utf8");
+    // The switch: the server's answer, or this browser's in the demo. Off renders nothing.
+    expect(card).toMatch(/view\.historyShown/);
+    expect(card).toContain("readDemoScoreHistorySetting()");
+    expect(card).toMatch(/if \(!shown \|\| view\.waiting\) return null;/);
+    // Always the source note and the disclaimer, under the numbers.
+    expect(card).toContain("{d.audit.scoreNote}");
+    expect(card).toContain("{s.disclaimer}");
+    expect(DICTS.en.scores.disclaimer).toBe(
+      "Scores change for many reasons, including your own payments and balances. Past changes don't predict future ones. Nobody can promise a score change.",
+    );
+    expect(DICTS.es.scores.disclaimer).toBe(
+      "Los puntajes cambian por muchas razones, incluidos tus propios pagos y saldos. Los cambios pasados no predicen los futuros. Nadie puede prometer un cambio de puntaje.",
+    );
+    // Home shows the plain numbers first and the history below them.
+    const home = readFileSync("src/app/(app)/dashboard/page.tsx", "utf8");
+    expect(home.indexOf('data-testid="scores"')).toBeLessThan(home.indexOf("<ClientScoreHistory"));
+  });
+
+  it("is neutral: no green or red, no arrows, no gauge, no praise, no credit taken, no projection", async () => {
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const files = readdirSync("src/components/scores").map((f) => `src/components/scores/${f}`);
+    expect(files).toContain(SCORE_HISTORY_CARD);
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      expect(text, file).not.toMatch(/(text|bg|fill|stroke|border)-(green|red|emerald|rose|lime)-|arrowUp|arrowDown|↑|↓|▲|▼|strokeDasharray|conic-gradient|Gauge/);
+    }
+    const copy = Object.values(DICTS).flatMap((d) => Object.values(d.scores).map((v) => (typeof v === "function" ? v("Jan 1, 2026", "Dec 1, 2026") : v)));
+    for (const line of copy) {
+      expect(line).not.toMatch(/great|congrat|felicidad|felicit|improv|mejor|thanks to|gracias a|credalti|goal|meta|predict(?!s? future)|projected|proyec/i);
+      expect(checkMarketingCopy(line), line).toEqual([]);
+    }
+  });
+
+  it("never reaches marketing, ads, WhatsApp or the public site", async () => {
+    const { readFileSync, readdirSync, statSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((name) => {
+        const path = join(dir, name);
+        return statSync(path).isDirectory() ? walk(path) : /\.tsx?$/.test(name) ? [path] : [];
+      });
+    const outside = [
+      ...walk("src/components/site"),
+      ...walk("src/components/marketing"),
+      ...walk("src/lib/ads"),
+      ...walk("src/lib/site"),
+      "src/lib/i18n/marketing.ts",
+      "src/lib/integrations/whatsapp.ts",
+      "src/app/page.tsx",
+    ];
+    for (const file of outside) {
+      const text = readFileSync(file, "utf8");
+      expect(text, file).not.toMatch(/ScoreHistory|scores\/history|score history|historial de puntajes/i);
+    }
   });
 });

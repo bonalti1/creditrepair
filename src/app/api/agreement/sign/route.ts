@@ -8,6 +8,8 @@ import { AGREEMENT_TABLE, loadAgreementRow, loadGoverningAgreementRow, loadSigni
 import { isFullName, signerNameMatches } from "@/lib/agreement/signature";
 import { resolveTerms, withOption, withPlan } from "@/lib/agreement/terms";
 import { optionOfTerms } from "@/lib/service/options";
+import { offerableOption } from "@/lib/service/diyLaunch";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { loadClientOption, recordOptionChoice } from "@/lib/service/server";
 import { offeredSnapshot } from "@/lib/billing/planStore";
 import { reportError } from "@/lib/observability/errors";
@@ -62,7 +64,9 @@ export async function POST(req: Request) {
   // checks it is exactly an active, attorney-approved plan version (migration 0026).
   // The option the client chose decides which agreement they sign (migration 0042).
   const choice = await loadClientOption(db, user.id);
-  const option = choice.chosen ?? choice.option;
+  // A DIY choice is a new offer: only while Credalti DIY is offered to the public (the switch on /equipo/planes);
+  // a client who signed DIY keeps it. The switch never bypasses the attorney: readiness below still decides.
+  const option = offerableOption(choice.chosen ?? choice.option, await diyOffered(), choice.signed);
   const AGREEMENT_VERSION = agreementVersionFor(option);
   const terms = withOption(withPlan(resolveTerms(), await offeredSnapshot(db, user.id, option).catch(() => null)), option);
   // The client's state: opened by Credalti (migration 0030), and with its own agreement documents (stateDocuments.ts).

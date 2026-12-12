@@ -85,6 +85,9 @@ export const LIVE_TEXT = defineText({
       diy: PACKAGE_TEXT.en.diy,
       upgrade: PACKAGE_TEXT.en.upgrade,
       charges: PACKAGE_TEXT.en.charges,
+      chargesComplete: PACKAGE_TEXT.en.chargesComplete,
+      /** While Credalti DIY is not offered to the public (src/lib/service/diyLaunch.ts). */
+      completeOnly: "Credalti DIY is not launched yet: present Credalti Complete only, and don't mention another package or a cheaper option.",
       approvedPlans: "Plans the attorney approved:",
       noPlans: "No plan is approved in the catalogue yet: say the plan is explained before signing.",
     },
@@ -99,6 +102,12 @@ export const LIVE_TEXT = defineText({
         "The two packages, Complete first, with who each is for. Start with DIY, upgrade anytime and keep everything you've done.",
         "How each is charged: with Complete, they're charged each month right after their letters are mailed; DIY is a simple monthly subscription.",
         "Close: “Tap Get started and pick the package that fits you, or chat with us.” Results vary; the bureaus decide.",
+      ],
+      /** The last three steps while Credalti DIY is not offered to the public: Complete only. */
+      stepsComplete: [
+        "Credalti Complete, who it's for: our team prepares and mails the letters, with what they decide.",
+        "How it's charged: each month, right after their letters are mailed, never before the work.",
+        "Close: “Tap Get started, or chat with us.” Results vary; the bureaus decide.",
       ],
       never: "Never: “we'll remove”, points, dates, guarantees, prices not in a plan, “free”, or what they should mark.",
     },
@@ -174,6 +183,8 @@ export const LIVE_TEXT = defineText({
       diy: PACKAGE_TEXT.es.diy,
       upgrade: PACKAGE_TEXT.es.upgrade,
       charges: PACKAGE_TEXT.es.charges,
+      chargesComplete: PACKAGE_TEXT.es.chargesComplete,
+      completeOnly: "Credalti DIY todavía no se lanza: presenta solo Credalti Complete, y no menciones otro paquete ni una opción más barata.",
       approvedPlans: "Planes que aprobó el abogado:",
       noPlans: "Todavía no hay un plan aprobado en el catálogo: di que el plan se explica antes de firmar.",
     },
@@ -188,6 +199,11 @@ export const LIVE_TEXT = defineText({
         "Los dos paquetes, primero Complete, con para quién es cada uno. Puede empezar con DIY, cambiar a Complete cuando quiera y conservar todo lo que ya hizo.",
         "Cómo se cobra cada uno: con Complete, se cobra cada mes justo después de enviar sus cartas; DIY es una suscripción mensual sencilla.",
         "Cierra: «Toca Empezar y elige el paquete que te quede, o escríbenos». Los resultados varían; los burós deciden.",
+      ],
+      stepsComplete: [
+        "Credalti Complete, para quién es: nuestro equipo prepara y envía las cartas, con lo que ella decida.",
+        "Cómo se cobra: cada mes, justo después de enviar sus cartas, nunca antes del trabajo.",
+        "Cierra: «Toca Empezar, o escríbenos». Los resultados varían; los burós deciden.",
       ],
       never: "Nunca: «vamos a quitar», puntos, fechas, garantías, precios que no estén en un plan, «gratis», ni qué debe marcar.",
     },

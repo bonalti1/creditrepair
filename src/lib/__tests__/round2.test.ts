@@ -525,9 +525,12 @@ describe("E. reviewing again after the letters went out", () => {
   });
 });
 
-describe("F. scores with a single pull", () => {
-  it("keeps the demo's one history entry equal to today's scores", () => {
-    expect(DEMO_SCORE_HISTORY[0]!.scores).toEqual(DEMO_REPORT.scores);
+describe("F. the demo's score history", () => {
+  it("ends with today's scores, oldest first, over several months", () => {
+    expect(DEMO_SCORE_HISTORY[DEMO_SCORE_HISTORY.length - 1]!.scores).toEqual(DEMO_REPORT.scores);
+    expect(DEMO_SCORE_HISTORY.length).toBeGreaterThanOrEqual(6);
+    const dates = DEMO_SCORE_HISTORY.map((p) => p.date);
+    expect([...dates].sort()).toEqual(dates);
   });
 });
 

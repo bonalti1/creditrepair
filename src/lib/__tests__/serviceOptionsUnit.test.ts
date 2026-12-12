@@ -7,7 +7,7 @@ import { MAILED_ON_MAX_DAYS_BACK, mailedOnProblem, mailFeeCents, mailQuote, UNMA
 import { buildInvitePath, inviteMessage, linkOption, parseInvite } from "@/lib/sales/invite";
 import { startHref } from "@/lib/live/server";
 import { SIGNUP_COPY, transcript } from "@/lib/signup/copy";
-import { SITE_COPY } from "@/lib/site/copy";
+import { SITE_COPY, SITE_COPY_WITH_DIY } from "@/lib/site/copy";
 import { plainWhenCharged, plainWhoDoes } from "@/lib/agreement/plainWords";
 import { currentQuestion, newProgress, parseProgress } from "@/lib/signup/steps";
 import {
@@ -199,7 +199,9 @@ describe("the invitation carries the option the person chose, and nothing when t
     expect(at(buildInvitePath({ name: "Rosa", option: "diy" })).get("o")).toBe("diy");
     expect(at(buildInvitePath({ name: "Rosa", option: "full_service" })).get("o")).toBe("complete");
     expect(at(buildInvitePath({ name: "Rosa" })).get("o")).toBeNull();
-    expect(parseInvite(at(buildInvitePath({ name: "Rosa", option: "diy" })))?.option).toBe("diy");
+    // Credalti DIY offered to the public: read back the same. Not offered (the launch): Complete, silently.
+    expect(parseInvite(at(buildInvitePath({ name: "Rosa", option: "diy" })), true)?.option).toBe("diy");
+    expect(parseInvite(at(buildInvitePath({ name: "Rosa", option: "diy" })))?.option).toBe("full_service");
     for (const locale of LOCALES) {
       for (const option of [null, ...SERVICE_OPTIONS]) {
         const message = inviteMessage({ name: "Rosa", option }, "https://app.test/x", locale);
@@ -211,25 +213,38 @@ describe("the invitation carries the option the person chose, and nothing when t
 
   it("the video page's option=complete|diy (and the older o=) preselect the package; anything else is ignored", () => {
     const q = (query: string) => new URLSearchParams(query);
-    expect(linkOption(q("option=diy"))).toBe("diy");
-    expect(linkOption(q("option=complete"))).toBe("full_service");
-    expect(linkOption(q("o=diy"))).toBe("diy");
-    expect(linkOption(q("option=COMPLETE&o=diy"))).toBe("full_service");
+    // Credalti DIY offered to the public (the switch on).
+    expect(linkOption(q("option=diy"), true)).toBe("diy");
+    expect(linkOption(q("option=complete"), true)).toBe("full_service");
+    expect(linkOption(q("o=diy"), true)).toBe("diy");
+    expect(linkOption(q("option=COMPLETE&o=diy"), true)).toBe("full_service");
+    expect(linkOption(q("option=premium"), true)).toBeNull();
+    expect(linkOption(q(""), true)).toBeNull();
+    // Not offered (the launch): a DIY link falls back to Complete without a word.
+    expect(linkOption(q("option=diy"))).toBe("full_service");
+    expect(linkOption(q("o=diy"))).toBe("full_service");
     expect(linkOption(q("option=premium"))).toBeNull();
-    expect(linkOption(q(""))).toBeNull();
     // The live funnel's «Get started» link, as the signup reads it.
     const href = startHref({ firstName: "Rosa", goal: "mortgage", state: "TX", locale: "es", salesperson: null }, "diy");
     const params = new URL(href, "https://app.test").searchParams;
     expect(new URL(href, "https://app.test").pathname).toBe("/onboarding");
-    expect(parseInvite(params)).toMatchObject({ name: "Rosa", goal: "mortgage", state: "TX", lang: "es", option: "diy" });
+    expect(parseInvite(params, true)).toMatchObject({ name: "Rosa", goal: "mortgage", state: "TX", lang: "es", option: "diy" });
+    expect(parseInvite(params)).toMatchObject({ name: "Rosa", option: "full_service" });
     expect(parseInvite(new URL(startHref({ firstName: "Rosa", goal: "mortgage", state: "TX", locale: "en", salesperson: null }, "complete"), "https://app.test").searchParams)?.option).toBe("full_service");
   });
 
   it("the signup chat marks the preselected package but still asks: the person taps it or the other one", () => {
     const p = { ...newProgress("CR-ABCDE", null), path: "chat" as const, answers: { firstName: "Rosa", goal: "mortgage" as const, state: "TX", lastName: "Martínez", idType: "ssn" as const, email: "" }, signedIn: true, identity: "done" as const, reportSeen: true, presetOption: "diy" as const };
-    expect(currentQuestion(p)).toBe("option");
+    // Credalti DIY offered to the public (the switch on).
+    expect(currentQuestion(p, true)).toBe("option");
+    // Not offered (the launch): no option step, no DIY line.
+    expect(currentQuestion(p)).toBe("plan");
     for (const locale of LOCALES) {
-      const lines = transcript(p, locale, { demo: true, monitoring: { provider: null, price: "$30" } });
+      const off = transcript(p, locale, { demo: true, monitoring: { provider: null, price: "$30" } });
+      expect(off.some((l) => l.key.startsWith("option") || /DIY/.test(l.text))).toBe(false);
+    }
+    for (const locale of LOCALES) {
+      const lines = transcript(p, locale, { demo: true, monitoring: { provider: null, price: "$30" }, diy: true });
       const preset = lines.find((l) => l.key === "option-preset")!;
       expect(preset.text).toContain("Credalti DIY");
       expect(checkClaimGuardrails(preset.text, "diy")).toEqual([]);
@@ -239,8 +254,8 @@ describe("the invitation carries the option the person chose, and nothing when t
     expect(parseProgress(JSON.stringify(p))?.presetOption).toBe("diy");
     expect(parseProgress(JSON.stringify({ ...p, presetOption: "gold" }))?.presetOption).toBeNull();
     const chose = { ...p, option: "full_service" as const };
-    expect(currentQuestion(chose)).toBe("plan");
-    expect(transcript(chose, "en", { demo: true, monitoring: { provider: null, price: "$30" } }).some((l) => l.key === "option-preset")).toBe(false);
+    expect(currentQuestion(chose, true)).toBe("plan");
+    expect(transcript(chose, "en", { demo: true, monitoring: { provider: null, price: "$30" }, diy: true }).some((l) => l.key === "option-preset")).toBe(false);
     const chat = readFileSync("src/components/signup/SignupChat.tsx", "utf8");
     expect(chat).toMatch(/linkOption\(/);
     expect(chat).toMatch(/chosen=\{progress\.presetOption \?\? null\}/);
@@ -249,7 +264,7 @@ describe("the invitation carries the option the person chose, and nothing when t
 
   it("onboarding (where «Get started» lands) shows the comparison with the link's package marked, and the person can choose the other", () => {
     const page = readFileSync("src/app/onboarding/page.tsx", "utf8");
-    expect(page).toMatch(/linkOption\(query\)/);
+    expect(page).toMatch(/linkOption\(query, diy\)/);
     expect(page).toMatch(/<OptionComparison[^>]*chosen=\{presetOption\}[^>]*onChoose=\{chooseOption\}/);
     expect(readFileSync("src/app/onboarding/layout.tsx", "utf8")).toMatch(/optionPrices\("en"\)/);
   });
@@ -316,7 +331,8 @@ describe("how each package is charged, in every sentence a person reads (owner, 
 
   it("the website and the signup say both, true for each, and pass the claim rules", () => {
     for (const locale of LOCALES) {
-      const both = [SITE_COPY[locale].pricing.lead, SITE_COPY[locale].home.pricing.lead, SITE_COPY[locale].faq.items.find((q) => /When am I charged|Cuándo me cobran/.test(q.q))!.a, SIGNUP_COPY[locale].choose.lead];
+      // Once Credalti DIY is offered to the public (the switch on).
+      const both = [SITE_COPY_WITH_DIY[locale].pricing.lead, SITE_COPY_WITH_DIY[locale].home.pricing.lead, SITE_COPY_WITH_DIY[locale].faq.items.find((q) => /When am I charged|Cuándo me cobran/.test(q.q))!.a, SIGNUP_COPY[locale].choose.leadWithDiy];
       for (const text of both) {
         expect(text, text).toMatch(/Complete/);
         expect(text, text).toMatch(locale === "es" ? /suscripción mensual sencilla/ : /simple monthly subscription/);

@@ -369,11 +369,13 @@ describe("webinars: attendance from Zoom's CSV", () => {
 
 describe("webinars: the scripts", () => {
   const vars: ScriptVars = { keyword: "CREDIT", signupLink: "https://credalti.com/registro", pageLink: "https://credalti.com/webinar/x", whatsapp: "+1 713 555 0100", prices: { complete: PRICE_PLACEHOLDER, diy: PRICE_PLACEHOLDER } };
+  const varsOff = vars;
 
   for (const locale of ["en", "es"] as const) {
     it(`${locale}: every line passes the claim rules; nothing free; no pressure; the person decides`, () => {
-      const lines = allScriptLines(locale, vars);
-      expect(lines.length).toBeGreaterThan(30);
+      // Both states of «Offer Credalti DIY to the public».
+      const lines = [...allScriptLines(locale, vars), ...allScriptLines(locale, { ...vars, diy: true })];
+      expect(lines.length).toBeGreaterThan(60);
       for (const line of lines) {
         expect(checkClaimGuardrails(line, "full_service"), line).toEqual([]);
         expect(checkMarketingCopy(line, "full_service"), line).toEqual([]);
@@ -384,7 +386,18 @@ describe("webinars: the scripts", () => {
     });
   }
 
+  it("while Credalti DIY is not offered to the public, the scripts present Complete alone and never name DIY", () => {
+    for (const locale of ["en", "es"] as const) {
+      const lines = allScriptLines(locale, vars);
+      for (const line of lines) expect(line, line).not.toMatch(/\bDIY\b|hazlo t[uú]|do it yourself|faster path|más rápido|either package|dos paquetes|two packages/i);
+    }
+    const cta2 = runOfShow(vars).find((s) => s.cta === 2)!;
+    expect(cta2.host.en).toContain("Credalti Complete");
+    expect(cta2.host.en).toContain("You're charged each month right after your letters are mailed, never before the work.");
+  });
+
   it("the two-package pitch: Complete first, then DIY, the switch, no honest promise, monitoring apart, the charge rule true for both", () => {
+    const vars = { ...varsOff, diy: true };
     const cta2 = runOfShow(vars).find((s) => s.cta === 2)!;
     const en = cta2.host.en;
     expect(en.indexOf("Credalti Complete")).toBeLessThan(en.indexOf("Credalti DIY"));
@@ -419,7 +432,7 @@ describe("webinars: the live funnel's tags, read generically", () => {
     expect(leadFromWebinar({ ...base, keyword: null, source: "whatsapp", phone: "+17135550142", createdAt: new Date(S - 3 * DAY).toISOString() }, w, new Set(["+17135550142"]))).toBe(true);
     expect(leadFromWebinar({ ...base, keyword: null, source: "whatsapp", campaign: "WEBINAR-TEST-1" }, w, new Set())).toBe(true);
     const counters = liveCounters({ registrations: [reg({ attended: true }), reg()], leads: [{ ...base, clientUserId: "c1", signupStarted: true }], keyword: "credit", reportClients: new Set(["c1"]), videos: null });
-    expect(counters).toEqual({ registered: 2, attended: 1, keywordMessages: 1, reportsUploaded: 1, videosSent: null, videosWatched: null, signupsStarted: 1, signed: 0 });
+    expect(counters).toEqual({ registered: 2, attended: 1, keywordMessages: 1, tapped: null, reportsUploaded: 1, videosSent: null, videosWatched: null, signupsStarted: 1, signed: 0 });
   });
 });
 
@@ -524,7 +537,7 @@ describe("webinars: the scorecard and its formulas", () => {
   it("counts the funnel of the leads that arrived in the dates, once each, by the first channel that matches", () => {
     const card = buildScorecard(input());
     expect(card.spend).toEqual({ metaCents: 60_000, otherCents: 20_000, totalCents: 80_000, budgetCents: 100_000, leftCents: 20_000 });
-    expect(card.funnel).toEqual({ registered: 2, attended: 1, leads: 6, reportsUploaded: 2, videosSent: 1, videosWatched: 0, signupsStarted: 5, signed: 5 });
+    expect(card.funnel).toEqual({ registered: 2, attended: 1, leads: 6, tapped: null, reportsUploaded: 2, videosSent: 1, videosWatched: 0, signupsStarted: 5, signed: 5 });
     expect(card.byChannel).toEqual({ ads: { leads: 3, signed: 3 }, webinar: { leads: 1, signed: 1 }, keyword: { leads: 1, signed: 1 }, organic: { leads: 1, signed: 0 } });
   });
 
