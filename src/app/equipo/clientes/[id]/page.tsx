@@ -70,6 +70,7 @@ import Conversation from "@/components/staff/Conversation";
 import { ClientPulse } from "@/components/staff/PulseCards";
 import ReportImport from "@/components/staff/ReportImport";
 import ReportsTab from "@/components/staff/ReportsTab";
+import ScoreHistoryCard from "@/components/staff/ScoreHistoryCard";
 import HouseholdMemberCard from "@/components/staff/HouseholdMember";
 import AftercareCard, { ItinBadge } from "@/components/staff/AftercareCard";
 import PartnerThreadCard from "@/components/staff/PartnerThreadCard";
@@ -655,6 +656,7 @@ export default function ClientePage() {
           )}
 
           {caseView && client.pulses && client.pulses.length > 0 && <ClientPulse client={client} />}
+          {caseView && <ScoreHistoryCard client={client} demo={data.demo} canEdit={can("scores.edit")} viewerName={viewer?.name ?? staffAuthor()} />}
 
           {caseView && (
           <section aria-labelledby="reporte">

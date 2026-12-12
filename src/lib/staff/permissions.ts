@@ -104,6 +104,10 @@ export const CAPABILITIES = [
   // ("Mail them for me"), and the gentle follow-up when a DIY client's letters wait 14 days unmailed.
   "diy.mail_requests",
   "options.followup",
+  // Score history (src/lib/scores, migration 0047): add, change and remove a dated 3-bureau score entry on a
+  // client's page; and «Show score history to clients», the switch for the client's Home.
+  "scores.edit",
+  "scores.share",
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
@@ -171,6 +175,8 @@ const CAPABILITY_LABEL_ES: Record<Capability, string> = {
   "campaigns.view": "Ver las campañas: gasto, costo por cliente y valor del cliente",
   "diy.mail_requests": "Enviar las cartas que un cliente DIY nos pidió enviar",
   "options.followup": "Dar seguimiento a clientes DIY con cartas sin enviar",
+  "scores.edit": "Agregar y corregir puntajes con fecha en el historial del cliente",
+  "scores.share": "Mostrar u ocultar el historial de puntajes a los clientes",
 };
 
 const CAPABILITY_LABEL_EN: Record<Capability, string> = {
@@ -220,6 +226,8 @@ const CAPABILITY_LABEL_EN: Record<Capability, string> = {
   "campaigns.view": "See the campaigns: spend, cost per client and client value",
   "diy.mail_requests": "Mail the letters a DIY client asked us to mail",
   "options.followup": "Follow up with DIY clients whose letters wait unmailed",
+  "scores.edit": "Add and correct dated scores in a client's score history",
+  "scores.share": "Show or hide the score history to clients",
 };
 
 export const CAPABILITY_LABELS: Record<StaffLocale, Record<Capability, string>> = { en: CAPABILITY_LABEL_EN, es: CAPABILITY_LABEL_ES };
@@ -296,6 +304,9 @@ export const ROLE_PERMISSIONS: Record<StaffRole, RolePermissions> = {
       // Specialists mail rounds, so they mail what a DIY client asked us to mail; the upgrade follow-up is sales'.
       "diy.mail_requests": true,
       "options.followup": false,
+      // Scores are part of the case they work (staff_can_see_case in 0047); what clients see is the owner's.
+      "scores.edit": true,
+      "scores.share": false,
     },
   },
   sales: {
@@ -357,6 +368,9 @@ export const ROLE_PERMISSIONS: Record<StaffRole, RolePermissions> = {
       // Sales follows up a DIY client whose letters wait (no pressure); mailing is fulfillment's.
       "diy.mail_requests": false,
       "options.followup": true,
+      // Sales never sees credit data.
+      "scores.edit": false,
+      "scores.share": false,
     },
   },
 };

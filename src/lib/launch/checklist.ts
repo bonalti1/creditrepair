@@ -356,6 +356,7 @@ export const MIGRATION_SENTINELS: Record<string, { table: string; column?: strin
   "0044_webinars": { table: "signup_chat_messages" },
   "0045_webinar_offer": { table: "webinar_offer_taps" },
   "0046_diy_launch": { table: "diy_launch_changes" },
+  "0047_score_entries": { table: "score_entries" },
 };
 
 /** Credalti DIY is offered to the public (the switch on /equipo/planes). Off when nothing says so. */

@@ -35,6 +35,7 @@ import { Chip, DemoNote, NoAccess, PRIMARY_BUTTON, QUIET_BUTTON, ROW_BUTTON, SEC
 import OptionBadge from "@/components/staff/OptionBadge";
 import NotLaunchedBadge from "@/components/staff/NotLaunchedBadge";
 import DiyLaunchCard from "@/components/staff/DiyLaunchCard";
+import ScoreHistorySwitchCard from "@/components/staff/ScoreHistorySwitchCard";
 import { OPTION_NAME, OPTION_SUBTITLE, SERVICE_OPTIONS, type ServiceOption } from "@/lib/service/options";
 
 // Billing plans, the way Credit Repair Cloud's "Manage Plans" lays them out
@@ -782,6 +783,16 @@ export default function PlanesPage() {
         </SectionTitle>
         <DiyLaunchCard diyPlanApproved={plans.some((p) => p.status === "active" && p.attorney !== null && planOption(p.terms) === "diy")} by={viewer?.name ?? staffAuthor()} />
       </section>
+
+      {/* «Show score history to clients» (migration 0047, docs/BRAND.md «Score history»): on by default. */}
+      {can("scores.share") && (
+        <section className="mt-6" aria-labelledby="historial-puntajes">
+          <SectionTitle>
+            <span id="historial-puntajes">{t("Lo que ven los clientes", "What clients see")}</span>
+          </SectionTitle>
+          <ScoreHistorySwitchCard by={viewer?.name ?? staffAuthor()} />
+        </section>
+      )}
 
       <section className="mt-6" aria-labelledby="catalogo">
         <SectionTitle>
