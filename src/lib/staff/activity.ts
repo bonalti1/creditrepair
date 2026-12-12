@@ -33,6 +33,7 @@ export const ACTIVITY_TYPES = [
   "team",
   "auto_message",
   "autopilot_hold",
+  "audit",
 ] as const;
 
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -52,6 +53,7 @@ const ACTIVITY_LABEL_ES: Record<ActivityType, string> = {
   team: "Cambio en el equipo",
   auto_message: "Mensaje automático",
   autopilot_hold: "Piloto automático detenido",
+  audit: "Auditoría",
 };
 
 const ACTIVITY_LABEL_EN: Record<ActivityType, string> = {
@@ -69,6 +71,7 @@ const ACTIVITY_LABEL_EN: Record<ActivityType, string> = {
   team: "Team change",
   auto_message: "Automatic message",
   autopilot_hold: "Autopilot on hold",
+  audit: "Lead Audit",
 };
 
 export const ACTIVITY_LABELS: Record<StaffLocale, Record<ActivityType, string>> = { en: ACTIVITY_LABEL_EN, es: ACTIVITY_LABEL_ES };
@@ -239,6 +242,21 @@ export function clientActivity(client: StaffClient, members: TeamMember[], local
       const releasedBy = actorHandle(members, hold.releasedBy ?? "equipo");
       add(`release-${hold.id}`, hold.releasedAt, "autopilot_hold", releasedBy, L(`${who(releasedBy)} soltó el piloto automático para ${name}`, `${who(releasedBy)} released the autopilot for ${name}`));
     }
+  }
+
+  // The Lead Audit (migration 0048): generated, sent by email, the WhatsApp message copied, opened.
+  for (const event of client.auditEvents ?? []) {
+    const by = event.kind === "opened" ? CLIENT_ACTOR : actorHandle(members, event.by);
+    const lang = L(event.locale === "es" ? "en español" : "en inglés", event.locale === "es" ? "in Spanish" : "in English");
+    const text =
+      event.kind === "generated"
+        ? L(`${who(by)} generó la auditoría de ${name} (${lang})`, `${who(by)} generated ${name}'s audit (${lang})`)
+        : event.kind === "sent_email"
+          ? L(`${who(by)} le envió la auditoría a ${name} por correo (${lang})`, `${who(by)} sent ${name} the audit by email (${lang})`)
+          : event.kind === "whatsapp_copied"
+            ? L(`${who(by)} copió el mensaje de WhatsApp con la auditoría de ${name} (${lang})`, `${who(by)} copied the WhatsApp message with ${name}'s audit (${lang})`)
+            : L(`${name} abrió su auditoría`, `${name} opened their audit`);
+    add(`audit-${event.id}`, event.at, "audit", by, text);
   }
 
   for (const note of client.notes) {

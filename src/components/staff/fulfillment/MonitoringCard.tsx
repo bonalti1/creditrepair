@@ -7,6 +7,8 @@ import { useStaffLocale, useTx } from "@/lib/staff/i18n/StaffLocale";
 import { shortDay } from "@/lib/staff/format";
 import type { StaffClient } from "@/lib/staff/types";
 import { Chip, DeniedNote, ROW_BUTTON, SectionTitle } from "@/components/staff/ui";
+import type { StaffData } from "@/lib/staff/data";
+import { ImportReportButton } from "@/components/staff/reports/ImportCenter";
 
 // Credit monitoring for one client (fulfillment/monitoring.ts): the provider,
 // whether they enrolled through our link, active / cancelled / unknown, the
@@ -34,6 +36,8 @@ export default function MonitoringCard({
   canRecord,
   viewerName,
   onChanged,
+  data,
+  canImport = false,
 }: {
   client: StaffClient;
   now: Date;
@@ -41,6 +45,9 @@ export default function MonitoringCard({
   canRecord: boolean;
   viewerName: string;
   onChanged: () => void | Promise<void>;
+  /** «Import Credit Report» (docs/FULFILLMENT.md): IdentityIQ or SmartCredit, or an upload. Absent: no button. */
+  data?: StaffData;
+  canImport?: boolean;
 }) {
   const t = useTx();
   const { locale } = useStaffLocale();
@@ -215,6 +222,11 @@ export default function MonitoringCard({
               ))}
             </ul>
           </details>
+        )}
+        {data && canImport && (
+          <div className="mt-3 border-t hairline pt-3">
+            <ImportReportButton client={client} data={data} teammate={viewerName.split(" ")[0] || viewerName} onChanged={onChanged} className="w-full" />
+          </div>
         )}
         <p className="mt-3 border-t hairline pt-3 text-xs leading-relaxed text-slate-500">{T.noAmounts}</p>
       </div>

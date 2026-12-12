@@ -1056,6 +1056,17 @@ export function buildDemoClients(now: Date): StaffClient[] {
   // Notification settings, monitoring checks, document reviews and other documents (fulfillment/demo.ts).
   attachDemoFulfillment(clients, now);
 
+  // A Lead Audit a teammate generated for Fidel and sent on WhatsApp (docs/LIVE-FUNNEL.md "The Lead Audit"):
+  // the timeline facts only; the audit itself is drawn from his invented report when opened.
+  const audited = clients.find((c) => c.id === "c05");
+  if (audited) {
+    const auditId = `demo-client-c05-es-${new Date(ago(1)).getTime()}`;
+    audited.auditEvents = [
+      { id: "ae-c05-1", auditId, leadId: null, clientId: "c05", kind: "generated", locale: "es", by: "Carmen", at: ago(1) },
+      { id: "ae-c05-2", auditId, leadId: null, clientId: "c05", kind: "whatsapp_copied", locale: "es", by: "Carmen", at: ago(1, -1) },
+    ];
+  }
+
   // What the autopilot did for them: messages sent, a hold, an opt-out, a
   // round mailed by itself, when each prepared round was first seen
   // (autopilot/demo.ts). Nothing in the cases above changes.

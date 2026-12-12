@@ -356,6 +356,7 @@ export const MIGRATION_SENTINELS: Record<string, { table: string; column?: strin
   "0044_webinars": { table: "signup_chat_messages" },
   "0045_webinar_offer": { table: "webinar_offer_taps" },
   "0046_diy_launch": { table: "diy_launch_changes" },
+  "0048_report_imports": { table: "report_imports" },
 };
 
 /** Credalti DIY is offered to the public (the switch on /equipo/planes). Off when nothing says so. */
@@ -607,6 +608,18 @@ const ITEMS: LaunchItem[] = [
     blocks: [],
     priority: 90,
     evaluate: (f) => (f.env.monitoringProvider === "demo" ? { state: "missing", notes: [{ code: "demo_provider" }] } : { state: "ready", notes: [{ code: "provider_set" }] }),
+  },
+  {
+    key: "smartcredit_reports",
+    group: "accounts",
+    needed: "later",
+    who: "owner",
+    kind: "auto",
+    env: ["SMARTCREDIT_API_KEY", "SMARTCREDIT_API_BASE_URL"],
+    docs: { file: "docs/FULFILLMENT.md", section: "SmartCredit" },
+    blocks: [],
+    priority: 90.5,
+    evaluate: allSet(["SMARTCREDIT_API_KEY", "SMARTCREDIT_API_BASE_URL"]),
   },
   { key: "email", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["EMAIL_API_KEY", "EMAIL_FROM", "UNSUBSCRIBE_SECRET", "EMAIL_API_URL"], docs: { file: "docs/AUTOPILOT.md", section: "Channels" }, blocks: ["automation"], priority: 31, evaluate: allSet(["EMAIL_API_KEY", "EMAIL_FROM", "UNSUBSCRIBE_SECRET"]) },
   { key: "error_alerts", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["ERROR_WEBHOOK_URL"], docs: { file: GO_LIVE, section: "Step 2 — Open the accounts" }, blocks: ["alerts"], priority: 32, evaluate: allSet(["ERROR_WEBHOOK_URL"]) },

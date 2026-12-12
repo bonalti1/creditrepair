@@ -63,6 +63,7 @@ one, its account manager is the fastest way to get these answers.
 | Naming rule | Done. IdentityIQ is named only once the partner link exists; before that the copy says "monitoreo de crédito". |
 | Commission disclosure | Done, on the funnel page footer and the onboarding step. |
 | Report adapter (`src/lib/monitoring/identityiq.ts`) | Registered, but report access is deliberately not implemented. |
+| «Import Credit Report» (client page, `docs/FULFILLMENT.md`) | Offers IdentityIQ and SmartCredit. «Import now» calls neither until its adapter has report access (`importReady`); it records "waiting for partner" and the team uploads the PDF (AI reader). |
 
 ## What is blocked, and what unblocks it
 

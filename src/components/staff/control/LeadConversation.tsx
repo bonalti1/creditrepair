@@ -1,5 +1,6 @@
 "use client";
 
+import { auditEventLine } from "@/lib/audits/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { aiByline, BRAND } from "@/lib/brand";
@@ -434,12 +435,14 @@ export default function LeadConversation(props: Props) {
             {t("Guardar", "Save")}
           </button>
         </div>
-        {(thread.stageEvents.length > 0 || thread.autoMessages.length > 0) && (
+        {(thread.stageEvents.length > 0 || thread.autoMessages.length > 0 || (thread.auditEvents?.length ?? 0) > 0) && (
           <details className="mt-3">
             <summary className="inline-flex min-h-11 cursor-pointer items-center text-[13.5px] font-semibold text-blue-700 md:min-h-8">{t("Historial", "History")}</summary>
             <ul className="mt-1 space-y-1 text-[13px] leading-snug text-slate-600">
               {[
                 ...thread.stageEvents.map((e) => ({ at: e.at, text: t(`${e.by} lo pasó a ${STAGE_LABELS.es[e.to]}`, `${e.by} moved it to ${STAGE_LABELS.en[e.to]}`) })),
+                // The Lead Audit (docs/LIVE-FUNNEL.md): generated, sent, opened. No credit data.
+                ...(thread.auditEvents ?? []).map((e) => ({ at: e.at, text: auditEventLine(e, locale) })),
                 ...thread.autoMessages.map((m) => ({
                   at: m.at,
                   text:

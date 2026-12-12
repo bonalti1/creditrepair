@@ -309,6 +309,11 @@ export const LAUNCH_TEXT = defineText({
         "Until then the team imports each report by hand.",
         "Waits on IdentityIQ's partner documentation; then set MONITORING_PROVIDER and its key.",
       ),
+      smartcredit_reports: item(
+        "Reading reports from SmartCredit",
+        "«Import Credit Report» offers SmartCredit, but its report access isn't built: until then the team uploads the PDF.",
+        "Waits on SmartCredit's partner API documentation and test credentials; then set SMARTCREDIT_API_KEY and SMARTCREDIT_API_BASE_URL.",
+      ),
       email: item(
         "Email for automatic messages",
         "Without it automatic messages go by WhatsApp only.",
@@ -825,6 +830,11 @@ export const LAUNCH_TEXT = defineText({
         "Leer los reportes de IdentityIQ",
         "Hasta entonces el equipo importa cada reporte a mano.",
         "Espera la documentación de socios de IdentityIQ; luego configura MONITORING_PROVIDER y su clave.",
+      ),
+      smartcredit_reports: item(
+        "Leer los reportes de SmartCredit",
+        "«Importar reporte de crédito» ofrece SmartCredit, pero su acceso a reportes no está hecho: mientras tanto el equipo sube el PDF.",
+        "Espera la documentación de la API de socios de SmartCredit y credenciales de prueba; luego configura SMARTCREDIT_API_KEY y SMARTCREDIT_API_BASE_URL.",
       ),
       email: item(
         "Correo para los mensajes automáticos",

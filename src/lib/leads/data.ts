@@ -5,6 +5,7 @@ import type { StaffLocale } from "../staff/i18n/locale";
 import { isDemoMode } from "../supabase/config";
 import { buildDemoLeadRecords, latestHandoff, withFacts, type DemoLead } from "./demo";
 import { demoLeadFunnelsHere } from "../live/data";
+import { demoAuditEvents } from "../audits/demoStore";
 import type { LeadDraftOutcome } from "./drafts";
 import { isPersonStage, leadLanguage, whatsappWindow } from "./inbox";
 import { LEAD_FOLLOWUP_TEMPLATE, renderLeadTemplate } from "./templates";
@@ -178,7 +179,8 @@ export function createDemoLeadData(viewer: Viewer | null, locale: StaffLocale): 
     },
     async thread(id) {
       const entry = find(id);
-      return entry ? { lead: entry.lead, messages: entry.messages, notes: entry.notes, stageEvents: entry.stageEvents, autoMessages: entry.autoMessages, external: null } : null;
+      // The Lead Audit's timeline made in this browser (audits/demoStore.ts).
+      return entry ? { lead: entry.lead, messages: entry.messages, notes: entry.notes, stageEvents: entry.stageEvents, autoMessages: entry.autoMessages, external: null, auditEvents: demoAuditEvents({ leadId: id }) } : null;
     },
     async reply(id, text) {
       const g = guard(id);

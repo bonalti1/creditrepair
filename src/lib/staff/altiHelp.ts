@@ -49,6 +49,8 @@ const JOBS: Partial<Record<NavGroupKey, AltiJob[]>> = {
     { id: "saved_answers", icon: "chat", needs: "clients.reply", href: "/equipo/respuestas", gate: "approved" },
     // The AI intake's first look at an ID or a proof of address (src/lib/intake); a person accepts or asks for another (fulfillment/documents.ts).
     { id: "document_check", icon: "doc", needs: "documents.review", href: "/equipo/clientes?aviso=document_check_needs_person", gate: "check" },
+    // «Import Credit Report» → «Upload PDF / saved HTML» (docs/FULFILLMENT.md): the AI report reader's reading, checked by a person before it is saved.
+    { id: "report_import", icon: "doc", needs: "reports.import", href: "/equipo/clientes", gate: "check" },
     // Credalti DIY (docs/SERVICE-OPTIONS.md): Alti guides the client; a salesperson gets a gentle follow-up after 14 days unmailed.
     { id: "diy_guide", icon: "sparkle", needs: "options.followup", href: "/equipo/clientes?opcion=diy", gate: "approved" },
   ],
@@ -101,6 +103,10 @@ export const ALTI_HELP_TEXT = defineText({
       live_review: {
         title: "A first reading of a lead's report",
         desc: "When someone from a webinar (the keyword, or “Fix my credit” on the class page) or an ad uploads their report on /live, I read it and the overview counts what it shows, the time limits and what the data checks noticed. I don't decide anything: you check what I wasn't sure about, record the video and they decide.",
+      },
+      report_import: {
+        title: "Read an uploaded credit report",
+        desc: "On a client's page, “Import Credit Report” → “Upload PDF / saved HTML”: I read the report and mark what I'm not sure about. You compare it with the document before saving. IdentityIQ and SmartCredit imports wait for their partner access. The Lead Audit made after it is built from the report itself, never by me.",
       },
       client_draft: {
         title: "Draft replies to clients' questions",
@@ -182,6 +188,10 @@ export const ALTI_HELP_TEXT = defineText({
       live_review: {
         title: "Una primera lectura del reporte de un prospecto",
         desc: "Cuando alguien de un webinar (la palabra clave, o «Arreglar mi crédito» en la página de la clase) o de un anuncio sube su reporte en /live, lo leo y el resumen cuenta lo que muestra, los plazos de la ley y lo que notaron las revisiones de datos. No decido nada: tú revisas en lo que no estuve seguro, grabas el video y la persona decide.",
+      },
+      report_import: {
+        title: "Leer un reporte de crédito subido",
+        desc: "En la página de un cliente, «Importar reporte de crédito» → «Subir PDF / HTML guardado»: leo el reporte y marco en lo que no estoy seguro. Tú lo comparas con el documento antes de guardar. Las importaciones de IdentityIQ y SmartCredit esperan el acceso de socios. La auditoría que se genera después sale del reporte mismo, nunca de mí.",
       },
       client_draft: {
         title: "Borradores para las preguntas de clientes",

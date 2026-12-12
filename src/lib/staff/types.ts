@@ -576,3 +576,12 @@ export interface StaffRoundOptionFields {
 }
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface StaffRound extends StaffRoundOptionFields {}
+
+// ── The Lead Audit (migration 0048, docs/LIVE-FUNNEL.md "The Lead Audit") ─────
+
+export interface StaffClientAuditFields {
+  /** The client's Lead Audit timeline (lead_audit_events): generated, sent, opened. Oldest first. No credit data. */
+  auditEvents?: import("../audits/types").AuditEvent[];
+}
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface StaffClient extends StaffClientAuditFields {}
