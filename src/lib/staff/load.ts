@@ -151,6 +151,9 @@ export async function loadStaffRows(db: SupabaseClient, options: { clientId?: st
     optionalRows(sel("mail_requests", "id, user_id, round_id, letter_ids, letter_count, total_cents, status, accepted_at, mailed_at"), "mail_requests"),
   ]);
 
+  // The Lead Audit's timeline (migration 0048): generated, sent, opened. The read policy decides (whoever sees the client).
+  const auditEvents = await optionalRows(sel("lead_audit_events", "id, audit_id, user_id, kind, locale, by_name, at"), "lead_audit_events");
+
   // "¿Cómo vamos?" answers (migration 0018): the "staff read pulses" policy decides (admin, assigned specialist).
   const pulses = await optionalRows(sel("client_pulses", "user_id, moment, rating, comment, created_at"), "client_pulses");
 
@@ -221,6 +224,7 @@ export async function loadStaffRows(db: SupabaseClient, options: { clientId?: st
     clientFiles,
     serviceOptions,
     mailRequests,
+    auditEvents,
   };
 }
 

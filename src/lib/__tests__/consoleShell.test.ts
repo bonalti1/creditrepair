@@ -87,7 +87,8 @@ describe("Ask Alti", () => {
     expect(altiJobs("clients", as("sales")).map((j) => j.id)).toEqual(["diy_guide"]);
     expect(altiJobs("clients", as("admin")).map((j) => j.id)).toContain("diy_guide");
     // The AI's first look at IDs and proofs of address hands off to a person's review (documents.review: not sales).
-    expect(altiJobs("clients", as("specialist")).map((j) => j.id)).toEqual(["client_draft", "saved_answers", "document_check"]);
+    // «Import Credit Report» → upload: the AI report reader's reading, a person compares it before saving (reports.import: not sales).
+    expect(altiJobs("clients", as("specialist")).map((j) => j.id)).toEqual(["client_draft", "saved_answers", "document_check", "report_import"]);
     expect(altiJobs("content", as("sales"))).toEqual([]);
     expect(altiJobs("money", as("admin"))).toEqual([]);
   });

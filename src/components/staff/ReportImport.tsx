@@ -422,6 +422,10 @@ export default function ReportImport({
   onSaved,
   onSampleSaved,
   onClose,
+  initialReaderKey = "credalti_json",
+  embedded = false,
+  onSavedDetail,
+  onSaveFailed,
 }: {
   client: StaffClient;
   data: StaffData;
@@ -430,12 +434,20 @@ export default function ReportImport({
   /** A sample was saved; the page reloads its list. */
   onSampleSaved: () => void | Promise<void>;
   onClose: () => void;
+  /** The reader it opens on («Import Credit Report»'s upload tab opens on the AI reader). */
+  initialReaderKey?: string;
+  /** Inside «Import Credit Report»: no title or close of its own. */
+  embedded?: boolean;
+  /** After a save, before onSaved: what the preview showed (the import history records it). */
+  onSavedDetail?: (detail: { preview: ImportPreview; readerKey: string }) => void | Promise<void>;
+  /** The save was refused (the import history records why). */
+  onSaveFailed?: (reason: string) => void | Promise<void>;
 }) {
   const id = useId();
   const { locale } = useStaffLocale();
   const t = useTx();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [readerKey, setReaderKey] = useState("credalti_json");
+  const [readerKey, setReaderKey] = useState(initialReaderKey);
   const [pasted, setPasted] = useState("");
   const [file, setFile] = useState<{ name: string; size: number; text: string } | null>(null);
   const [problems, setProblems] = useState<string[] | null>(null);
@@ -519,6 +531,7 @@ export default function ReportImport({
         : { readerKey: reader.key, report: reviewed.raw, by: staffAuthor(), source });
       const p = reviewed.preview;
       const STAGES = STAGE_TEXT[locale];
+      await onSavedDetail?.({ preview: p, readerKey: reviewed.ai ? "ai_document" : reader.key });
       await onSaved(
         t(
           `Reporte del ${longDay(p.reportDate, "es")} guardado: ${count(p.total, "punto", "puntos")}.${
@@ -531,7 +544,9 @@ export default function ReportImport({
       );
     } catch (error) {
       setReviewed(null);
-      setProblems([staffMessage(error instanceof Error && error.message ? error.message : "No se pudo guardar el reporte.", locale)]);
+      const why = staffMessage(error instanceof Error && error.message ? error.message : "No se pudo guardar el reporte.", locale);
+      setProblems([why]);
+      await onSaveFailed?.(why);
     } finally {
       setBusy(false);
     }
@@ -577,13 +592,15 @@ export default function ReportImport({
   };
 
   return (
-    <div className="card px-5 py-5 sm:px-6" data-testid="report-import">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-[18px] font-semibold text-slate-900">{t("Importar reporte", "Import report")}</h3>
-        <button type="button" onClick={onClose} className={QUIET_BUTTON}>
-          {t("Cerrar", "Close")}
-        </button>
-      </div>
+    <div className={embedded ? "" : "card px-5 py-5 sm:px-6"} data-testid="report-import">
+      {!embedded && (
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-[18px] font-semibold text-slate-900">{t("Importar reporte", "Import report")}</h3>
+          <button type="button" onClick={onClose} className={QUIET_BUTTON}>
+            {t("Cerrar", "Close")}
+          </button>
+        </div>
+      )}
 
       {reviewed ? (
         <div className="mt-3">

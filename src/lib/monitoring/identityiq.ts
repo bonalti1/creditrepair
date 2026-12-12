@@ -18,8 +18,13 @@ import type { RawReport } from "../domain/parser";
 const NOT_READY =
   "IdentityIQ adapter: report access is not implemented. It needs IDIQ partner API documentation, or a sample report export to build a parser against (see docs/IDENTITYIQ.md).";
 
+/** The settings the real connection uses once IDIQ grants report access (docs/IDENTITYIQ.md). */
+export const IDENTITYIQ_ENV = ["MONITORING_PROVIDER", "MONITORING_API_KEY", "MONITORING_API_BASE_URL"] as const;
+
 export const identityIqAdapter: MonitoringAdapter = {
   key: "identityiq",
+  importReady: false,
+  partnerEnv: IDENTITYIQ_ENV,
 
   async fetchReport(): Promise<RawReport> {
     throw new Error(NOT_READY);

@@ -11,6 +11,8 @@ import type { StaffLocale } from "@/lib/staff/i18n/locale";
 import { fullName, type ReportHistoryEntry, type StaffClient } from "@/lib/staff/types";
 import Icon from "@/components/Icon";
 import { Chip, ROW_BUTTON } from "@/components/staff/ui";
+import type { StaffData } from "@/lib/staff/data";
+import ImportCenter from "@/components/staff/reports/ImportCenter";
 
 // The client page's "Reports" tab: every report in the client's file, newest
 // first, with its date, where it came from (the reader, or the monitoring pull
@@ -29,7 +31,24 @@ function sourceLine(entry: ReportHistoryEntry, t: (es: string, en: string) => st
   return `${t("Lector", "Reader")}: ${reader}${provider ? ` · ${provider}` : ""}`;
 }
 
-export default function ReportsTab({ client, demo, locale }: { client: StaffClient; demo: boolean; locale: StaffLocale }) {
+export default function ReportsTab({
+  client,
+  demo,
+  locale,
+  data,
+  canImport = false,
+  teammate = "",
+  onChanged,
+}: {
+  client: StaffClient;
+  demo: boolean;
+  locale: StaffLocale;
+  /** «Import Credit Report», the client's Lead Audit and the Import History (docs/FULFILLMENT.md). Absent: the list only. */
+  data?: StaffData;
+  canImport?: boolean;
+  teammate?: string;
+  onChanged?: () => void | Promise<void>;
+}) {
   const t = useTx();
   const entries = reportHistoryOf(client);
   const [busy, setBusy] = useState<string | null>(null);
@@ -47,19 +66,25 @@ export default function ReportsTab({ client, demo, locale }: { client: StaffClie
     downloadJson(reportFileName(fullName(client), entry.reportDate), stored.raw);
   };
 
+  const center = data ? <ImportCenter client={client} data={data} canImport={canImport} teammate={teammate} onChanged={onChanged ?? (() => undefined)} /> : null;
+
   if (entries.length === 0) {
     return (
+      <>
+      {center}
       <div className="card px-5 py-6 text-[15px] leading-snug text-slate-500" data-testid="reports-tab">
         {t(
           "Todavía no hay reportes. Llegan solos cuando el cliente activa su monitoreo, o los trae el equipo con «Importar reporte».",
           "No reports yet. They come in by themselves once the client turns on monitoring, or the team brings them in with “Import report”.",
         )}
       </div>
+      </>
     );
   }
 
   return (
     <div data-testid="reports-tab">
+      {center}
       <p className="mb-3 px-1 text-[14px] leading-snug text-slate-500">
         {t(
           "Cada reporte del expediente, del más nuevo al más viejo. «Imprimir» guarda la auditoría como PDF; «Descargar» entrega el reporte tal como se guardó (solo para el equipo).",

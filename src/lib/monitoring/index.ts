@@ -13,19 +13,35 @@ export interface MonitoringAdapter {
   fetchReport(externalAccountId: string): Promise<RawReport>;
   /** Live subscription status — gates the attack builder (revenue engine). */
   getSubscriptionStatus(externalAccountId: string): Promise<SubscriptionStatus>;
+  /**
+   * False while the partner's report access is not built (no documentation or
+   * credentials yet): «Import now» answers "waiting for partner access" and
+   * never calls the provider (monitoring/providers.ts). Absent: ready.
+   */
+  importReady?: boolean;
+  /** The settings the real connection will need, named on the import screen and the launch checklist. */
+  partnerEnv?: readonly string[];
 }
 
 import { demoAdapter } from "./demo";
 import { arrayAdapter } from "./array";
 import { identityIqAdapter } from "./identityiq";
+import { smartCreditAdapter } from "./smartcredit";
 
 const ADAPTERS: Record<string, MonitoringAdapter> = {
   demo: demoAdapter,
   // Chosen provider (2026-11-19). Report access pending IDIQ partner onboarding.
   identityiq: identityIqAdapter,
+  // The second provider clients already use (2026-12-11): a stub until SmartCredit partner access exists.
+  smartcredit: smartCreditAdapter,
   // Kept as the white-label alternative should the IdentityIQ route not work out.
   array: arrayAdapter,
 };
+
+/** One adapter by its key, whatever MONITORING_PROVIDER says (the import screen picks the provider). */
+export function monitoringAdapter(key: string): MonitoringAdapter | null {
+  return ADAPTERS[key] ?? null;
+}
 
 export function getMonitoringAdapter(): MonitoringAdapter {
   const key = process.env.MONITORING_PROVIDER || "demo";

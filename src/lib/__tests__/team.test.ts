@@ -724,7 +724,12 @@ describe("team: what the staff routes accept", () => {
     expect(read("src/app/api/staff/scores/route.ts")).toMatch(/requireCapability\("case\.view"\)/);
     expect(read("src/app/api/staff/scores/route.ts")).toMatch(/requireCapability\("scores\.edit"\)/);
     expect(read("src/app/api/staff/score-history-setting/route.ts")).toMatch(/requireCapability\("scores\.share"\)/);
-    expect(staffRoutes.length).toBe(57);
+    // The Lead Audit and «Import Credit Report» (migration 0048): a lead's audit is the review queue's, a client's the case's.
+    expect(read("src/app/api/staff/audits/route.ts")).toMatch(/requireCapability\(CAPABILITY\[input\.kind\]\)/);
+    expect(read("src/app/api/staff/audits/route.ts")).toMatch(/requireCapability\(forLead \? "reviews\.video" : "case\.view"\)/);
+    expect(read("src/app/api/staff/report-imports/route.ts")).toMatch(/requireCapability\("reports\.import"\)/);
+    expect(read("src/app/api/staff/report-imports/route.ts")).toMatch(/requireCapability\("case\.view"\)/);
+    expect(staffRoutes.length).toBe(59);
   });
 });
 

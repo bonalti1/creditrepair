@@ -399,6 +399,12 @@ export async function readReview(db: SupabaseClient, reviewId: string, now: Date
     doubtful += v.items.filter((i) => i.confidence === "low" && !i.excluded).length;
     if (envelope.simulated) simulated = true;
   }
+  // The per-bureau scores, kept apart from the reading (which drops them) only for the Lead Audit's
+  // plain snapshot (migration 0048): each bureau's from the newest file that has one.
+  const scores: Record<string, number> = {};
+  for (const raw of [...raws].sort((a, b) => a.pulledAt.localeCompare(b.pulledAt))) {
+    for (const [bureau, section] of Object.entries(raw.bureaus)) if (section && typeof section.score === "number") scores[bureau] = section.score;
+  }
   const merged = mergeRaw(raws);
   const { data: live } = await db.from("live_leads").select("goal").eq("lead_id", (review as Row).lead_id).maybeSingle();
   if (!merged) {
@@ -407,7 +413,10 @@ export async function readReview(db: SupabaseClient, reviewId: string, now: Date
     return { status: "failed" };
   }
   const overview = buildOverview({ raw: merged, goal: str((live as Row | null)?.goal), doubtful, warnings, now });
-  await db.from("live_reviews").update({ status: "ready", raw: merged, overview, simulated, problems: [], read_at: now.toISOString(), ready_at: now.toISOString() }).eq("id", reviewId);
+  await db
+    .from("live_reviews")
+    .update({ status: "ready", raw: merged, overview, scores: Object.keys(scores).length > 0 ? scores : null, simulated, problems: [], read_at: now.toISOString(), ready_at: now.toISOString() })
+    .eq("id", reviewId);
   await db.from("live_leads").update({ ready_at: now.toISOString() }).eq("lead_id", (review as Row).lead_id);
   return { status: "ready" };
 }
@@ -753,8 +762,13 @@ export async function purgeReview(db: SupabaseClient, reviewId: string, now: Dat
   const at = now.toISOString();
   await db.from("live_report_files").update({ status: "deleted", envelope: null, reasons: [], deleted_at: at }).eq("review_id", reviewId).is("deleted_at", null);
   await db.from("live_videos").update({ deleted_at: at }).eq("review_id", reviewId).is("deleted_at", null);
-  const { data: review } = await db.from("live_reviews").update({ raw: null, overview: null, problems: [], deleted_at: at, ...(status === "deleted" ? { status: "deleted" } : {}) }).eq("id", reviewId).select("lead_id").single();
-  if (review) await db.from("live_leads").update({ report_deleted_at: at }).eq("lead_id", (review as Row).lead_id);
+  const { data: review } = await db.from("live_reviews").update({ raw: null, overview: null, scores: null, problems: [], deleted_at: at, ...(status === "deleted" ? { status: "deleted" } : {}) }).eq("id", reviewId).select("lead_id").single();
+  if (review) {
+    await db.from("live_leads").update({ report_deleted_at: at }).eq("lead_id", (review as Row).lead_id);
+    // The Lead Audits made from it go too (migration 0048): content and link deleted, the bare record kept.
+    // Imported: the case has the report now, and a client's own audit is made from the case.
+    await db.from("lead_audits").update({ snapshot: null, token_hash: null, deleted_at: at }).eq("review_id", reviewId).is("deleted_at", null);
+  }
 }
 
 export interface RetentionResult {
