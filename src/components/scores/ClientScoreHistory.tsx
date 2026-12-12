@@ -21,7 +21,7 @@ import { BureauKey, ScoreDateTable, ScoreHistoryChart, ScoreSummaryTable, scoreD
 //     score and the signed change in the text colour. No green or red, no
 //     arrows, no gauge, no praise, no projection or goal, and nothing that
 //     says who or what moved a number;
-//   - the source note and the disclaimer, always, right under the numbers.
+//   - the disclaimer, always, right under the numbers; the source note once, under "Your scores" just above.
 
 export default function ClientScoreHistory({ view }: { view: ClientReportView }) {
   const { locale, d } = useLocale();
@@ -80,10 +80,10 @@ export default function ClientScoreHistory({ view }: { view: ClientReportView })
           />
         </details>
       </div>
+      {/* The source note (VantageScore 3.0…) sits once, under "Your scores" right above: Home renders that list whenever this card can show. */}
       <p className="px-1 pt-2 text-xs leading-relaxed text-slate-500" data-testid="score-history-note">
-        {d.audit.scoreNote}
-        {anyManual && <span className="mt-1 block">{s.teamEntryNote}</span>}
-        <span className="mt-1 block" data-testid="score-disclaimer">
+        {anyManual && <span className="mb-1 block">{s.teamEntryNote}</span>}
+        <span className="block" data-testid="score-disclaimer">
           {s.disclaimer}
         </span>
       </p>

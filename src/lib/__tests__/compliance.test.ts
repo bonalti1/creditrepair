@@ -246,9 +246,13 @@ describe("score history on the client's Home", () => {
     expect(card).toMatch(/view\.historyShown/);
     expect(card).toContain("readDemoScoreHistorySetting()");
     expect(card).toMatch(/if \(!shown \|\| view\.waiting\) return null;/);
-    // Always the source note and the disclaimer, under the numbers.
-    expect(card).toContain("{d.audit.scoreNote}");
+    // Always the disclaimer under the numbers. The source note is said once, under "Your scores",
+    // which Home renders whenever this card can show (both wait for the report), right above it.
     expect(card).toContain("{s.disclaimer}");
+    const home = readFileSync("src/app/(app)/dashboard/page.tsx", "utf8");
+    expect(home.indexOf("{d.audit.scoreNote}")).toBeGreaterThan(-1);
+    expect(home.indexOf("{d.audit.scoreNote}")).toBeLessThan(home.indexOf("<ClientScoreHistory"));
+    expect(home).toMatch(/\{!view\.waiting && \(\s*<section data-testid="scores">/);
     expect(DICTS.en.scores.disclaimer).toBe(
       "Scores change for many reasons, including your own payments and balances. Past changes don't predict future ones. Nobody can promise a score change.",
     );
@@ -256,7 +260,6 @@ describe("score history on the client's Home", () => {
       "Los puntajes cambian por muchas razones, incluidos tus propios pagos y saldos. Los cambios pasados no predicen los futuros. Nadie puede prometer un cambio de puntaje.",
     );
     // Home shows the plain numbers first and the history below them.
-    const home = readFileSync("src/app/(app)/dashboard/page.tsx", "utf8");
     expect(home.indexOf('data-testid="scores"')).toBeLessThan(home.indexOf("<ClientScoreHistory"));
   });
 
