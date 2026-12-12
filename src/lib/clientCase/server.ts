@@ -4,6 +4,8 @@ import { historyFromPullRows } from "../reports/history";
 import type { ReportHistoryEntry } from "../staff/types";
 import type { Bureau, LetterTargetType, NormalizedReport } from "../domain/types";
 import type { ClientLetterMail } from "../mail/clientView";
+import { mergeScoreHistory } from "../scores/history";
+import { loadScoreEntries, scoreHistoryShownFor } from "../scores/server";
 import type { MailClass, MailStatus } from "../mail/types";
 
 // The client app's own case, read on the server for the signed-in client.
@@ -18,13 +20,23 @@ type Row = Record<string, unknown>;
 export interface ScorePoint {
   date: string;
   scores: Partial<Record<Bureau, number>>;
+  /** "report": a stored report's scores. "manual": a dated entry the team typed (migration 0047). Absent: report. */
+  source?: "report" | "manual";
 }
 
 export interface ClientReportPayload {
   /** The newest report on file; null until the team imports the first one. */
   report: NormalizedReport | null;
-  /** Scores per report, oldest first (at most the last 12). */
+  /**
+   * Scores per report (at most the last 12) merged with the team's dated
+   * entries (migration 0047), one per date, oldest first.
+   */
   scoreHistory: ScorePoint[];
+  /**
+   * «Show score history to clients» (docs/BRAND.md «Score history»): false
+   * means Home shows only the current numbers. Absent (an older answer): false.
+   */
+  scoreHistoryShown?: boolean;
   /** What the letters print as the sender. */
   profile: { fullName: string; addressLines: string[] };
   /**
@@ -106,10 +118,13 @@ function scoresOf(raw: unknown): Partial<Record<Bureau, number>> {
 }
 
 export async function loadClientReport(db: SupabaseClient, userId: string): Promise<ClientReportPayload> {
-  const [pulls, profile, rounds] = await Promise.all([
+  const [pulls, profile, rounds, entries, scoreHistoryShown] = await Promise.all([
     db.from("report_pulls").select("id, pulled_at, raw").eq("user_id", userId).order("pulled_at", { ascending: false }).limit(12),
     db.from("profiles").select("full_name, address_lines").eq("id", userId).maybeSingle(),
     db.from("attack_rounds").select("round_number, results").eq("user_id", userId),
+    // The team's dated entries: none when they cannot be read (the reports' own scores still show).
+    loadScoreEntries(db, userId).catch(() => []),
+    scoreHistoryShownFor(db),
   ]);
   if (pulls.error) throw new Error(`report_pulls: ${pulls.error.message}`);
   const rows = (pulls.data as Row[] | null) ?? [];
@@ -119,13 +134,15 @@ export async function loadClientReport(db: SupabaseClient, userId: string): Prom
   } catch {
     report = null;
   }
-  const scoreHistory = [...rows].reverse().map((row) => ({ date: String(row.pulled_at).slice(0, 10), scores: scoresOf(row.raw) }));
+  const reportPoints = [...rows].reverse().map((row) => ({ date: String(row.pulled_at).slice(0, 10), scores: scoresOf(row.raw) }));
+  const scoreHistory: ScorePoint[] = mergeScoreHistory(reportPoints, entries).map((p) => ({ date: p.date, scores: p.scores, source: p.source }));
   const p = (profile.data as Row | null) ?? {};
   const reappeared = reappearedFacts(report, rounds.error ? [] : ((rounds.data as Row[] | null) ?? []));
   return {
     report,
     ...(reappeared.length > 0 ? { reappeared } : {}),
     scoreHistory,
+    scoreHistoryShown,
     profile: { fullName: typeof p.full_name === "string" ? p.full_name : "", addressLines: Array.isArray(p.address_lines) ? (p.address_lines as string[]) : [] },
   };
 }

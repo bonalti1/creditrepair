@@ -14,6 +14,7 @@ import { CaseCard, CaseStatus } from "@/components/case/CaseViews";
 import { useCase } from "@/lib/case/useCase";
 import Pulse from "@/components/Pulse";
 import ShareRequestCard from "@/components/partners/ShareRequestCard";
+import ClientScoreHistory from "@/components/scores/ClientScoreHistory";
 
 // Home. "¿Qué está pasando?" comes first: one plain sentence of where the case
 // stands (src/lib/case/timeline.ts), so the client never has to ask for an
@@ -23,10 +24,12 @@ import ShareRequestCard from "@/components/partners/ShareRequestCard";
 //
 // Scores are shown as plain facts from the report: each bureau's current
 // number, in neutral colours, with its source and date. No dial or gauge, no
-// average in large type, no change since an earlier report, no green or red
-// and no arrows: the brand kit forbids credit-score visuals that read as a
-// progress claim, and the owner decided on 2026-11-22 that the client app
-// keeps only the plain numbers (docs/BRAND.md). A test keeps them out.
+// average in large type, no green or red and no arrows: the brand kit forbids
+// credit-score visuals that read as a progress claim (docs/BRAND.md). Below
+// them, "Your score history" (ClientScoreHistory), which the owner asked for
+// on 2026-12-11: a neutral chart and table with the source note and the
+// disclaimer, shown while «Show score history to clients» is on. Off, Home
+// keeps only the plain current numbers. A test keeps the rest out.
 
 const BUREAUS = [
   ["equifax", "Equifax"],
@@ -161,6 +164,8 @@ export default function Home() {
           </p>
         </section>
       )}
+
+      <ClientScoreHistory view={view} />
     </main>
   );
 }

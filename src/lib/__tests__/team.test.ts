@@ -720,7 +720,11 @@ describe("team: what the staff routes accept", () => {
     expect(read("src/app/api/staff/webinars/route.ts")).toMatch(/requireCapability\(CAPABILITY\[input\.action\]\)/);
     expect(read("src/app/api/staff/signup-chats/route.ts")).toMatch(/requireCapability\("leads\.work"\)/);
     expect(read("src/app/api/staff/diy-launch/route.ts")).toMatch(/requireCapability\("billing\.plans"\)/);
-    expect(staffRoutes.length).toBe(55);
+    // Score history (migration 0047): reading is the case's, adding and changing is scores.edit; the client switch is scores.share.
+    expect(read("src/app/api/staff/scores/route.ts")).toMatch(/requireCapability\("case\.view"\)/);
+    expect(read("src/app/api/staff/scores/route.ts")).toMatch(/requireCapability\("scores\.edit"\)/);
+    expect(read("src/app/api/staff/score-history-setting/route.ts")).toMatch(/requireCapability\("scores\.share"\)/);
+    expect(staffRoutes.length).toBe(57);
   });
 });
 
