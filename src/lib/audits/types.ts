@@ -1,6 +1,6 @@
 import type { AuditKind, AuditLocale, LeadAuditView } from "./leadAudit";
 
-// The Lead Audit's records as the console reads them (migration 0048:
+// The Lead Audit's records as the console reads them (migration 0051:
 // lead_audits, lead_audit_events). Pure types, shared by the server, the demo
 // and the screens.
 

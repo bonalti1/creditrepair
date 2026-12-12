@@ -36,6 +36,8 @@ export const SECRET_ENV: readonly string[] = [
   "N8N_WEBHOOK_SECRET",
   "HIGHLEVEL_WEBHOOK_SECRET",
   "HIGHLEVEL_API_TOKEN",
+  "DAILY_API_KEY",
+  "DEMO_VIDEO_CODE",
   "NMI_SECURITY_KEY",
   "NMI_WEBHOOK_SIGNING_KEY",
   "AUTHORIZE_NET_API_LOGIN_ID",
@@ -51,6 +53,7 @@ export const SECRET_ENV: readonly string[] = [
   "SALES_WEBHOOK_URL",
   "TEAM_WEBHOOK_URL",
   "HIGHLEVEL_INBOUND_WEBHOOK_URL",
+  "HIGHLEVEL_WHATSAPP_WEBHOOK_URL",
 ];
 
 export type LobMode = "test" | "live" | "unknown";

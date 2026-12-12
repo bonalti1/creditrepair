@@ -505,6 +505,12 @@ export const SCREEN_HELP: Record<string, ScreenHelp> = {
     steps: ["Elige el idioma de la consola.", "Elige si quieres el resumen de la mañana, por dónde y a qué hora.", "Mira cómo se ve antes de encenderlo."],
     playbooks: [],
   },
+  "/equipo/aprende": {
+    title: "Aprende",
+    what: "Tu camino de capacitación: lecciones cortas, preguntas hasta tenerlas todas bien, y práctica con prospectos de ejemplo.",
+    steps: ["Empieza por el módulo que dice «Ahora».", "Lee la lección y contesta las preguntas; las que falles vuelven al final.", "Practica con los prospectos de ejemplo hasta sacar todo bien."],
+    playbooks: [],
+  },
   "/equipo/bienvenida": {
     title: "Bienvenida",
     what: "Lo que hace cada pantalla, las reglas y un recorrido de 5 minutos por un cliente.",
@@ -794,6 +800,12 @@ const SCREEN_HELP_EN: Record<string, ScreenHelp> = {
     title: "Your profile",
     what: "Your details, your language, your morning summary and your first-day list.",
     steps: ["Pick the console's language.", "Choose whether you want the morning summary, how and at what time.", "See how it looks before turning it on."],
+    playbooks: [],
+  },
+  "/equipo/aprende": {
+    title: "Learning center",
+    what: "Your training path: short lessons, questions until you get them all right, and practice with sample leads.",
+    steps: ["Start with the module marked “Now”.", "Read the lesson and answer the questions; the ones you miss come back at the end.", "Practice with the sample leads until you get everything right."],
     playbooks: [],
   },
   "/equipo/bienvenida": {

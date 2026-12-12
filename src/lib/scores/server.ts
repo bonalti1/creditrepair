@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { scoreHistorySetting, type ScoreHistorySetting } from "./clientSetting";
 import { cleanScores, mergeScoreHistory, SCORE_BUREAUS, type BureauScores, type ManualScoreEntry, type ReportScorePoint, type ScoreHistoryPoint } from "./history";
 
-// Score history on the server (migration 0047, src/lib/scores/history.ts):
+// Score history on the server (migration 0050, src/lib/scores/history.ts):
 // the stored reports' scores, the team's dated entries, and the switch
 // «Show score history to clients».
 //

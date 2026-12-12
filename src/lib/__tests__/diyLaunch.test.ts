@@ -42,7 +42,7 @@ import { sampleReminderTexts } from "@/lib/webinars/reminders";
 import { allScriptLines, PRICE_PLACEHOLDER } from "@/lib/webinars/scripts";
 import { longSentences } from "@/lib/ux/plainLanguage";
 
-// «Offer Credalti DIY to the public» (migration 0046, docs/SERVICE-OPTIONS.md,
+// «Offer Credalti DIY to the public» (migration 0049, docs/SERVICE-OPTIONS.md,
 // «Launch: only Credalti Complete»). The owner's decision: at launch only
 // Credalti Complete is sold. With the switch OFF, nothing the public or a
 // client reads names DIY, offers a comparison, or hints at a cheaper option.
@@ -128,7 +128,7 @@ describe("the switch: Off by default, never bypasses the attorney", () => {
   it("is switched by administrators only, on the server, and recorded with who and when", () => {
     const route = readFileSync("src/app/api/staff/diy-launch/route.ts", "utf8");
     expect(route).toMatch(/requireCapability\("billing\.plans"\)/);
-    const sql = readFileSync("supabase/migrations/0046_diy_launch.sql", "utf8");
+    const sql = readFileSync("supabase/migrations/0049_diy_launch.sql", "utf8");
     expect(sql).toMatch(/enable row level security/);
     expect(sql).toMatch(/staff_role\(\) = 'admin' and changed_by = auth\.uid\(\)/);
     expect(sql).toMatch(/control_append_only/);

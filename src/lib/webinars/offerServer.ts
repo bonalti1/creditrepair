@@ -6,7 +6,7 @@ import { registrationFromRow, type Actor } from "./server";
 import { readDemoRegistrantToken, registrantSecret, verifyRegistrantToken } from "./offerToken";
 import type { Served, WebinarPlatform } from "./types";
 
-// The «Fix my credit» button on the server (migration 0045, docs/WEBINARS.md):
+// The «Fix my credit» button on the server (migration 0048, docs/WEBINARS.md):
 // the host's switch, the taps, and the registrant /live already knows. Every
 // write uses the service role: the switch after the route checked
 // webinars.view, a tap from the public short link.

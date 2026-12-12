@@ -131,7 +131,7 @@ client page, route `/api/staff/monitoring` (`action: "check"`), table
 
 ## Importing a credit report
 
-«Import Credit Report» (December 11, 2026; migration `0048_report_imports.sql`):
+«Import Credit Report» (December 11, 2026; migration `0051_report_imports.sql`):
 one modal, opened from the **Credit monitoring** card on the client's Case tab
 and from the top of the client's **Reports** tab
 (`src/components/staff/reports/`). Capability `reports.import` to import and
@@ -285,7 +285,7 @@ their role may open.
   in Meta along with the others (`docs/AUTOPILOT.md`).
 - Apply migration `0041_fulfillment.sql` (or `supabase/setup.sql`); the bucket
   `client-files` is created by it.
-- Apply migration `0048_report_imports.sql` («Import Credit Report» and the
+- Apply migration `0051_report_imports.sql` («Import Credit Report» and the
   Lead Audit). Ask IdentityIQ and SmartCredit for partner report access
   (documentation and test credentials); until then provider imports wait.
 

@@ -66,6 +66,9 @@ const webinarSchema = z
     links: z.object({ zoom: https, facebook: https, youtube: https, instagram: https, tiktok: https }).strict(),
     replayUrl: https,
     campaignId: uuid.nullable().optional(),
+    // Credalti's own room (migration 0045): one link, a door that asks for a first name and a phone.
+    liveRoom: z.boolean().optional(),
+    recordClass: z.boolean().optional(),
   })
   .strict();
 
@@ -178,6 +181,8 @@ export async function POST(req: Request) {
             links: input.links,
             replayUrl: input.replayUrl ?? null,
             campaignId: input.campaignId ?? null,
+            liveRoom: input.liveRoom ?? false,
+            recordClass: input.recordClass ?? true,
           },
           actor,
           input.id ?? null,

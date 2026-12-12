@@ -6,7 +6,7 @@ import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { requireCapability } from "@/lib/staff/access";
 
-// «Show score history to clients» (migration 0047, docs/BRAND.md «Score
+// «Show score history to clients» (migration 0050, docs/BRAND.md «Score
 // history»), for administrators only (requireCapability("scores.share")):
 //
 //   GET   the switch (on or off, who and when, the history). On with no record.

@@ -4,6 +4,7 @@ import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { clientIp, rateLimit } from "@/lib/security/rateLimit";
 import { REMINDERS_CONSENT } from "@/lib/webinars/publicCopy";
+import { TEXT_CONSENT } from "@/lib/webinars/room/door";
 import { cleanRegistration, registerBodySchema } from "@/lib/webinars/register";
 import { loadPublicWebinar, registerForWebinar } from "@/lib/webinars/server";
 import { getAdminClient } from "@/lib/supabase/admin";
@@ -34,6 +35,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: z.flattenError(parsed.error) }, { status: 400 });
   const input = parsed.data;
   if (input.remindersConsent && input.consentVersion !== REMINDERS_CONSENT.version) return NextResponse.json({ error: "The consent text changed.", code: "consent_changed" }, { status: 409 });
+  if (input.textConsent && input.textConsentVersion !== TEXT_CONSENT.version) return NextResponse.json({ error: "The consent text changed.", code: "consent_changed" }, { status: 409 });
   const clean = cleanRegistration(input);
   if (!clean.ok) return NextResponse.json({ error: "Some answers need a fix.", code: clean.problems.includes("georgia") ? "georgia" : "invalid", problems: clean.problems }, { status: 422 });
   const db = getAdminClient();

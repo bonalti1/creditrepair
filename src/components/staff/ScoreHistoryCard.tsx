@@ -23,7 +23,7 @@ import type { StaffClient } from "@/lib/staff/types";
 import { BureauKey, ScoreDateTable, ScoreHistoryChart, ScoreSummaryTable, scoreDay } from "@/components/scores/ScoreHistoryViews";
 import { Chip, DeniedNote, DemoNote, PRIMARY_BUTTON_COMPACT, QUIET_BUTTON, ROW_BUTTON, SECONDARY_BUTTON_COMPACT, SectionTitle } from "@/components/staff/ui";
 
-// A client's 3-bureau score history on their page (migration 0047,
+// A client's 3-bureau score history on their page (migration 0050,
 // src/lib/scores): the line chart, each bureau's starting score, current
 // score and change, and every date on file. Report rows are the stored
 // reports' own numbers and read-only; a teammate with «scores.edit» adds a

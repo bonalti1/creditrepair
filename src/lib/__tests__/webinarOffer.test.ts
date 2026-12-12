@@ -199,8 +199,8 @@ describe("the words: Credalti Complete only, no promise, never free", () => {
 });
 
 describe("where it lives", () => {
-  it("migration 0045 has its sentinel; the console's help mentions the switch", () => {
-    expect(MIGRATION_SENTINELS["0045_webinar_offer"]).toEqual({ table: "webinar_offer_taps" });
+  it("migration 0048 has its sentinel; the console's help mentions the switch", () => {
+    expect(MIGRATION_SENTINELS["0048_webinar_offer"]).toEqual({ table: "webinar_offer_taps" });
     expect(JSON.stringify(helpForPath("/equipo/webinars", "en"))).toMatch(/Show the offer now/);
     expect(JSON.stringify(helpForPath("/equipo/webinars", "es"))).toMatch(/Mostrar la oferta ahora/);
   });

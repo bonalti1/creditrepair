@@ -53,7 +53,7 @@ export default function NextWebinarCard({ viewer }: { viewer: Viewer | null }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <PhaseChip phase={next.phase} label={text.phase[next.phase]} />
-        <Link href={`/equipo/webinars/${w.id}/en-vivo`} className={next.phase === "live" ? GOLD_ROW_BUTTON : ROW_BUTTON} data-testid="next-webinar-console">
+        <Link href={`/equipo/webinars/${w.id}/${w.liveRoom ? "estudio" : "en-vivo"}`} className={next.phase === "live" ? GOLD_ROW_BUTTON : ROW_BUTTON} data-testid="next-webinar-console">
           {t("Consola en vivo", "Live console")}
         </Link>
       </div>

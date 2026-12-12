@@ -5,6 +5,7 @@ import { attributionIndex, attributeLead } from "../ads/attribution";
 import { adLeadFromRow, loadAdsSnapshot, shortName as adShortName } from "../ads/server";
 import { addDays, dayInZone } from "../ads/window";
 import { availabilityFromEnv } from "../autopilot/channels";
+import { highLevelReminderPayload, highLevelWhatsAppUrl, postToHighLevel, reminderChannels } from "./highlevelWhatsApp";
 import { currentOptOut } from "../autopilot/optout";
 import { recordOptChange } from "../autopilot/store";
 import type { ChannelAvailability } from "../autopilot/types";
@@ -19,6 +20,7 @@ import { siteUrl } from "../site/routes";
 import { loadStaffClients } from "../staff/load";
 import { leadFromWebinar, leadTags, liveFunnelSource, type FunnelLead, type VideoEvents } from "./live";
 import { REMINDERS_CONSENT } from "./publicCopy";
+import { consentHash, makePass, roomUrl, TEXT_CONSENT } from "./room/door";
 import type { CleanRegistration } from "./register";
 import { planReminder, type PlannedReminder } from "./reminders";
 import { TEXAS_TZ } from "./time";
@@ -91,6 +93,8 @@ export function webinarFromRow(r: Row): Webinar {
     campaignId: str(r.campaign_id),
     createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
     createdBy: String(r.created_by_name ?? ""),
+    liveRoom: r.live_room === true,
+    recordClass: r.record_class !== false,
   };
 }
 
@@ -110,10 +114,11 @@ export function registrationFromRow(r: Row): Registration {
     timeline: (["now", "months_3", "months_6", "months_12", "learning"] as const).find((t) => t === r.timeline) ?? "learning",
     question: str(r.question),
     remindersConsent: r.reminders_consent === true,
+    textConsent: r.text_consent === true,
     optedOutAt: iso(r.reminders_opted_out_at),
     attended: r.attended === true,
     attendedMinutes: r.attended_minutes === null || r.attended_minutes === undefined ? null : num(r.attended_minutes),
-    attendanceSource: r.attendance_source === "zoom_csv" || r.attendance_source === "manual" ? r.attendance_source : null,
+    attendanceSource: r.attendance_source === "zoom_csv" || r.attendance_source === "manual" || r.attendance_source === "room" ? r.attendance_source : null,
     createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
     attribution,
   };
@@ -160,6 +165,12 @@ export async function loadPublicWebinar(db: SupabaseClient, slug: string): Promi
   return row ? webinarFromRow(row) : null;
 }
 
+/** One webinar by id, for the team's class screens (any status). Service role, after the capability check. */
+export async function loadWebinarById(db: SupabaseClient, id: string): Promise<Webinar | null> {
+  const [row] = await rows(db.from("webinars").select("*").eq("id", id).limit(1), "webinars");
+  return row ? webinarFromRow(row) : null;
+}
+
 /** The registrations of these webinars, as the reader may see them (administrators and sales). */
 export async function loadRegistrations(reader: SupabaseClient, webinarIds: readonly string[]): Promise<Registration[]> {
   if (webinarIds.length === 0) return [];
@@ -190,6 +201,8 @@ export interface WebinarInput {
   links: Partial<Record<WebinarPlatform, string | null>>;
   replayUrl: string | null;
   campaignId: string | null;
+  liveRoom?: boolean;
+  recordClass?: boolean;
 }
 
 function webinarRow(input: WebinarInput): Row {
@@ -206,6 +219,8 @@ function webinarRow(input: WebinarInput): Row {
     keyword: input.keyword.toUpperCase(),
     replay_url: input.replayUrl,
     campaign_id: input.campaignId,
+    live_room: input.liveRoom ?? false,
+    record_class: input.recordClass ?? true,
   };
   for (const p of PLATFORMS) row[`${p}_url`] = input.links[p] ?? null;
   return row;
@@ -253,6 +268,8 @@ export type RegisterResult = { ok: true; already: boolean; registrationId: strin
 /** One registration per phone per webinar: a second one with the same number answers "already registered". */
 export async function registerForWebinar(db: SupabaseClient, webinar: Webinar, clean: CleanRegistration, meta: { ip: string | null; userAgent: string | null }, now: Date = new Date()): Promise<RegisterResult> {
   if (webinar.status !== "published" || Date.parse(webinar.startsAt) + webinar.durationMinutes * 60_000 <= now.getTime()) return { ok: false, code: "closed" };
+  // The text box is offered only for a class in Credalti's own room (its texts carry the room's link).
+  clean = { ...clean, textConsent: clean.textConsent && webinar.liveRoom };
   const { data, error } = await db
     .from("webinar_registrations")
     .insert({
@@ -270,8 +287,11 @@ export async function registerForWebinar(db: SupabaseClient, webinar: Webinar, c
       reminders_consent: clean.remindersConsent,
       consent_version: clean.remindersConsent ? REMINDERS_CONSENT.version : null,
       consent_text_hash: clean.remindersConsent ? remindersConsentHash(clean.locale) : null,
-      consent_ip: clean.remindersConsent ? (meta.ip?.slice(0, 64) ?? null) : null,
-      consent_user_agent: clean.remindersConsent ? (meta.userAgent?.slice(0, 300) ?? null) : null,
+      consent_ip: clean.remindersConsent || clean.textConsent ? (meta.ip?.slice(0, 64) ?? null) : null,
+      consent_user_agent: clean.remindersConsent || clean.textConsent ? (meta.userAgent?.slice(0, 300) ?? null) : null,
+      text_consent: clean.textConsent,
+      text_consent_version: clean.textConsent ? TEXT_CONSENT.version : null,
+      text_consent_hash: clean.textConsent ? consentHash(TEXT_CONSENT, clean.locale) : null,
       attribution: clean.attribution ?? {},
     })
     .select("id")
@@ -606,6 +626,12 @@ export type ReminderDeliver = (registration: Registration, message: PlannedRemin
 
 /** WhatsApp (text inside the 24-hour window, else the approved template) or email with the legal footer and its unsubscribe link. Never SMS. */
 export const deliverReminder: ReminderDeliver = async (registration, message) => {
+  const viaHighLevel = message.channel === "whatsapp" ? highLevelWhatsAppUrl() : null;
+  if (viaHighLevel) {
+    // Credalti's WhatsApp lives in HighLevel: hand it the one reminder (highlevelWhatsApp.ts).
+    const r = await postToHighLevel(viaHighLevel, highLevelReminderPayload(registration, message));
+    return r.ok ? { ok: true, providerRef: "highlevel" } : { ok: false, providerRef: null, note: `highlevel: ${r.error ?? "error"}`.slice(0, 200) };
+  }
   if (message.channel === "whatsapp") {
     const to = registration.phone.replace(/^\+/, "");
     if (message.mode === "text") {
@@ -642,7 +668,7 @@ export async function runWebinarReminders(
   deps: { deliver?: ReminderDeliver; channels?: ChannelAvailability; env?: Record<string, string | undefined> } = {},
 ): Promise<RemindersSummary> {
   const env = deps.env ?? process.env;
-  const channels = deps.channels ?? availabilityFromEnv(env);
+  const channels = deps.channels ?? reminderChannels(availabilityFromEnv(env), env);
   const deliver = deps.deliver ?? deliverReminder;
   const summary: RemindersSummary = { webinars: 0, registrations: 0, sent: 0, failed: 0, duplicates: 0 };
   const from = new Date(now.getTime() - 7 * 24 * 3_600_000).toISOString();
@@ -679,7 +705,9 @@ export async function runWebinarReminders(
       // The class page's link carries the registrant's signed token (offerToken.ts), so «Fix my credit» on the phone that opens it is prefilled.
       const secret = registrantSecret(env);
       const page = `${links.page}?lang=${reg.locale}${secret ? `&r=${registrantToken(reg.id, secret)}` : ""}`;
-      const plan = planReminder(webinar, reg, { page, signup: links.signup }, {
+      // A class in Credalti's room: the reminders carry this person's own way in (their pass, never their phone).
+      const room = webinar.liveRoom && env.UNSUBSCRIBE_SECRET ? roomUrl(origin, webinar.slug, makePass("reg", reg.id, webinar.id, env.UNSUBSCRIBE_SECRET)) : undefined;
+      const plan = planReminder(webinar, reg, { page, signup: links.signup, ...(room ? { room } : {}) }, {
         now,
         optedOut: currentOptOut(optsBy.get(reg.phone) ?? []) !== null,
         written: writtenBy.get(reg.id) ?? new Set(),

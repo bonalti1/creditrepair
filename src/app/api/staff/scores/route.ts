@@ -10,7 +10,7 @@ import { memberCanSee } from "@/lib/staff/actions";
 import { checkStaffReply } from "@/lib/staff/conversation";
 import { getServerSupabase } from "@/lib/supabase/server";
 
-// A client's score history on their page (migration 0047, src/lib/scores):
+// A client's score history on their page (migration 0050, src/lib/scores):
 //
 //   GET   ?clientId   the stored reports' scores merged with the team's dated
 //                     entries, one row per date. requireCapability("case.view").

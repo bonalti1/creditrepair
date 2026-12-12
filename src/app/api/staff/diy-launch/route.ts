@@ -7,7 +7,7 @@ import { diyGateMissing } from "@/lib/service/diyLaunch";
 import { loadDiyGate, loadDiyLaunch, setDiyLaunch } from "@/lib/service/diyLaunchServer";
 import { requireCapability } from "@/lib/staff/access";
 
-// «Offer Credalti DIY to the public» (/equipo/planes, migration 0046), for
+// «Offer Credalti DIY to the public» (/equipo/planes, migration 0049), for
 // administrators only (requireCapability("billing.plans")):
 //
 //   GET   the switch (on or off, who and when, the history) and the attorney

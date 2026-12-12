@@ -4,7 +4,7 @@ import { IMPORT_SOURCE_LABEL, IMPORT_SOURCE_LABEL_ES, type ImportProvider, type 
 import type { ImportPreview } from "./merge";
 import { BUREAU_ORDER, toRawReport } from "./merge";
 
-// «Import Credit Report» runs (migration 0048 report_imports,
+// «Import Credit Report» runs (migration 0051 report_imports,
 // docs/FULFILLMENT.md "Importing a credit report"): one row per time a
 // teammate pressed «Import now» or saved an uploaded report, with what came
 // of it. The Import History table on the client's Reports tab reads them.

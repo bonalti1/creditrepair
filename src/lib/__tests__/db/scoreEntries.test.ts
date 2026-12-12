@@ -6,7 +6,7 @@ import { loadScoreHistorySetting, saveScoreEntry, setScoreHistorySetting } from 
 import { startHarness, type Harness } from "./pg";
 import { addClient, addStaff, assign, sampleReport } from "./seed";
 
-// Migration 0047 (score history, docs/BRAND.md «Score history») against the
+// Migration 0050 (score history, docs/BRAND.md «Score history») against the
 // real migrations, with row level security: the client reads their own dated
 // entries and never writes; the team members who see the case add and change
 // them as themselves, with every earlier version kept; an entry is marked

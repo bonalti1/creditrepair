@@ -4,7 +4,7 @@ import { loadDiyLaunch, resetDiyLaunchMemo, diyOffered, setDiyLaunch } from "../
 import { startHarness, type Harness } from "./pg";
 import { addClient, addStaff } from "./seed";
 
-// Migration 0046 («Offer Credalti DIY to the public», docs/SERVICE-OPTIONS.md)
+// Migration 0049 («Offer Credalti DIY to the public», docs/SERVICE-OPTIONS.md)
 // against the real migrations, with row level security: off with no record;
 // administrators switch it (recorded with who and when, append-only); nobody
 // else can; the server reads it per request; a client cannot choose DIY while

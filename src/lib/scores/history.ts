@@ -1,4 +1,4 @@
-// Score history across the three bureaus (migration 0047, docs/BRAND.md
+// Score history across the three bureaus (migration 0050, docs/BRAND.md
 // «Score history», decided by the owner on 2026-12-11).
 //
 // Two kinds of dated points make one history:

@@ -1,7 +1,7 @@
 import type { LeadAuditView } from "./leadAudit";
 import type { AuditEvent, AuditRecord } from "./types";
 
-// lead_audits and lead_audit_events rows (migration 0048) as the console
+// lead_audits and lead_audit_events rows (migration 0051) as the console
 // reads them. Pure: the lead inbox, the staff rows and the server share it.
 
 type Row = Record<string, unknown>;

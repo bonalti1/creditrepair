@@ -1,4 +1,4 @@
-// «Show score history to clients» (migration 0047, docs/BRAND.md «Score
+// «Show score history to clients» (migration 0050, docs/BRAND.md «Score
 // history», decided by the owner on 2026-12-11).
 //
 // On (the default, so the owner sees the feature at once): the client's Home

@@ -118,7 +118,9 @@ export interface SignupChatProps {
 function TextAnswer({ label, autoComplete, type = "text", onSubmit, send, initial = "", inputMode }: { label: string; autoComplete: string; type?: string; onSubmit: (v: string) => void; send: string; initial?: string; inputMode?: "email" | "text" }) {
   const [value, setValue] = useState(initial);
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => ref.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+  }, []);
   return (
     <form
       onSubmit={(e) => {

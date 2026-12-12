@@ -37,6 +37,10 @@ export interface Webinar {
   campaignId: string | null;
   createdAt: string;
   createdBy: string;
+  /** The class runs in Credalti's own room, /webinar/<slug>/sala (migration 0045). One link; the door asks for a first name and a phone. */
+  liveRoom: boolean;
+  /** Record the class (migration 0046). On by default; the host can switch it, also during the class. */
+  recordClass: boolean;
 }
 
 export const GOALS = ["home", "car", "understand", "learning"] as const;
@@ -64,10 +68,12 @@ export interface Registration {
   question: string | null;
   /** They ticked the box: reminders by WhatsApp or email. Never pre-ticked. */
   remindersConsent: boolean;
+  /** The SEPARATE, unticked text box (migration 0045): text reminders about this class only. */
+  textConsent: boolean;
   optedOutAt: string | null;
   attended: boolean;
   attendedMinutes: number | null;
-  attendanceSource: "zoom_csv" | "manual" | null;
+  attendanceSource: "zoom_csv" | "manual" | "room" | null;
   createdAt: string;
   /** Marketing tags only (src/lib/ads/capture.ts): utm_*, ad id, "fbclid: true". */
   attribution: Record<string, unknown> | null;

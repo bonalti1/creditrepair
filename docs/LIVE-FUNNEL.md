@@ -346,7 +346,7 @@ queue's stage line and the Webinars live console move with it.
 ## The Lead Audit
 
 A one-click, printable credit audit for the person (December 11, 2026; the
-"Simple Audit" Credit Repair Cloud offers; migration `0048_report_imports.sql`).
+"Simple Audit" Credit Repair Cloud offers; migration `0051_report_imports.sql`).
 On a review in `/equipo/revisiones`, under the personal video, and on a
 client's Reports tab (`docs/FULFILLMENT.md`, "Importing a credit report").
 
@@ -444,7 +444,7 @@ must keep `'live'`.
   and the funnel's copy goes as soon as it is imported.
 - «Delete now (if they ask)» on the review deletes it at once.
 - Upload tokens expire after 24 hours. Video and Lead Audit links after 14 days.
-- A lead's Lead Audits are deleted with their review (migration 0048).
+- A lead's Lead Audits are deleted with their review (migration 0051).
 
 ## Security and privacy
 

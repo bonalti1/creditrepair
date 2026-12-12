@@ -20,7 +20,7 @@ import {
 import { scoreEntryFromRow, scoresOfRaw } from "../scores/server";
 import { ROLE_PERMISSIONS, can } from "../staff/permissions";
 
-// Score history (migration 0047, docs/BRAND.md «Score history»): merging the
+// Score history (migration 0050, docs/BRAND.md «Score history»): merging the
 // stored reports' scores with the team's dated entries, the per-bureau
 // summary, the neutral change, the demo's history and the client switch.
 

@@ -1,5 +1,8 @@
 # Webinars and the campaign scorecard
 
+> Plan for Credalti's own live video classes (stage, Q&A, next-step card, text reminders on request):
+> `docs/WEBINAR-PLAN.md`. Draft for the owner's approval; nothing in it is built yet.
+
 «Webinars» (`/equipo/webinars`, section 2 «Marketing», after Ads and before
 SEO) runs the live classes end to end, and, for the owner, answers the two
 questions the go-to-market is for: **what does a client really cost (CAC)**
@@ -178,7 +181,7 @@ recibir estos mensajes, responde BAJA."
 
 | Name | Params | English | Spanish |
 | --- | --- | --- | --- |
-| `credalti_webinar_semana` | name, class, date, link | Hi {{1}}, a reminder of your live class with Credalti: “{{2}}”, on {{3}}. It runs about 45 minutes and you can bring your questions. Your link: {{4}} | Hola {{1}}, te recordamos tu clase en vivo con Credalti: «{{2}}», el {{3}}. Dura unos 45 minutos y puedes traer tus preguntas. Tu enlace: {{4}} |
+| `credalti_webinar_semana` | name, class, date, link | Hi {{1}}, a reminder of your live class with Credalti: “{{2}}”, on {{3}}. You can bring your questions. Your link: {{4}} | Hola {{1}}, te recordamos tu clase en vivo con Credalti: «{{2}}», el {{3}}. Puedes traer tus preguntas. Tu enlace: {{4}} |
 | `credalti_webinar_manana` | name, class, time, link | Hi {{1}}, your live class “{{2}}” is tomorrow at {{3}}. Your link: {{4}} | Hola {{1}}, mañana es tu clase en vivo «{{2}}», a las {{3}}. Tu enlace: {{4}} |
 | `credalti_webinar_una_hora` | name, class, time, link | Hi {{1}}, your live class “{{2}}” starts in one hour, at {{3}}. Your link: {{4}} | Hola {{1}}, tu clase en vivo «{{2}}» empieza en una hora, a las {{3}}. Tu enlace: {{4}} |
 | `credalti_webinar_en_vivo` | name, class, link | Hi {{1}}, we're live now: “{{2}}”. Join here: {{3}} | Hola {{1}}, ya estamos en vivo: «{{2}}». Entra aquí: {{3}} |

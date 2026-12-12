@@ -20,7 +20,7 @@ type Row = Record<string, unknown>;
 export interface ScorePoint {
   date: string;
   scores: Partial<Record<Bureau, number>>;
-  /** "report": a stored report's scores. "manual": a dated entry the team typed (migration 0047). Absent: report. */
+  /** "report": a stored report's scores. "manual": a dated entry the team typed (migration 0050). Absent: report. */
   source?: "report" | "manual";
 }
 
@@ -29,7 +29,7 @@ export interface ClientReportPayload {
   report: NormalizedReport | null;
   /**
    * Scores per report (at most the last 12) merged with the team's dated
-   * entries (migration 0047), one per date, oldest first.
+   * entries (migration 0050), one per date, oldest first.
    */
   scoreHistory: ScorePoint[];
   /**

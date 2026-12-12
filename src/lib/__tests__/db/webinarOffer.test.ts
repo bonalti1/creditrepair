@@ -6,7 +6,7 @@ import { registrantToken } from "../../webinars/offerToken";
 import { startHarness, type Harness } from "./pg";
 import { addClient, addStaff } from "./seed";
 
-// Migration 0045 («Fix my credit», docs/WEBINARS.md) against the real
+// Migration 0048 («Fix my credit», docs/WEBINARS.md) against the real
 // migrations, with row level security: the host's switch (recorded each time,
 // append-only), the taps (once per browser per webinar, no personal data),
 // the public short link /webinar/<slug>/empezar (counts, remembers the

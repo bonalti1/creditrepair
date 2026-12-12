@@ -121,7 +121,7 @@ export interface LeadThread {
   autoMessages: LeadAutoMessage[];
   /** Messages read from HighLevel's Conversations API, when that provider is on. */
   external?: { provider: "highlevel"; ok: boolean; note?: string } | null;
-  /** The Lead Audit's timeline (migration 0048): generated, sent, opened. No credit data. */
+  /** The Lead Audit's timeline (migration 0051): generated, sent, opened. No credit data. */
   auditEvents?: import("../audits/types").AuditEvent[];
 }
 

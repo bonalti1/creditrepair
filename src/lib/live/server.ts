@@ -400,7 +400,7 @@ export async function readReview(db: SupabaseClient, reviewId: string, now: Date
     if (envelope.simulated) simulated = true;
   }
   // The per-bureau scores, kept apart from the reading (which drops them) only for the Lead Audit's
-  // plain snapshot (migration 0048): each bureau's from the newest file that has one.
+  // plain snapshot (migration 0051): each bureau's from the newest file that has one.
   const scores: Record<string, number> = {};
   for (const raw of [...raws].sort((a, b) => a.pulledAt.localeCompare(b.pulledAt))) {
     for (const [bureau, section] of Object.entries(raw.bureaus)) if (section && typeof section.score === "number") scores[bureau] = section.score;
@@ -765,7 +765,7 @@ export async function purgeReview(db: SupabaseClient, reviewId: string, now: Dat
   const { data: review } = await db.from("live_reviews").update({ raw: null, overview: null, scores: null, problems: [], deleted_at: at, ...(status === "deleted" ? { status: "deleted" } : {}) }).eq("id", reviewId).select("lead_id").single();
   if (review) {
     await db.from("live_leads").update({ report_deleted_at: at }).eq("lead_id", (review as Row).lead_id);
-    // The Lead Audits made from it go too (migration 0048): content and link deleted, the bare record kept.
+    // The Lead Audits made from it go too (migration 0051): content and link deleted, the bare record kept.
     // Imported: the case has the report now, and a client's own audit is made from the case.
     await db.from("lead_audits").update({ snapshot: null, token_hash: null, deleted_at: at }).eq("review_id", reviewId).is("deleted_at", null);
   }

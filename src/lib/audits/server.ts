@@ -22,7 +22,7 @@ import { auditEventFromRow, auditFromRow } from "./rows";
 import { maskEmail, type AuditEvent, type AuditEventKind, type AuditRecord, type AuditSendChannel, type AuditSendOptions, type AuditSendResult } from "./types";
 import { leadUnsubscribeUrl, verifyLeadUnsubscribe } from "./unsubscribe";
 
-// The Lead Audit on the server (migration 0048, docs/LIVE-FUNNEL.md "The Lead
+// The Lead Audit on the server (migration 0051, docs/LIVE-FUNNEL.md "The Lead
 // Audit"). Reads that decide who may see an audit go through the member's own
 // connection (the read policies: a lead's audit, administrators and
 // specialists; a client's, whoever sees the case); every write goes through

@@ -244,7 +244,7 @@ export function clientActivity(client: StaffClient, members: TeamMember[], local
     }
   }
 
-  // The Lead Audit (migration 0048): generated, sent by email, the WhatsApp message copied, opened.
+  // The Lead Audit (migration 0051): generated, sent by email, the WhatsApp message copied, opened.
   for (const event of client.auditEvents ?? []) {
     const by = event.kind === "opened" ? CLIENT_ACTOR : actorHandle(members, event.by);
     const lang = L(event.locale === "es" ? "en español" : "en inglés", event.locale === "es" ? "in Spanish" : "in English");

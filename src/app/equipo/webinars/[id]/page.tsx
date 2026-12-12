@@ -101,10 +101,17 @@ export default function WebinarDetailPage() {
       )}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <Link href={`/equipo/webinars/${w.id}/en-vivo`} className={`${GOLD_ROW_BUTTON} gap-1.5`} data-testid="detail-live">
-          <Icon name="play" size={15} />
-          {t("Consola en vivo", "Live console")}
-        </Link>
+        {w.liveRoom ? (
+          <Link href={`/equipo/webinars/${w.id}/estudio`} className={`${GOLD_ROW_BUTTON} gap-1.5`} data-testid="detail-studio">
+            <Icon name="play" size={15} />
+            {t("Estudio de la clase", "Class studio")}
+          </Link>
+        ) : (
+          <Link href={`/equipo/webinars/${w.id}/en-vivo`} className={`${GOLD_ROW_BUTTON} gap-1.5`} data-testid="detail-live">
+            <Icon name="play" size={15} />
+            {t("Consola en vivo", "Live console")}
+          </Link>
+        )}
         <Link href={`/equipo/webinars/${w.id}/guion`} className={ROW_BUTTON}>{t("Guion y orden del show", "Script & run of show")}</Link>
         {w.status !== "draft" && (
           <a href={`/webinar/${w.slug}`} target="_blank" rel="noopener noreferrer" className={ROW_BUTTON}>

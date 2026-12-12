@@ -5,7 +5,7 @@ import type { LeadFunnel } from "./stages";
 // inbox loads nothing else. Nobody here exists.
 //
 // Rosa and the 210 number typed the keyword during the demo's live class
-// ("Credit questions, live", campaign tag webinar-test-1: webinars/demo.ts),
+// ("Credit repair, explained live", campaign tag webinar-test-1: webinars/demo.ts),
 // so the Webinars live console and the campaign scorecard count them too.
 
 const MIN = 60_000;

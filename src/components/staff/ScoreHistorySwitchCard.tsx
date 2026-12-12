@@ -12,7 +12,7 @@ import {
 import { useStaffLocale } from "@/lib/staff/i18n/StaffLocale";
 import { Chip, DemoNote, ROW_BUTTON, SECONDARY_BUTTON } from "@/components/staff/ui";
 
-// «Show score history to clients» (administrators; migration 0047,
+// «Show score history to clients» (administrators; migration 0050,
 // src/lib/scores/clientSetting.ts, docs/BRAND.md «Score history»). On by
 // default since the owner asked for the feature on 2026-12-11. Off: the
 // client's Home shows only each bureau's current number. Who changed it and

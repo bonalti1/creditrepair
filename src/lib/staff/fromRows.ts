@@ -148,12 +148,12 @@ export interface StaffRows {
   serviceOptions?: Row[];
   /** mail_requests: DIY "Mail them for me". */
   mailRequests?: Row[];
-  // The Lead Audit (migration 0048). Absent or empty on a database without it.
+  // The Lead Audit (migration 0051). Absent or empty on a database without it.
   /** lead_audit_events of clients (the timeline facts; no credit data). */
   auditEvents?: Row[];
 }
 
-/** The client's Lead Audit timeline (migration 0048), oldest first. */
+/** The client's Lead Audit timeline (migration 0051), oldest first. */
 function auditEventFields(id: string, rows: Row[] | undefined): Pick<StaffClient, "auditEvents"> {
   const mine = (rows ?? []).filter((r) => String(r.user_id) === id);
   if (mine.length === 0) return {};

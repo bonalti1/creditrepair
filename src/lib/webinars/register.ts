@@ -21,11 +21,15 @@ export const registerBodySchema = z
     email: z.string().max(254).nullable().optional(),
     state: z.string().max(2),
     locale: z.enum(["en", "es"]),
-    goal: z.enum(GOALS),
-    timeline: z.enum(TIMELINES),
+    // Optional since the form was redrawn as mockup 1 (it no longer asks); "learning" when not given.
+    goal: z.enum(GOALS).optional(),
+    timeline: z.enum(TIMELINES).optional(),
     question: z.string().max(500).nullable().optional(),
     remindersConsent: z.boolean(),
     consentVersion: z.string().max(40),
+    // The SEPARATE, unticked text box of a live-room class (room/door.ts TEXT_CONSENT), with the version of its words.
+    textConsent: z.boolean().optional(),
+    textConsentVersion: z.string().max(40).optional(),
     // An ad link's marketing tags (src/lib/ads/capture.ts), checked again by sanitizeAttribution.
     attribution: z.unknown().optional(),
   })
@@ -47,6 +51,7 @@ export interface CleanRegistration {
   timeline: RegistrantTimeline;
   question: string | null;
   remindersConsent: boolean;
+  textConsent: boolean;
   attribution: ReturnType<typeof sanitizeAttribution>;
 }
 
@@ -87,10 +92,11 @@ export function cleanRegistration(body: RegisterBody): { ok: true; value: CleanR
       state,
       served: served as Served,
       locale: body.locale,
-      goal: body.goal,
-      timeline: body.timeline,
+      goal: body.goal ?? "learning",
+      timeline: body.timeline ?? "learning",
       question,
       remindersConsent: body.remindersConsent,
+      textConsent: body.textConsent === true,
       attribution: sanitizeAttribution(body.attribution),
     },
   };

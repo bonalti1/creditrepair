@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Link from "next/link";
-import Icon from "@/components/Icon";
-import { AltiWaveLoop, CharacterAvatar } from "@/components/Character";
 import SiteShell from "@/components/site/SiteShell";
-import { Container, Eyebrow } from "@/components/site/ui";
+import { Container } from "@/components/site/ui";
 import WebinarOffer from "@/components/site/WebinarOffer";
 import WebinarRegistration from "@/components/site/WebinarRegistration";
+import HostDuo from "@/components/site/HostDuo";
 import { stateLaw } from "@/lib/compliance/states";
+import { PAGE_COPY } from "@/lib/webinars/pageCopy";
 import { BRAND } from "@/lib/brand";
 import { requestLocale } from "@/lib/i18n/server";
 import { siteUrl } from "@/lib/site/routes";
@@ -17,7 +17,7 @@ import { PLATFORM_NAMES, WEBINAR_PUBLIC_COPY } from "@/lib/webinars/publicCopy";
 import { offerFor, offerPhase, platformParam, REGISTRANT_COOKIE, startPath } from "@/lib/webinars/offer";
 import { loadOfferState, resolveRegistrant } from "@/lib/webinars/offerServer";
 import { loadPublicWebinar } from "@/lib/webinars/server";
-import { phaseOf, webinarWhen } from "@/lib/webinars/time";
+import { endsAt, phaseOf, webinarDay, webinarTime } from "@/lib/webinars/time";
 import { PLATFORMS, type Webinar } from "@/lib/webinars/types";
 
 // A webinar's public registration page (docs/WEBINARS.md, «Before»). Phone
@@ -80,9 +80,15 @@ export default async function WebinarPage({ params, searchParams }: { params: Pr
   }
 
   const phase = phaseOf(webinar, new Date());
+  const p = PAGE_COPY[locale];
   const title = (locale === "es" ? webinar.title.es : webinar.title.en) || webinar.title.en;
-  const platforms = PLATFORMS.filter((p) => webinar.links[p]);
-  const signup = `/registro?utm_source=webinar&utm_medium=page&utm_campaign=${encodeURIComponent(webinar.campaignTag ?? webinar.slug)}`;
+  const platforms = PLATFORMS.filter((x) => webinar.links[x]);
+  const hostFirst = webinar.host.trim().split(/\s+/)[0] ?? webinar.host;
+  const withItzel = hostFirst.toLowerCase() === "itzel";
+  const lines: Array<readonly [string, string]> = withItzel ? p.talk(hostFirst).map((l) => [l[0]!, l[1]!] as const) : [[p.talkAlone[0], p.talkAlone[1]]];
+  const pageLink = `${siteUrl()}/webinar/${webinar.slug}`;
+  const seg = (on: boolean) => `flex min-h-[34px] items-center rounded-full px-3.5 py-[7px] text-[13px] font-semibold no-underline ${on ? "bg-white text-[#12213A]" : "text-[#C3CDDB]"}`;
+  const open = phase === "upcoming" || phase === "live";
 
   // «Fix my credit»: live and under the replay.
   const offerAt = offerPhase(phase);
@@ -112,120 +118,156 @@ export default async function WebinarPage({ params, searchParams }: { params: Pr
     );
 
   return (
-    <SiteShell>
-      <main data-testid="webinar-public">
-        <section className="relative overflow-hidden bg-blue-900 text-white">
-          <Container className="grid grid-cols-[minmax(0,1fr)] items-end gap-6 pt-10 sm:pt-14 lg:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="pb-10 sm:pb-14">
-              <Eyebrow onNavy>{c.eyebrow}</Eyebrow>
-              <h1 className="mt-2 font-display text-[32px] font-bold leading-[1.1] sm:text-[46px]">{title}</h1>
-              <p className="mt-3 inline-flex rounded-full bg-amber-400 px-4 py-1.5 text-[15px] font-semibold text-blue-900" data-testid="webinar-badge">
-                {c.badge(webinar.durationMinutes)}
+    <main data-testid="webinar-public" className="min-h-screen bg-[#F5F6F8] text-[#12213A]">
+      <section className="relative flex flex-col overflow-hidden text-white lg:min-h-[860px]" style={{ background: "radial-gradient(900px 600px at 78% 45%,#2E3C52 0%,#12213A 62%)" }}>
+        <nav className="flex items-center gap-3 px-5 py-[22px] sm:gap-5 lg:px-14">
+          <Link href="/" aria-label={BRAND.name}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/logo/credalti-logo-white.svg" alt={BRAND.name} className="h-[26px] w-auto lg:h-[30px]" />
+          </Link>
+          <div role="group" aria-label={locale === "es" ? "Idioma" : "Language"} className="ml-auto flex rounded-full border border-white/[0.14] bg-white/[0.08] p-1">
+            <a href={`/webinar/${webinar.slug}?lang=en`} className={seg(locale === "en")} aria-current={locale === "en" ? "true" : undefined}>
+              EN
+            </a>
+            <a href={`/webinar/${webinar.slug}?lang=es`} className={seg(locale === "es")} aria-current={locale === "es" ? "true" : undefined}>
+              ES
+            </a>
+          </div>
+          {open && (
+            <a href="#form" className="hidden rounded-full bg-[#EFB537] px-5 py-[11px] text-[14px] font-semibold text-[#12213A] no-underline sm:inline-flex">
+              {p.seat}
+            </a>
+          )}
+        </nav>
+        <div className="flex flex-1 flex-col items-center gap-6 px-5 pb-10 lg:flex-row lg:px-14">
+          <div className="room-rise flex min-w-0 flex-1 flex-col gap-[22px]">
+            <span className="flex items-center gap-2.5 text-[12px] font-semibold tracking-[0.16em] text-[#C3CDDB]" data-testid="webinar-badge">
+              <span className="room-dot h-[9px] w-[9px] shrink-0 rounded-full bg-[#EFB537]" />
+              {p.kicker(webinar.durationMinutes)}
+            </span>
+            <h1 className="m-0 font-display text-[38px] font-bold leading-[1.04] tracking-[-0.025em] [text-wrap:balance] sm:text-[48px] lg:text-[58px]">{title}</h1>
+            <p className="m-0 max-w-[460px] text-[18px] leading-normal text-[#C3CDDB] lg:text-[20px]">{p.sub}</p>
+            <div className="flex flex-wrap gap-2.5">
+              {[webinarDay(webinar.startsAt, locale), `${webinarTime(webinar.startsAt, locale)} ${p.texasTime}`, p.languages[webinar.language]].map((chip) => (
+                <span key={chip} className="rounded-full border border-white/[0.14] bg-white/[0.08] px-4 py-[9px] text-[14px] font-medium">
+                  {chip}
+                </span>
+              ))}
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-3">
+              {open && (
+                <a href="#form" className="rounded-full bg-[#EFB537] px-[30px] py-4 text-[16px] font-semibold text-[#12213A] no-underline">
+                  {p.seat}
+                </a>
+              )}
+              <a href="#learn" className="rounded-full border border-white/20 bg-white/[0.08] px-[26px] py-4 text-[16px] font-semibold text-white no-underline">
+                {p.what}
+              </a>
+            </div>
+            <p className="m-0 max-w-[500px] text-[13px] leading-normal text-[#9AA9BE]">{p.fine}</p>
+          </div>
+          <HostDuo
+            lines={lines}
+            withItzel={withItzel}
+            itzelAlt={locale === "es" ? "Itzel, del equipo de Credalti, con un sobre dorado" : "Itzel, Credalti team, holding a gold envelope"}
+            altiTag={`Alti · ${p.ai2}`}
+            hostTag={p.hostTag(hostFirst)}
+            nextLabel={p.nextLine}
+          />
+        </div>
+      </section>
+
+      {(phase === "live" || phase === "ended" || phase === "cancelled") && (
+        <section className="border-b border-[#DFE5EE] bg-white px-5 py-8 lg:px-14" aria-live="polite">
+          {phase === "live" && webinar.liveRoom && (
+            <div data-testid="webinar-live-room" className="flex flex-wrap items-center gap-4">
+              <p className="m-0 flex items-center gap-2 font-display text-[22px] font-bold text-[#B3262B]">
+                <span className="room-ldot h-3 w-3 rounded-full bg-[#E5484D]" aria-hidden="true" />
+                {c.liveNow}
               </p>
-              <dl className="mt-5 space-y-2 text-[16px] text-blue-100">
-                <div className="flex gap-2">
-                  <dt className="sr-only">{c.when}</dt>
-                  <span data-on-navy className="mt-0.5 shrink-0 text-amber-300"><Icon name="clock" size={20} /></span>
-                  <dd>{webinarWhen(webinar.startsAt, locale)}</dd>
-                </div>
-                <div className="flex gap-2">
-                  <dt className="sr-only">{c.languagePick}</dt>
-                  <span data-on-navy className="mt-0.5 shrink-0 text-amber-300"><Icon name="globe" size={20} /></span>
-                  <dd>
-                    {c.language[webinar.language]} · {c.hostedBy(webinar.host)}
-                  </dd>
-                </div>
-                {platforms.length > 0 && (
-                  <div className="flex gap-2">
-                    <dt className="sr-only">{c.where}</dt>
-                    <span data-on-navy className="mt-0.5 shrink-0 text-amber-300"><Icon name="video" size={20} /></span>
-                    <dd>{platforms.map((p) => PLATFORM_NAMES[p]).join(" · ")}</dd>
-                  </div>
-                )}
-              </dl>
-              <div className="mt-6 flex max-w-lg items-start gap-3" data-testid="webinar-alti">
-                <CharacterAvatar character="assistant" size={40} tone="ivory" decorative className="sm:hidden" />
-                <div className="rounded-[18px] rounded-tl-[6px] bg-white/10 px-4 py-3">
-                  <p data-on-navy className="text-[12px] font-semibold uppercase tracking-[0.06em] text-amber-300">
-                    {c.alti}
-                  </p>
-                  <p className="mt-0.5 text-[15.5px] leading-snug text-white">{c.altiHello}</p>
-                </div>
-              </div>
+              <Link href={`/webinar/${webinar.slug}/sala`} className="inline-flex min-h-12 items-center rounded-full bg-[#EFB537] px-6 text-[16px] font-semibold text-[#12213A] no-underline">
+                {p.openRoom}
+              </Link>
             </div>
-            <AltiWaveLoop height={300} heightClassName="h-56 lg:h-80" decorative priority className="mx-auto hidden self-end sm:block" />
-          </Container>
-        </section>
-
-        {(phase === "live" || phase === "ended" || phase === "cancelled") && (
-          <section className="border-b border-slate-200 bg-white py-8" aria-live="polite">
-            <Container narrow>
-              {phase === "live" && (
-                <div data-testid="webinar-live">
-                  <p className="flex items-center gap-2 font-display text-[22px] font-bold text-red-700">
-                    <span className="h-3 w-3 animate-pulse rounded-full bg-red-600 motion-reduce:animate-none" aria-hidden="true" />
-                    {c.liveNow}
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {platforms.map((p) => (
-                      <a key={p} href={webinar.links[p]} target="_blank" rel="noopener noreferrer" className="pressable inline-flex h-12 items-center rounded-full bg-amber-400 px-6 text-[16px] font-semibold text-blue-900 hover:bg-amber-500">
-                        {c.join(PLATFORM_NAMES[p])}
-                      </a>
-                    ))}
-                  </div>
-                  {offerBlock}
-                </div>
-              )}
-              {phase === "ended" && (
-                <div data-testid="webinar-ended">
-                {webinar.replayUrl ? (
-                  <a href={webinar.replayUrl} target="_blank" rel="noopener noreferrer" className="pressable inline-flex h-12 items-center rounded-full bg-amber-400 px-6 text-[16px] font-semibold text-blue-900 hover:bg-amber-500" data-testid="webinar-replay">
-                    {c.replay}
-                  </a>
-                ) : (
-                  <p className="text-[16px] text-slate-700">{c.replaySoon}</p>
-                )}
-                {offerBlock}
-                </div>
-              )}
-              {phase === "cancelled" && <p className="text-[16px] text-slate-700">{c.cancelled}</p>}
-            </Container>
-          </section>
-        )}
-
-        <section className="py-10 sm:py-14">
-          <Container className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-            <div>
-              <h2 className="font-display text-[24px] font-bold text-blue-900">{c.whatYouLearn}</h2>
-              <ul className="mt-4 space-y-3">
-                {c.learn.map((line) => (
-                  <li key={line} className="flex gap-3 text-[16.5px] leading-snug text-slate-700">
-                    <Icon name="check" size={20} className="mt-0.5 shrink-0 text-blue-700" strokeWidth={2.25} />
-                    {line}
-                  </li>
-                ))}
-              </ul>
-              {webinar.topic && <p className="mt-4 text-[15px] text-slate-600">{webinar.topic}</p>}
-              <p className="mt-5 rounded-2xl bg-slate-100 px-4 py-3 text-[14.5px] leading-snug text-slate-700">{c.noPromise}</p>
-              <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-5">
-                <p className="text-[15.5px] text-slate-700">{c.startReview}</p>
-                <Link href={signup} className="pressable mt-3 inline-flex h-12 items-center gap-1.5 rounded-full bg-blue-50 px-5 text-[16px] font-semibold text-blue-700">
-                  {c.startReviewCta}
-                  <Icon name="chevron" size={16} />
-                </Link>
-              </div>
+          )}
+          {phase === "live" && !webinar.liveRoom && (
+            <div data-testid="webinar-live" className="flex flex-wrap items-center gap-3">
+              <p className="m-0 flex items-center gap-2 font-display text-[22px] font-bold text-[#B3262B]">
+                <span className="room-ldot h-3 w-3 rounded-full bg-[#E5484D]" aria-hidden="true" />
+                {c.liveNow}
+              </p>
+              {platforms.map((x) => (
+                <a key={x} href={webinar.links[x]} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center rounded-full bg-[#EFB537] px-6 text-[16px] font-semibold text-[#12213A] no-underline">
+                  {c.join(PLATFORM_NAMES[x])}
+                </a>
+              ))}
             </div>
-            {/* Phone first: the form comes right under the hero on a phone, beside what we cover on a laptop. */}
-            <div className="order-first lg:order-none">
-              {phase === "upcoming" || phase === "live" ? (
-                <WebinarRegistration slug={webinar.slug} locale={locale} when={webinarWhen(webinar.startsAt, locale)} durationMinutes={webinar.durationMinutes} demo={demo} />
+          )}
+          {phase === "ended" && (
+            <div data-testid="webinar-ended">
+              {webinar.replayUrl ? (
+                <a href={webinar.replayUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center rounded-full bg-[#EFB537] px-6 text-[16px] font-semibold text-[#12213A] no-underline" data-testid="webinar-replay">
+                  {c.replay}
+                </a>
               ) : (
-                <p className="rounded-3xl border border-slate-200 bg-white p-6 text-[16px] text-slate-700">{phase === "cancelled" ? c.cancelled : c.ended}</p>
+                <p className="m-0 text-[16px] text-[#3A4A63]">{c.replaySoon}</p>
               )}
             </div>
-          </Container>
+          )}
+          {/* «Fix my credit» (docs/WEBINARS.md): live, whether the class is in Credalti's room or on a platform, and under the replay. */}
+          {(phase === "live" || phase === "ended") && offerBlock}
+          {phase === "cancelled" && <p className="m-0 text-[16px] text-[#3A4A63]">{c.cancelled}</p>}
         </section>
-      </main>
-    </SiteShell>
+      )}
+
+      <section id="form" className="flex flex-col gap-12 px-5 pb-14 pt-14 lg:flex-row lg:px-14 lg:pt-[72px]">
+        <div id="learn" className="flex min-w-0 flex-1 flex-col gap-2.5">
+          <span className="text-[12px] font-semibold tracking-[0.16em] text-[#4D5F7A]">{p.learnK}</span>
+          <h2 className="m-0 mb-3.5 font-display text-[32px] font-bold leading-[1.1] tracking-[-0.02em] lg:text-[40px]">{p.what}</h2>
+          {p.learn.map((l) => (
+            <div key={l.n} className="flex gap-5 border-t border-[#DFE5EE] py-[18px]">
+              <span className="w-7 font-display text-[15px] font-semibold tabular-nums text-[#8A5C08]">{l.n}</span>
+              <span className="text-[16px] leading-normal">
+                <strong>{l.h}</strong>
+                <br />
+                <span className="text-[#4D5F7A]">{l.p}</span>
+              </span>
+            </div>
+          ))}
+          {webinar.topic && <p className="m-0 mt-2 text-[15px] text-[#4D5F7A]">{webinar.topic}</p>}
+        </div>
+        {open ? (
+          <WebinarRegistration
+            slug={webinar.slug}
+            locale={locale}
+            demo={demo}
+            liveRoom={webinar.liveRoom}
+            calendar={{
+              title,
+              startsAt: webinar.startsAt,
+              endsAt: endsAt(webinar),
+              link: webinar.liveRoom ? `${pageLink}/sala` : pageLink,
+              ics: `/webinar/${webinar.slug}/sala/calendario?lang=${locale}`,
+            }}
+          />
+        ) : (
+          <p className="m-0 w-full rounded-[28px] bg-white p-8 text-[16px] text-[#3A4A63] lg:w-[480px]">{phase === "cancelled" ? c.cancelled : c.ended}</p>
+        )}
+      </section>
+
+      <footer className="flex flex-wrap items-center gap-4 border-t border-[#DFE5EE] px-5 py-5 text-[13px] text-[#4D5F7A] lg:px-14">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/brand/logo/credalti-logo-navy.svg" alt={BRAND.name} className="h-5 w-auto" />
+        <span>{p.foot}</span>
+        <span className="ml-auto flex gap-4">
+          <Link href="/privacidad" className="text-[#4D5F7A] underline underline-offset-2">
+            {locale === "es" ? "Privacidad" : "Privacy"}
+          </Link>
+          <Link href="/terminos" className="text-[#4D5F7A] underline underline-offset-2">
+            {locale === "es" ? "Términos" : "Terms"}
+          </Link>
+        </span>
+      </footer>
+    </main>
   );
 }

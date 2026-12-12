@@ -163,7 +163,7 @@ export async function loadLaunchFacts(db: SupabaseClient | null, now: Date, env:
     const t: Tick = { done: r.done === true, byName: String(r.by_name ?? ""), at: iso(r.created_at) ?? facts.now, note: (r.note as string | null) ?? null };
     facts.ticks[item] = t;
   }
-  // «Offer Credalti DIY to the public» (migration 0046): off when it cannot be read.
+  // «Offer Credalti DIY to the public» (migration 0049): off when it cannot be read.
   try {
     const [state, gate] = await Promise.all([loadDiyLaunch(db), loadDiyGate(db, env)]);
     facts.diy = { offered: state.offered, planApproved: gate.planApproved };

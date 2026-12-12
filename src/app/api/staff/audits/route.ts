@@ -10,7 +10,7 @@ import type { Capability } from "@/lib/staff/permissions";
 import { isDemoMode } from "@/lib/supabase/config";
 import { getServerSupabase } from "@/lib/supabase/server";
 
-// The Lead Audit (docs/LIVE-FUNNEL.md "The Lead Audit", migration 0048).
+// The Lead Audit (docs/LIVE-FUNNEL.md "The Lead Audit", migration 0051).
 //
 // A lead's audit (from their /live review): reviews.video, administrators and
 // specialists, like the review itself. A client's audit: reports.import to

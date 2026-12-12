@@ -6,7 +6,7 @@ import { getAdminClient } from "../supabase/admin";
 import { isDemoMode } from "../supabase/config";
 import { DIY_DEMO_COOKIE, DIY_LAUNCH_OFF, diyAgreementApproved, diyLaunchState, parseDemoDiyCookie, type DiyGate, type DiyLaunchState } from "./diyLaunch";
 
-// «Offer Credalti DIY to the public» on the server (migration 0046,
+// «Offer Credalti DIY to the public» on the server (migration 0049,
 // src/lib/service/diyLaunch.ts). Read at request time, so turning it on or off
 // on /equipo/planes changes every page at once, with no rebuild:
 //

@@ -280,7 +280,7 @@ decision above): the client's Home also shows **"Your score history" / "Tu
 historial de puntajes"**, the Equifax, Experian and TransUnion scores over
 time, with each bureau's starting score, current score and change, matching
 what Credit Repair Cloud offers. The team sees the same on each client's page
-and can add or correct a dated entry. Migration 0047, `src/lib/scores/`.
+and can add or correct a dated entry. Migration 0050, `src/lib/scores/`.
 
 Safeguards, all required:
 

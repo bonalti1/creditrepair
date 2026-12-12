@@ -7,7 +7,7 @@ import type { StaffMember } from "../staff/access";
 import { importStaffReport, memberCanSee } from "../staff/actions";
 import type { ImportRun, ImportRunStatus } from "./importRuns";
 
-// «Import Credit Report» on the server (migration 0048 report_imports,
+// «Import Credit Report» on the server (migration 0051 report_imports,
 // docs/FULFILLMENT.md "Importing a credit report"). The route checked the
 // member's capability (reports.import); the client must be one whose case
 // they see (staff_can_see_case, through their own connection). Every run is

@@ -75,6 +75,7 @@ const PAGE_TERMS: Record<string, string> = {
   accounting: "contabilidad accounting books libros gastos expenses profit ganancia reconciliation conciliacion taxes impuestos 1099 quickbooks",
   profile: "perfil profile language idioma resumen summary",
   welcome: "bienvenida welcome tour guia",
+  learn: "aprende learn learning aprendizaje capacitacion training quiz preguntas practica practice ventas sales whatsapp",
 };
 
 interface ActionDef {

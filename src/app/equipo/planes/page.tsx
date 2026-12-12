@@ -55,7 +55,7 @@ import { OPTION_NAME, OPTION_SUBTITLE, SERVICE_OPTIONS, type ServiceOption } fro
 // an optional fee per letter we mail). One default plan per option. Prices are
 // the owner's to set here; each version still needs the attorney's approval.
 //
-// «Offer Credalti DIY to the public» (DiyLaunchCard, migration 0046): off at
+// «Offer Credalti DIY to the public» (DiyLaunchCard, migration 0049): off at
 // launch, so only Credalti Complete is sold; DIY plans can still be built,
 // approved and offered here, marked «Not launched · hidden from clients».
 
@@ -784,7 +784,7 @@ export default function PlanesPage() {
         <DiyLaunchCard diyPlanApproved={plans.some((p) => p.status === "active" && p.attorney !== null && planOption(p.terms) === "diy")} by={viewer?.name ?? staffAuthor()} />
       </section>
 
-      {/* «Show score history to clients» (migration 0047, docs/BRAND.md «Score history»): on by default. */}
+      {/* «Show score history to clients» (migration 0050, docs/BRAND.md «Score history»): on by default. */}
       {can("scores.share") && (
         <section className="mt-6" aria-labelledby="historial-puntajes">
           <SectionTitle>

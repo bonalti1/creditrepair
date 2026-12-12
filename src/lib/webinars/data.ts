@@ -109,6 +109,10 @@ export interface WebinarInputForm {
   links: Partial<Record<WebinarPlatform, string | null>>;
   replayUrl: string | null;
   campaignId: string | null;
+  /** Runs in Credalti's own room (/webinar/<slug>/sala). */
+  liveRoom: boolean;
+  /** Record the class (on by default). */
+  recordClass: boolean;
 }
 
 export function useWebinarsData(viewer: Viewer | null) {
@@ -275,6 +279,8 @@ export function useWebinarsData(viewer: Viewer | null) {
             campaignId: form.campaignId,
             createdAt: prior?.createdAt ?? now.toISOString(),
             createdBy: prior?.createdBy ?? viewer?.name ?? "Demo",
+            liveRoom: form.liveRoom,
+            recordClass: form.recordClass,
           };
           const s = world.state;
           writeState({ ...s, webinars: [...s.webinars.filter((w) => w.id !== webinar.id), webinar] });

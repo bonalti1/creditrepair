@@ -18,7 +18,7 @@ import { useStaffLocale } from "@/lib/staff/i18n/StaffLocale";
 import { Chip, DemoNote, ROW_BUTTON, SECONDARY_BUTTON } from "@/components/staff/ui";
 
 // «Offer Credalti DIY to the public» (/equipo/planes, administrators only;
-// migration 0046, src/lib/service/diyLaunch.ts). Off at launch: only Credalti
+// migration 0049, src/lib/service/diyLaunch.ts). Off at launch: only Credalti
 // Complete is sold. Turning it on shows DIY everywhere the public and clients
 // look, at once and without a redeploy; it never skips the attorney, so the
 // card says what still keeps DIY from being signed. Who changed it and when

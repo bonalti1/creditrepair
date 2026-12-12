@@ -104,7 +104,7 @@ export const CAPABILITIES = [
   // ("Mail them for me"), and the gentle follow-up when a DIY client's letters wait 14 days unmailed.
   "diy.mail_requests",
   "options.followup",
-  // Score history (src/lib/scores, migration 0047): add, change and remove a dated 3-bureau score entry on a
+  // Score history (src/lib/scores, migration 0050): add, change and remove a dated 3-bureau score entry on a
   // client's page; and «Show score history to clients», the switch for the client's Home.
   "scores.edit",
   "scores.share",
@@ -304,7 +304,7 @@ export const ROLE_PERMISSIONS: Record<StaffRole, RolePermissions> = {
       // Specialists mail rounds, so they mail what a DIY client asked us to mail; the upgrade follow-up is sales'.
       "diy.mail_requests": true,
       "options.followup": false,
-      // Scores are part of the case they work (staff_can_see_case in 0047); what clients see is the owner's.
+      // Scores are part of the case they work (staff_can_see_case in 0050); what clients see is the owner's.
       "scores.edit": true,
       "scores.share": false,
     },

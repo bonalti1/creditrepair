@@ -69,6 +69,8 @@ export const MORE_NAV: NavItem[] = [
   { href: "/equipo/alertas", label: "alerts", icon: "bell" },
   { href: "/equipo/perfil", label: "profile", icon: "person" },
   { href: "/equipo/bienvenida", label: "welcome", icon: "book" },
+  // The learning center (docs/LEARNING-CENTER.md): every teammate.
+  { href: "/equipo/aprende", label: "learn", icon: "book" },
 ];
 
 // ── The grouped menu (ALTO Control's navigation model) ──────────────────
@@ -97,7 +99,7 @@ export interface NavGroup {
 
 export const NAV_GROUPS: NavGroup[] = [
   { key: "overview", number: "0", icon: "dashboard", hrefs: ["/equipo/control"] },
-  { key: "day", number: "1", icon: "home", hrefs: ["/equipo", "/equipo/actividad"] },
+  { key: "day", number: "1", icon: "home", hrefs: ["/equipo", "/equipo/actividad", "/equipo/aprende"] },
   // Marketing: Content, Video Studio, Ads, Webinars, SEO, Reviews.
   { key: "content", number: "2", icon: "speaker", hrefs: ["/equipo/contenido", "/equipo/video", "/equipo/anuncios", "/equipo/webinars", "/equipo/seo", "/equipo/resenas"] },
   // Lead Manager: every lead conversation, report reviews (the live funnel), the open signup chats a person can join, invitations.

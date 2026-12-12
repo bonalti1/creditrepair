@@ -354,10 +354,13 @@ export const MIGRATION_SENTINELS: Record<string, { table: string; column?: strin
   "0042_service_options": { table: "mail_requests" },
   "0043_live_funnel": { table: "live_videos" },
   "0044_webinars": { table: "signup_chat_messages" },
-  "0045_webinar_offer": { table: "webinar_offer_taps" },
-  "0046_diy_launch": { table: "diy_launch_changes" },
-  "0047_score_entries": { table: "score_entries" },
-  "0048_report_imports": { table: "report_imports" },
+  "0045_live_classes": { table: "webinar_room_entries" },
+  "0046_class_room": { table: "webinar_class_messages" },
+  "0047_learning_progress": { table: "staff_learning_progress" },
+  "0048_webinar_offer": { table: "webinar_offer_taps" },
+  "0049_diy_launch": { table: "diy_launch_changes" },
+  "0050_score_entries": { table: "score_entries" },
+  "0051_report_imports": { table: "report_imports" },
 };
 
 /** Credalti DIY is offered to the public (the switch on /equipo/planes). Off when nothing says so. */
@@ -649,7 +652,8 @@ const ITEMS: LaunchItem[] = [
   { key: "search_console", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["GOOGLE_SEARCH_CONSOLE_SITE", "GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL", "GOOGLE_SEARCH_CONSOLE_PRIVATE_KEY", "GOOGLE_SEARCH_CONSOLE_CLIENT_ID", "GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET", "GOOGLE_SEARCH_CONSOLE_REFRESH_TOKEN"], docs: { file: "docs/SEO.md", section: "Search Console" }, blocks: [], priority: 94.2, evaluate: searchConsoleSet },
   { key: "transcribe", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["TRANSCRIBE_API_KEY", "TRANSCRIBE_PROVIDER", "TRANSCRIBE_MODEL", "TRANSCRIBE_API_URL"], docs: { file: "docs/VIDEO.md", section: "What needs the owner" }, blocks: [], priority: 94.3, evaluate: allSet(["TRANSCRIBE_API_KEY"]) },
   { key: "live_comments", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["LIVE_FUNNEL_WEBHOOK_SECRET"], docs: { file: "docs/LIVE-FUNNEL.md", section: "Instagram and Facebook comments" }, blocks: [], priority: 95.5, evaluate: allSet(["LIVE_FUNNEL_WEBHOOK_SECRET"]) },
-  { key: "highlevel", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["HIGHLEVEL_WEBHOOK_SECRET", "HIGHLEVEL_INBOUND_WEBHOOK_URL", "LEAD_CONVERSATIONS_PROVIDER", "HIGHLEVEL_API_TOKEN", "HIGHLEVEL_LOCATION_ID"], docs: { file: "docs/HIGHLEVEL.md", section: "1. In the app (once)" }, blocks: [], priority: 95, evaluate: allSet(["HIGHLEVEL_WEBHOOK_SECRET"]) },
+  { key: "daily_video", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["DAILY_API_KEY"], docs: { file: "docs/WEBINAR-STEP3.md", section: "Setup" }, blocks: [], priority: 96, evaluate: allSet(["DAILY_API_KEY"]) },
+  { key: "highlevel", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["HIGHLEVEL_WEBHOOK_SECRET", "HIGHLEVEL_INBOUND_WEBHOOK_URL", "HIGHLEVEL_WHATSAPP_WEBHOOK_URL", "LEAD_CONVERSATIONS_PROVIDER", "HIGHLEVEL_API_TOKEN", "HIGHLEVEL_LOCATION_ID"], docs: { file: "docs/HIGHLEVEL.md", section: "1. In the app (once)" }, blocks: [], priority: 95, evaluate: allSet(["HIGHLEVEL_WEBHOOK_SECRET"]) },
 
   // ── Database ──
   { key: "db_connected", group: "database", needed: "required", who: "developer", kind: "auto", docs: { file: "docs/DATABASE.md", section: "2. Create the tables" }, blocks: ["everything"], waitsOn: ["supabase"], priority: 27, evaluate: (f) => needsDb(f, () => ({ state: "ready", notes: [] })) },
@@ -794,6 +798,7 @@ export const MANUAL_ITEMS: readonly string[] = LAUNCH_ITEMS.filter((i) => i.kind
  * .env.example belongs to an item (the test checks both ways).
  */
 export const NOT_FOR_LAUNCH: Record<string, string> = {
+  DEMO_VIDEO_CODE: "Demo site only: the host code for the demo's live video room; the real site doesn't use it.",
   INTAKE_MODEL: "Optional: which model AI intake uses; it has a default.",
   DRAFT_MODEL: "Optional: which model drafts staff replies; it has a default.",
   CONTENT_MODEL: "Optional: which model the content assistant uses; it has a default.",

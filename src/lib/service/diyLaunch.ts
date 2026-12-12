@@ -1,7 +1,7 @@
 import { DIY_AGREEMENT_VERSION } from "../agreement/documents";
 import { SERVICE_OPTIONS, type ServiceOption } from "./options";
 
-// «Offer Credalti DIY to the public» (migration 0046, docs/SERVICE-OPTIONS.md,
+// «Offer Credalti DIY to the public» (migration 0049, docs/SERVICE-OPTIONS.md,
 // «Launch: only Credalti Complete»). The owner's decision: at launch only
 // Credalti Complete is sold. Credalti DIY stays built and usable by the team
 // (Plans, badges, accounting, the scorecard, the demo's DIY clients) and is

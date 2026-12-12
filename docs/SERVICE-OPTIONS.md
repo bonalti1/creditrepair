@@ -33,7 +33,7 @@ sold.** Credalti DIY keeps being built and tested by the team and is
 announced later, by flipping one switch: **"Offer Credalti DIY to the
 public"** on `/equipo/planes` (administrators only). Default: **Off**.
 
-- **Where it lives.** Migration `0046_diy_launch.sql`: the append-only
+- **Where it lives.** Migration `0049_diy_launch.sql`: the append-only
   `diy_launch_changes` (who turned it on or off, and when; the newest row is
   the state; no row means Off) and `public.diy_offered()`. Row level
   security: administrators insert as themselves and read the history; the
@@ -275,6 +275,6 @@ comparison shows "Price set by the team" because no demo plan is approved.
 4. **Launch with "Offer Credalti DIY to the public" Off** (the default). On
    announcement day: approve the DIY agreement and a DIY plan, then turn it
    on in `/equipo/planes`. The card says what is still missing.
-5. Run migrations `0042_service_options.sql` and `0046_diy_launch.sql`
+5. Run migrations `0042_service_options.sql` and `0049_diy_launch.sql`
    (`npm run db:setup-sql` already includes them in `supabase/setup.sql`).
 6. Remove `NEXT_PUBLIC_SERVICE_MODE` from the environment; it does nothing now.
