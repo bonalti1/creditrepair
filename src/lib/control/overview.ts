@@ -1,5 +1,6 @@
 import type { QueueItem } from "../autopilot/queue";
-import { effectiveStage, isClosed, waitingSince } from "../leads/inbox";
+import { adSnapshot } from "./acquisition";
+import { effectiveStage, isClosed, needsHumanReply } from "../leads/inbox";
 import type { Lead } from "../leads/types";
 import { clientStage, type Stage } from "../staff/stage";
 import type { StaffClient } from "../staff/types";
@@ -8,6 +9,7 @@ import { localDay } from "../autopilot/clock";
 import { STAFF_TIME_ZONE } from "../staff/stage";
 import type { StaffLocale } from "../staff/i18n/locale";
 import { businessMetrics, inRange, periodRange } from "../staff/metrics";
+import { collectedCents } from "../billing/invoices";
 import { formatCents } from "../accounting/money";
 import type { BooksSnapshot } from "./books";
 import { contentNeeds, type ContentSummary } from "./content";
@@ -61,6 +63,8 @@ export interface ControlExtras {
   content?: ContentSummary | null;
   /** The Ads Manager's last 7 days (src/lib/ads/report.ts adsSummary), for ads.view; null: not for this role, or it could not be read. */
   ads?: AdsSummary | null;
+  /** Lead autopilot setting only. No recent customer conversations on the overview. */
+  leadAutoEnabled?: boolean | null;
   /** The Video Studio's board in numbers (control/marketing.ts), for content.view; it joins the Content card and the Today list. */
   video?: VideoSummary | null;
   /** SEO's guides and last site check (control/marketing.ts), for seo.view. */
@@ -80,13 +84,14 @@ export interface HealthSignal {
 }
 
 export interface OverviewInput {
+  demo?: boolean;
   clients: readonly StaffClient[];
   queue: readonly QueueItem[];
   /** Null: the role does not work leads, or they could not be read (then `leadsError`). */
   leads: readonly Lead[] | null;
   leadsError?: string | null;
   extras: ControlExtras | null;
-  money: { collectedCents: number; collectedCount: number; failedCount: number; failedCents: number; scheduledCount: number; scheduledCents: number; anyCharge: boolean } | null;
+  money: { collectedCents: number; collectedCount: number; reversedCents: number; failedCount: number; failedCents: number; scheduledCount: number; scheduledCents: number; anyCharge: boolean } | null;
   /** This month in the books (control/books.ts, the accounting module's money rule). Only for `accounting`; null otherwise or until the books are read. */
   books?: BooksSnapshot | null;
   /** The member's handle: whose «Changes requested» are theirs on the Content card. */
@@ -123,10 +128,11 @@ const T = {
       none: "No client has signed yet.",
     },
     money: {
-      collected: "Charged this month (before refunds)",
-      failed: "Charges that failed",
+      collected: "Net client payments this month",
+      reversed: (amount: string) => `${amount} reversed`,
+      failed: "Failed charges this month",
       pending: "Scheduled, next 30 days",
-      none: "No charge has been made yet. Credalti Complete is charged after a round is mailed; Credalti DIY's subscription, after the 3 business days to cancel.",
+      none: "No real charges recorded yet. Test transactions are excluded.",
       count: (n: number) => `${n} ${n === 1 ? "charge" : "charges"}`,
       netRevenue: "Net revenue this month (books)",
       expenses: "Expenses this month",
@@ -177,6 +183,8 @@ const T = {
       spend: "Ad spend, 7 days (Meta)",
       leads: "Leads from ads, 7 days",
       costPerLead: "Cost per lead (Credalti)",
+      noLeads: "No attributed leads during this period.",
+      stale: "Refresh the Meta data before reviewing results.",
       turnOff: "Ads to turn off, still spending",
       signed: (n: number) => `${n} signed`,
       sample: "Sample numbers: the demo has no Meta account.",
@@ -228,10 +236,11 @@ const T = {
       none: "Todavía no firma ningún cliente.",
     },
     money: {
-      collected: "Cobrado este mes (antes de reembolsos)",
-      failed: "Cobros que no pasaron",
+      collected: "Cobros netos del mes",
+      reversed: (amount: string) => `${amount} en reversiones`,
+      failed: "Cobros fallidos del mes",
       pending: "Programado, próximos 30 días",
-      none: "Todavía no se ha hecho ningún cobro. Credalti Complete se cobra después de enviar una ronda; Credalti DIY, la suscripción, después de los 3 días hábiles para cancelar.",
+      none: "Aún no hay cobros reales registrados. Se excluyen las transacciones de prueba.",
       count: (n: number) => `${n} ${n === 1 ? "cobro" : "cobros"}`,
       netRevenue: "Ingreso neto del mes (libros)",
       expenses: "Gastos del mes",
@@ -282,6 +291,8 @@ const T = {
       spend: "Gasto en anuncios, 7 días (Meta)",
       leads: "Prospectos de anuncios, 7 días",
       costPerLead: "Costo por prospecto (Credalti)",
+      noLeads: "No hay prospectos atribuidos en este período.",
+      stale: "Actualiza los datos de Meta antes de revisar los resultados.",
       turnOff: "Anuncios por apagar que siguen gastando",
       signed: (n: number) => `${n} ${n === 1 ? "firmado" : "firmados"}`,
       sample: "Números de muestra: la demo no tiene cuenta de Meta.",
@@ -355,8 +366,8 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
     } else {
       const today = localDay(now, STAFF_TIME_ZONE);
       const open = leads.filter((l) => !isClosed(effectiveStage(l)));
-      const waiting = leads.filter((l) => waitingSince(l));
-      const handoffs = leads.filter((l) => l.handoff);
+      const waiting = leads.filter(needsHumanReply);
+      const handoffs = waiting.filter((l) => l.handoff);
       const fresh = leads.filter((l) => effectiveStage(l) !== "archived" && localDay(new Date(l.createdAt), STAFF_TIME_ZONE) === today);
       const metrics: CardMetric[] =
         leads.length === 0
@@ -367,7 +378,7 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
               { key: "waiting", label: t.leads.waiting, value: num(waiting.length) },
               { key: "handoff", label: t.leads.handoff, value: num(handoffs.length) },
             ];
-      const needs = new Set([...waiting, ...handoffs].map((l) => l.id)).size;
+      const needs = waiting.length;
       cards.push({ key: "leads", title: t.cards.leads, metrics, needsYou: { count: needs, href: "/equipo/leads?filtro=waiting", label: t.needsYou } });
     }
   }
@@ -403,7 +414,14 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
         ...(!m || !m.anyCharge
           ? [noData("collected", t.money.collected, t.money.none)]
           : [
-              { key: "collected", label: t.money.collected, value: dollars(m.collectedCents), hint: t.money.count(m.collectedCount) },
+              {
+                key: "collected",
+                label: t.money.collected,
+                value: formatCents(m.collectedCents),
+                hint: m.reversedCents > 0
+                  ? `${t.money.count(m.collectedCount)} · ${t.money.reversed(formatCents(m.reversedCents))}`
+                  : t.money.count(m.collectedCount),
+              },
               { key: "failed", label: t.money.failed, value: num(m.failedCount), hint: m.failedCount > 0 ? dollars(m.failedCents) : undefined },
               { key: "pending", label: t.money.pending, value: dollars(m.scheduledCents), hint: t.money.count(m.scheduledCount) },
             ]),
@@ -490,9 +508,10 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
     const ads = input.extras?.ads ?? null;
     const link = { href: "/equipo/anuncios", label: t.ads.open };
     const needsHref = "/equipo/anuncios?vista=resultados&filtro=turn_off";
-    if (!ads || ads.spend7dCents === null) {
-      const why = !ads ? t.ads.readError : t.ads.notConnected;
-      cards.push({ key: "ads", title: t.cards.ads, metrics: [noData("spend", t.ads.spend, why)], needsYou: { count: ads ? 0 : null, href: needsHref, label: t.needsYou }, link });
+    const status = adSnapshot(ads, now, input.demo === true);
+    if (!ads || ads.spend7dCents === null || (status !== "sample" && status !== "current")) {
+      const why = status === "stale" ? t.ads.stale : status === "disconnected" ? t.ads.notConnected : t.ads.readError;
+      cards.push({ key: "ads", title: t.cards.ads, metrics: [noData("spend", t.ads.spend, why)], needsYou: { count: null, href: needsHref, label: t.needsYou }, link });
     } else {
       cards.push({
         key: "ads",
@@ -500,7 +519,7 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
         metrics: [
           { key: "spend", label: t.ads.spend, value: dollars(ads.spend7dCents), hint: ads.sample ? t.ads.sample : undefined },
           { key: "leads", label: t.ads.leads, value: num(ads.leads7d ?? 0), hint: ads.signed7d ? t.ads.signed(ads.signed7d) : undefined },
-          ads.costPerLead7dCents === null ? noData("cpl", t.ads.costPerLead, t.ads.notConnected) : { key: "cpl", label: t.ads.costPerLead, value: dollars(ads.costPerLead7dCents) },
+          ads.costPerLead7dCents === null ? noData("cpl", t.ads.costPerLead, t.ads.noLeads) : { key: "cpl", label: t.ads.costPerLead, value: dollars(ads.costPerLead7dCents) },
           { key: "turnoff", label: t.ads.turnOff, value: num(ads.turnOff ?? 0) },
         ],
         needsYou: { count: ads.turnOff, href: needsHref, label: t.needsYou },
@@ -536,7 +555,7 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
   const questions = input.queue.filter((q) => q.exception.kind === "question_waiting").length;
   const extras = input.extras;
   const unavailable = extras?.unavailable ?? null;
-  const leadsWaiting = input.leads ? input.leads.filter((l) => waitingSince(l)).length : null;
+  const leadsWaiting = input.leads ? input.leads.filter(needsHumanReply).length : null;
   const extra = (key: string, label: string, value: number | null | undefined): CardMetric =>
     value === null || value === undefined ? noData(key, label, unavailable ?? t.unavailableDemo) : { key, label, value: num(value) };
   cards.push({
@@ -611,25 +630,26 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
 }
 
 /**
- * The Money card's numbers, from the billing records the member may see:
- * charged this month (Texas month, before refunds; Accounting has the net,
- * by its money rule), charges whose
- * last attempt failed, and what the system has scheduled in the next 30 days
- * (the dashboard's own rule, businessMetrics).
+ * Net client payments use the Business dashboard's Texas month and ledger.
+ * A completed reversal counts when it happened, even for an earlier payment.
+ * The count describes positive payments only, before those reversals.
  */
 export function moneySummary(clients: readonly StaffClient[], now: Date): NonNullable<OverviewInput["money"]> {
   const range = periodRange("month", now);
-  const charges = clients.flatMap((c) => c.billing.charges);
-  const collected = charges.filter((ch) => ch.chargedAt && inRange(ch.chargedAt, range));
-  const failed = charges.filter((ch) => ch.status === "failed");
-  const scheduled = businessMetrics([...clients], [], "month", now).money;
+  // Keep simulated attempts out of the retry schedule as well as the totals.
+  const live = clients.map((client) => client.billing.charges.some((ch) => ch.test)
+    ? { ...client, billing: { ...client.billing, charges: client.billing.charges.filter((ch) => !ch.test) } }
+    : client);
+  const charges = live.flatMap((c) => c.billing.charges);
+  const money = businessMetrics(live, [], "month", now).money;
   return {
     anyCharge: charges.length > 0,
-    collectedCount: collected.length,
-    collectedCents: collected.reduce((n, ch) => n + ch.amountCents - (ch.creditCents ?? 0), 0),
-    failedCount: failed.length,
-    failedCents: failed.reduce((n, ch) => n + ch.amountCents, 0),
-    scheduledCount: scheduled.scheduledCount,
-    scheduledCents: scheduled.scheduledCents,
+    collectedCount: charges.filter((ch) => inRange(ch.chargedAt, range) && collectedCents(ch) > 0).length,
+    collectedCents: money.netCents,
+    reversedCents: money.refundedCents + money.lostDisputesCents,
+    failedCount: money.failedCount,
+    failedCents: money.failedCents,
+    scheduledCount: money.scheduledCount,
+    scheduledCents: money.scheduledCents,
   };
 }

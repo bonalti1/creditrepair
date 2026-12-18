@@ -484,7 +484,7 @@ describe("WhatsApp messages", () => {
       expect(text).toContain(`Soy ${ASSISTANT_NAME}, el asistente de IA de Credalti`);
       expect(text).not.toMatch(/preparar tus cartas|\$/);
     }
-    expect(LEAD_GREETING).toMatch(/Una persona de nuestro equipo te responde aquí mismo/);
+    expect(LEAD_GREETING).toMatch(/Puedes pedir hablar con una persona del equipo aquí/);
     // The same in English, the default for anyone who writes in English or chose it.
     expect(CLIENT_FALLBACK_REPLIES.es).toBe(CLIENT_FALLBACK_REPLY);
     expect(LEAD_GREETINGS.es).toBe(LEAD_GREETING);
@@ -493,9 +493,10 @@ describe("WhatsApp messages", () => {
       expect(text).toContain(`I'm ${ASSISTANT_NAME}, Credalti's AI assistant`);
       expect(text).not.toMatch(/prepare your letters|\$/);
     }
-    expect(LEAD_GREETINGS.en).toMatch(/A person on our team will answer you right here/);
+    expect(LEAD_GREETINGS.en).toMatch(/Never send documents or passwords over WhatsApp/);
     const webhook = readFileSync("src/app/api/webhooks/whatsapp/route.ts", "utf8");
-    expect(webhook).toContain("Esta persona todavía no es cliente");
+    expect(webhook).not.toContain("WHATSAPP_LEAD_REPLIES");
+    expect(webhook).toContain("loadAutopilotSettings");
   });
 });
 

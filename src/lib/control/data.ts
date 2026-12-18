@@ -1,3 +1,4 @@
+import { demoLeadAutomationEnabled } from "../leads/data";
 import { demoAdsSummary } from "../ads/data";
 import { readDemoContentBoard } from "../content/store";
 import { readDemoThreads } from "../partners/portalDemo";
@@ -93,6 +94,7 @@ export function getControlData(viewer: Viewer | null, locale: StaffLocale): Cont
           seo,
           ideas,
           // The Ads Manager's sample account (src/lib/ads/demo.ts), labelled as sample on the card.
+          leadAutoEnabled: can(viewer?.role, "launch") && can(viewer?.role, "leads.work") ? demoLeadAutomationEnabled() : null,
           ads: can(viewer?.role, "ads.view") ? demoAdsSummary() : null,
           partnerNotesWaiting: partnerNotes.length,
           partnerNotes,

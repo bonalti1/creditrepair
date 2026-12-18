@@ -104,6 +104,10 @@ function readDemo(): DemoLeadActions {
   }
 }
 
+export function demoLeadAutomationEnabled(): boolean {
+  return readDemo().autopilot?.enabled === true;
+}
+
 function writeDemo(actions: DemoLeadActions): void {
   try {
     window.localStorage.setItem(DEMO_KEY, JSON.stringify(actions));

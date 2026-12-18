@@ -1,3 +1,4 @@
+import { signMetaPayload } from "../../security/signatures";
 import { confirmQueued, submittedLetter } from "./mailFixture";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -119,7 +120,9 @@ describe("autopilot on the database", () => {
   it("a WhatsApp 'BAJA' through the real webhook records the opt-out and is answered once", async () => {
     const webhook = await import("@/app/api/webhooks/whatsapp/route");
     const payload = JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ id: "wamid.baja1", from: "17135550177", type: "text", text: { body: "BAJA" } }] } }] }] });
-    const res = await webhook.POST(new Request("https://app.test/api/webhooks/whatsapp", { method: "POST", headers: { "content-type": "application/json" }, body: payload }));
+    vi.stubEnv("WHATSAPP_APP_SECRET", "test-secret");
+    const res = await webhook.POST(new Request("https://app.test/api/webhooks/whatsapp", { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": signMetaPayload(payload, "test-secret") }, body: payload }));
+    vi.unstubAllEnvs();
     expect(res.status).toBe(200);
     const records = await h.sql<{ kind: string; channel: string; keyword: string }>(`select kind, channel, keyword from public.message_opt_outs where user_id = $1`, [C]);
     expect(records).toEqual([{ kind: "opt_out", channel: "whatsapp", keyword: "BAJA" }]);

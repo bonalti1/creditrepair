@@ -862,7 +862,7 @@ export const NOT_FOR_LAUNCH: Record<string, string> = {
   META_GRAPH_VERSION: "Optional: the Graph API version for the ads calls; it has a default.",
   STRIPE_SECRET_KEY: "Not used with IdentityIQ: clients pay the provider directly.",
   STRIPE_WEBHOOK_SECRET: "Not used with IdentityIQ.",
-  WHATSAPP_LEAD_REPLIES: "Optional: leave empty so Alti greets a lead once and a person answers.",
+  WHATSAPP_LEAD_REPLIES: "Retired and ignored. Configure lead automation in Credalti Control.",
   NEXT_PUBLIC_FEATURE_ABA_HANDOFF: "Ships off until the attorney signs off on it.",
   NEXT_PUBLIC_CALLS_ENABLED: "Built and off until the attorney answers the Telemarketing Sales Rule question.",
   SOFT_PULL_PROVIDER: "No soft-pull provider is connected; the default is correct.",

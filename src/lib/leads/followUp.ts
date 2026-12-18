@@ -1,3 +1,4 @@
+import { offersSelfService } from "../service/clientAvailability";
 import { checkStaffReply, type ReplyProblem } from "../staff/conversation";
 import { effectiveStage, isClosed, waitingSince, whatsappWindow } from "./inbox";
 import type { Lead } from "./types";
@@ -62,8 +63,12 @@ export function priorityLeads(leads: readonly Lead[], now: Date): Lead[] {
 const DIRECT_REQUEST = /\b(?:send (?:me|us)|text (?:me|us)|message (?:me|us)|m[aá]nd(?:ame|eme|anos|enos)|env[ií](?:ame|eme|anos|enos)|p[aá]s(?:ame|eme))\b[^.?!\n]{0,38}\b(?:reports?|reportes?|documents?|documentos?|id|identificaci[oó]n|fotos?|photos?|pdf|password|contrase[ñn]a|ssn|seguro social|social security)\b/i;
 const CHAT_REQUEST = /\b(?:send|share|upload|manda|env[ií]a|comparte|sube)\b[^.?!\n]{0,35}\b(?:report(?:e)?|documents?|documentos?|id|pdf|password|contrase[ñn]a|ssn)\b[^.?!\n]{0,25}\b(?:whatsapp|chat|here|aqu[ií])\b/i;
 
-export function checkLeadReply(text: string, locale: Language): ReplyProblem[] {
+export function checkLeadReply(text: string, locale: Language, diy = false): ReplyProblem[] {
   const problems = checkStaffReply(text, locale);
+  if (!diy && offersSelfService(text)) problems.push({
+    phrase: "Credalti Complete",
+    why: locale === "es" ? "Ofrece solo Credalti Complete. El equipo prepara y envía las cartas." : "Offer only Credalti Complete. Our team prepares and mails the letters.",
+  });
   for (const sentence of text.split(/[.?!\n]/)) {
     const match = sentence.match(DIRECT_REQUEST) ?? sentence.match(CHAT_REQUEST);
     if (!match || /\b(?:do not|don['’]t|never|no|nunca)\s*$/i.test(sentence.slice(0, match.index))) continue;

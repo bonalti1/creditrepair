@@ -1,5 +1,5 @@
 import type { QueueItem } from "../autopilot/queue";
-import { firstTouchLine, HANDOFF_LABELS, leadName, waitingMinutes } from "../leads/inbox";
+import { effectiveStage, isClosed, firstTouchLine, HANDOFF_LABELS, leadName, waitingMinutes } from "../leads/inbox";
 import type { HandoffReason, Lead } from "../leads/types";
 import { playbookFor } from "../staff/playbook";
 import { EXCEPTION_LABELS } from "../staff/stage";
@@ -363,6 +363,7 @@ export function todayList(input: TodayInput): TodayItem[] {
   }
 
   for (const lead of input.leads ?? []) {
+    if (lead.optedOutAt || isClosed(effectiveStage(lead))) continue;
     const name = leadName(lead);
     const href = `/equipo/leads?lead=${lead.id}`;
     const waited = waitingMinutes(lead, now);

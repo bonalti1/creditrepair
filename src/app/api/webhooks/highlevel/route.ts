@@ -80,28 +80,36 @@ export async function POST(req: Request) {
 
   const deliveryKey = createHash("sha256").update(raw, "utf8").digest("hex");
   try {
-    const { data: seen } = await db
+    const { data: seen, error: lookupError } = await db
       .from("webhook_receipts")
       .select("outcome, prospect_id")
       .eq("source", "highlevel")
       .eq("delivery_key", deliveryKey)
       .maybeSingle();
+    if (lookupError) throw new Error("Could not check lead delivery");
+    if (seen?.outcome === "rejected") return NextResponse.json({ error: "Invalid lead", duplicate: true, problems: parsed.ok ? { state: "state_blocked" } : parsed.problems }, { status: 422 });
     if (seen) return NextResponse.json({ ok: true, duplicate: true, outcome: seen.outcome, prospectId: seen.prospect_id ?? null });
 
-    if (!parsed.ok) {
-      await db.from("webhook_receipts").insert({ source: "highlevel", delivery_key: deliveryKey, outcome: "rejected", dropped_fields: parsed.dropped });
-      return NextResponse.json({ error: "Invalid lead", problems: parsed.problems, dropped: parsed.dropped }, { status: 422 });
+    async function receipt(outcome: string, prospectId: string | null) {
+      const { error } = await db!.from("webhook_receipts").upsert(
+        { source: "highlevel", delivery_key: deliveryKey, outcome, prospect_id: prospectId, dropped_fields: parsed.dropped },
+        { onConflict: "source,delivery_key", ignoreDuplicates: true },
+      );
+      if (error) throw new Error("Could not record lead delivery");
+    }
+    const status = parsed.ok ? stateStatus(parsed.lead.state, await loadOpenStates(db)) : null;
+    if (!parsed.ok || status === "blocked") {
+      await receipt("rejected", null);
+      return NextResponse.json({ error: "Invalid lead", problems: parsed.ok ? { state: "state_blocked" } : parsed.problems, dropped: parsed.dropped }, { status: 422 });
     }
 
     const { lead } = parsed;
     // A lead from a state we have not opened (/equipo/estados) goes on the waitlist, not to sales: no
     // prospect, no invitation (compliance/states.ts). HighLevel sees "waitlisted".
-    if (stateStatus(lead.state, await loadOpenStates(db)) !== "open") {
+    if (status === "waitlist") {
       const { error: waitError } = await db.from("waitlist").insert({ email: lead.email, phone_e164: lead.phone, state: lead.state, locale: "en", source: "highlevel" });
       if (waitError) throw new Error(`waitlist: ${waitError.message}`);
-      await db
-        .from("webhook_receipts")
-        .upsert({ source: "highlevel", delivery_key: deliveryKey, outcome: "waitlisted", prospect_id: null, dropped_fields: parsed.dropped }, { onConflict: "source,delivery_key", ignoreDuplicates: true });
+      await receipt("waitlisted", null);
       return NextResponse.json({ ok: true, outcome: "waitlisted", prospectId: null, dropped: parsed.dropped });
     }
     let partner: { id: string; salesperson: string | null } | null = null;
@@ -124,7 +132,7 @@ export async function POST(req: Request) {
         utm: lead.utm,
         ad: lead.ad,
         consentText: lead.consentText!,
-        consentAt: lead.consentAt!,
+        consentAt: lead.consentAt,
         salespersonHint: lead.assignedTo,
         partner,
       },
@@ -132,12 +140,7 @@ export async function POST(req: Request) {
     );
     const prospectId = result.outcome === "existing_client" ? null : result.prospectId;
     // A concurrent redelivery may have written the receipt first: the unique key keeps one.
-    await db
-      .from("webhook_receipts")
-      .upsert(
-        { source: "highlevel", delivery_key: deliveryKey, outcome: result.outcome, prospect_id: prospectId, dropped_fields: parsed.dropped },
-        { onConflict: "source,delivery_key", ignoreDuplicates: true },
-      );
+    await receipt(result.outcome, prospectId);
     return NextResponse.json({
       ok: true,
       outcome: result.outcome,

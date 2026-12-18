@@ -290,6 +290,24 @@ live account: the endpoints (`/conversations/search`,
 `/conversations/{id}/messages`, header `Version: 2021-04-15`) follow
 HighLevel's API v2 as remembered at build time; tests use a mocked fetch.
 
+## January owner view
+
+Open **From ad to first payment** on the Overview. The
+[owner walkthrough](RELEASE-CHECKS.md#january-sales-rehearsal) covers both
+languages. The content count is the entire review board. The follow-up
+count covers open work from all sources and links to the same priority
+queue in Leads. Human requests and unassigned leads can overlap.
+The Meta column counts leads first attributed to Meta within the last
+seven days and shows how many have signed or paid so far. Payment can
+lag enrollment. Treat an early result as provisional. The dashboard hides
+disconnected or stale Meta figures after a missed day of sync.
+
+Only administrators see the combined view. Configuration labels are based
+on the launch checklist. Check actual account permissions, job history
+and delivery separately. The retired `WHATSAPP_LEAD_REPLIES` setting is
+ignored. The webhooks still handle opt-outs, opt-ins, requested webinar
+links and the initial greeting described in [Sales](SALES-FLOW.md).
+
 ## Autopilot for leads (OFF)
 
 `src/lib/leads/autopilot.ts` (rules), `autopilotServer.ts` (the run, from

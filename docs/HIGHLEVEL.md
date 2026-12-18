@@ -59,7 +59,11 @@ Set these on the server (Render → Environment) and redeploy:
 Every HighLevel form that feeds the app must show this text beside an
 **unchecked** checkbox that the person ticks themselves, and the workflow must
 send the same text in `consentText` (step 3). A lead without it is refused
-(422). The attorney should review the wording before ads run.
+(422). Include the recorded checkbox timestamp in `consentAt` using an ISO 8601
+date and time with its time zone. Map the actual form field in HighLevel.
+A missing, invalid or future timestamp leaves the lead in the inbox without
+permission for WhatsApp follow-up outside the reply window. The attorney
+should review the wording before ads run.
 
 > **Español:** Acepto que Credalti me contacte por WhatsApp sobre su servicio.
 > Puedo pedir que dejen de escribirme cuando quiera. No me pidan aquí mi número
@@ -105,6 +109,7 @@ from scratch**.
   "state": "{{contact.state}}",
   "goal": "{{contact.meta}}",
   "consentText": "Acepto que Credalti me contacte por WhatsApp sobre su servicio. Puedo pedir que dejen de escribirme cuando quiera. No me pidan aquí mi número de Seguro Social ni mi fecha de nacimiento.",
+  "consentAt": "<actual checkbox timestamp from this submission>",
   "campaign": "Formulario Casa propia",
   "utm": {
     "source": "{{contact.attribution_source.utm_source}}",
@@ -132,6 +137,8 @@ What the app does with a lead:
 
 | Case | Result |
 | --- | --- |
+| Restricted state (Georgia) | Refused (422), with no prospect or waitlist entry |
+| Unopened state | Waitlisted, with no sales invitation |
 | Same HighLevel contact again | The prospect is updated (email, consent if missing); the first campaign stays, the new one is kept as `lastTouch` |
 | Same phone, prospect open, less than 90 days old | Updated, not duplicated |
 | Same phone, prospect older than 90 days | The old prospect is closed (`lost_at`) and a new one starts |

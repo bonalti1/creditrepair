@@ -17,6 +17,8 @@ import { DEFAULT_LEAD_AUTOPILOT, PERSON_STAGES, type Lead, type LeadMessage } fr
 import { allowedEndpoint, generateVapidKeys, pushConfig, sendTickle, vapidJwt } from "../push/webPush";
 import { attachDemoAutopilot } from "../autopilot/demo";
 import { workQueue } from "../autopilot/queue";
+import type { BillingCharge } from "../billing/types";
+import { businessMetrics } from "../staff/metrics";
 import { buildDemoClients } from "../staff/demoClients";
 import { can, CAPABILITIES, ROLE_PERMISSIONS } from "../staff/permissions";
 import { MORE_NAV, PRIMARY_NAV } from "../staff/nav";
@@ -199,6 +201,20 @@ describe("the lead autopilot: off, careful, labelled", () => {
     expect(decide({ messages: [msg("How do I sign up?", 20 * MIN), msg("Thanks!", 10 * MIN, { role: "assistant", source: "coach" })] })).toEqual({ action: "skip", reason: "answered" });
   });
 
+  it("holds unresolved requests, personal data and unknown questions, and avoids a second keyword answer", () => {
+    expect(decide({ lead: lead({ handoff: { at: ago(HOUR), reason: "complaint" } }) })).toEqual({ action: "skip", reason: "person" });
+    for (const text of ["CREDIT", "START", "ALTA", "BAJA", "STOP"]) {
+      expect(decide({ messages: [msg(text, 10 * MIN)] })).toMatchObject({ action: "skip", reason: "keyword" });
+    }
+    for (const text of ["How do I sign up for DIY?", "No quiero registrarme", "I don't want to sign up", "Where is my parcel?"]) {
+      expect(decide({ messages: [msg(text, 10 * MIN)] }), text).toMatchObject({ action: "handoff", reason: "no_fact" });
+    }
+    for (const text of ["[private information withheld]", "[attachment withheld]", "mi contraseña es ..."]) {
+      expect(decide({ messages: [msg(text, 11 * MIN), msg("How do I sign up?", 10 * MIN)] })).toMatchObject({ action: "handoff", reason: "personal_data" });
+    }
+    expect(decide({ messages: [msg("I need a lawyer", 11 * MIN), msg("x".repeat(2100) + " How do I sign up?", 10 * MIN)] })).toMatchObject({ action: "handoff", reason: "legal" });
+  });
+
   it("caps per lead and for everyone, and quiet hours on the lead's clock", () => {
     expect(decide({ sentToday: { lead: 3, all: 3 } })).toEqual({ action: "skip", reason: "lead_cap" });
     expect(decide({ sentToday: { lead: 0, all: 40 } })).toEqual({ action: "skip", reason: "daily_cap" });
@@ -276,6 +292,16 @@ describe("✨ Suggest reply for a lead: the drafted-reply engine, facts only", (
     expect(caller).toHaveBeenCalledTimes(2);
   });
 
+  it("blocks unavailable offers in staff drafts and sends, and keeps private questions out of the model", async () => {
+    const caller = vi.fn(async () => ({ reply: "Try Credalti DIY. You print and mail your letters.", problem: null }));
+    expect(checkLeadReply("Try Credalti DIY.", "en").length).toBeGreaterThan(0);
+    expect(checkLeadReply("Tú imprimes las cartas.", "es").length).toBeGreaterThan(0);
+    expect(await draftLeadReply({ lead: thread.lead, messages: [msg("My email is example@example.com", MIN)] }, caller)).toMatchObject({ ok: false, code: "failed_rules" });
+    expect(caller).not.toHaveBeenCalled();
+    expect(await draftLeadReply({ lead: thread.lead, messages: thread.messages }, caller)).toMatchObject({ ok: false, code: "failed_rules" });
+    expect(caller).toHaveBeenCalledTimes(2);
+  });
+
   it("without the model key: no draft, no call, and why", async () => {
     expect(await draftLeadReply({ lead: thread.lead, messages: thread.messages, locale: "en" }, null)).toMatchObject({ ok: false, code: "not_configured" });
   });
@@ -323,6 +349,15 @@ describe("phone alerts: off until each person turns them on", () => {
     expect(shortName(null, "es")).toBe("un número nuevo");
   });
 
+  it("matches Control's waiting link to explicit requests, excluding opted out or finished leads", () => {
+    const requested = lead({ id: "person", signup: { wantsPerson: true, step: "intro", caseRef: "example" }, lastInboundAt: null });
+    const handed = lead({ id: "handed", handoff: { at: ago(MIN), reason: "legal" }, lastReplyAt: ago(MIN) });
+    const rows = [requested, handed, { ...handed, id: "stop", optedOutAt: ago(MIN) }, { ...handed, id: "done", signedAt: ago(MIN) }];
+    expect(filterLeads(rows, "waiting", null).map(l => l.id)).toEqual(["person", "handed"]);
+    const today = todayList({ queue: [], leads: rows, now: NOW, locale: "en" });
+    expect(today.map(item => item.leadId)).toEqual(["handed", "person"]);
+  });
+
   it("web push: VAPID ES256 verifies with the public key; no keys, no push; only browser push services", async () => {
     const keys = generateVapidKeys();
     expect(pushConfig({})).toBeNull();
@@ -368,6 +403,57 @@ describe("the Overview: real numbers, by role", () => {
     expect(overviewCards(base("specialist")).map((c) => c.key)).toEqual(["clients", "money", "content", "seo", "support", "ideas"]);
     // Ads (docs/ADS.md) are the owner's: spend is money (ads.view).
     expect(overviewCards(base("admin")).map((c) => c.key)).toEqual(["leads", "clients", "money", "content", "ads", "seo", "support", "partners", "ideas", "health"]);
+  });
+
+  const payment = (id: string, over: Partial<BillingCharge> = {}): BillingCharge => ({
+    id, status: "succeeded", amountCents: 10_000, roundNumber: 1, workDate: ago(3 * HOUR),
+    createdAt: ago(2 * HOUR), chargedAt: ago(HOUR), lastAttemptAt: ago(HOUR), attempts: 1,
+    nextAttemptAt: null, failureCode: null, refund: null, ...over,
+  });
+  const withCharges = (charges: BillingCharge[]) => [
+    { ...clients[0]!, billing: { ...clients[0]!.billing, charges } },
+  ];
+
+  it("reconciles net payments with Business, including this month's reversals of older payments", () => {
+    const priorMonth = "2026-12-01T05:59:59Z"; // November in Texas
+    const refund = { id: "refund", reason: "Return", amountCents: 1_000, by: "admin", at: ago(HOUR), completedAt: ago(HOUR) };
+    const chargeback = { id: "bank", status: "lost" as const, amountCents: 2_000, receivedAt: ago(HOUR), reasonCode: null, source: "manual" as const, respondedAt: null };
+    const rows = withCharges([
+      payment("live", { creditCents: 500, refund: { ...refund, completedAt: null } }),
+      payment("credited", { creditCents: 10_000 }),
+      payment("prior", { chargedAt: priorMonth, status: "refunded", refund }),
+      payment("void", { chargedAt: priorMonth, status: "refunded", refund: { ...refund, kind: "void", amountCents: 300 } }),
+      payment("lost", { chargedAt: priorMonth, chargeback }),
+      payment("open", { chargedAt: priorMonth, chargeback: { ...chargeback, status: "open" } }),
+      payment("demo", { test: true, refund }),
+      payment("failed", { status: "failed", chargedAt: null, amountCents: 3000 }),
+      payment("old-failure", { status: "failed", chargedAt: null, lastAttemptAt: priorMonth }),
+      payment("test-failure", { status: "failed", chargedAt: null, test: true }),
+    ]);
+    const summary = moneySummary(rows, NOW);
+    expect(summary.collectedCents).toBe(businessMetrics(rows, [], "month", NOW).money.netCents);
+    expect(summary).toMatchObject({ anyCharge: true, collectedCount: 1, collectedCents: 6200, reversedCents: 3300, failedCount: 1, failedCents: 3000 });
+  });
+
+  it("labels net payments in both languages and shows a negative month with no new payments", () => {
+    const rows = withCharges([payment("prior", {
+      chargedAt: "2026-11-22T06:00:00Z", status: "refunded",
+      refund: { id: "back", reason: "Return", amountCents: 8900, by: "admin", at: ago(HOUR), completedAt: ago(HOUR) },
+    })]);
+    const money = moneySummary(rows, NOW);
+    expect(money).toMatchObject({ collectedCount: 0, collectedCents: -8900 });
+    for (const locale of ["en", "es"] as const) {
+      const m = overviewCards(base("specialist", { locale, money })).find((c) => c.key === "money")!.metrics[0]!;
+      expect(m.label).toBe(locale === "en" ? "Net client payments this month" : "Cobros netos del mes");
+      expect(m.value).toBe("-$89.00");
+      expect(m.hint).toContain("$89.00");
+    }
+  });
+
+  it("test transactions alone do not create a revenue figure", () => {
+    const money = moneySummary(withCharges([payment("simulated", { test: true })]), NOW);
+    expect(money).toMatchObject({ anyCharge: false, collectedCents: 0, collectedCount: 0 });
+    expect(overviewCards(base("admin", { money })).find((c) => c.key === "money")!.metrics[0]!.value).toBeNull();
   });
 
   it("what could not be read says 'No data yet' and why, never 0", () => {

@@ -93,6 +93,12 @@ describe("HighLevel lead: what the webhook accepts", () => {
     expect(parsed.lead).toMatchObject({ contactId: "abcDEF12345", firstName: "José", lastName: "Luis Ramírez", phone: "+12105550199", state: "TX", goal: "auto", partnerCode: "jorge-trevino" });
   });
 
+  it("does not use webhook receipt time as evidence of consent", () => {
+    for (const consentAt of [undefined, "invalid", "2100-01-01T00:00:00Z"]) {
+      expect(parseHighLevelLead({ ...LEAD, consentAt }, NOW)).toMatchObject({ ok: true, lead: { consentAt: null } });
+    }
+  });
+
   it("refuses a lead without a name, a US phone, a state or the consent text", () => {
     const parsed = parseHighLevelLead({ phone: "12", state: "ZZ" }, NOW);
     expect(parsed.ok).toBe(false);

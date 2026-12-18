@@ -230,7 +230,7 @@ export async function replyToKeyword(
   try {
     const result = await deps.send(input.phone, decision.body);
     await db.from("live_replies").update({ status: result.sent ? "sent" : "failed", reason: result.sent ? null : "not_configured" }).eq("id", id);
-    if (input.channel === "whatsapp") {
+    if (result.sent && input.channel === "whatsapp") {
       await storeMessage(db, { phoneE164: input.phone, channel: "whatsapp", role: "assistant", source: "journey", text: decision.body });
     }
     return { matched: true, sent: result.sent, skipped: result.sent ? null : "failed", leadId };

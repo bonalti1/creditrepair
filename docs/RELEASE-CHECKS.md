@@ -2,6 +2,62 @@
 
 This change is for a staged Texas pilot. The public demo uses example records. A successful build, a working demo or a green public health response does not authorize enrollment. Keep customer communications, charges, outbound mail and scheduled jobs paused during migration and rehearsal. Use a separate staging database with synthetic customers.
 
+## January sales rehearsal
+
+Offer **Credalti Complete only**. The client identifies suspected errors and
+the team prepares and mails the letters. Run this rehearsal in English and
+Spanish with synthetic examples. Assign a named person to each shift before
+opening intake. Pause a channel if the team cannot verify consent, receipt or
+ownership of a lead.
+
+![Credalti Control owner view with sample results](review/control-en.png)
+
+1. **Check the offer.** Open `/precios`, `/registro`, a webinar, an invitation
+   and a private video link with an old DIY selection. Confirm that all new
+   offers lead to Complete and that `/equipo/planes` has no sales switch.
+   Confirm existing signed agreements still show their original terms.
+2. **Draft an ad in Control.** Use **Draft an ad** with a fictional topic
+   such as “How to read the same account across three credit reports.”
+   Check the label for AI or template origin. Review both languages,
+   the disclosure, destination and script. Adding a DIY offer, a promise
+   to delete an account or a guaranteed score should prevent handoff.
+   Keep client details out of prompts. Confirm platform eligibility for
+   the service and its destination before considering any paid campaign.
+3. **Review each handoff.** Check the draft in Content and open the saved
+   hook and script in Video Studio. Check the final attachment by eye.
+   Re-review older videos, export again and renew affected approvals before
+   scheduling. Reconcile ambiguous provider responses before retrying.
+   Retire old mascot ads. The historical mechanic clip is a test fixture.
+4. **Practice the conversation.** Open the priority inbox. Simulate a lead
+   arriving twice from the same ad. Check the original source, a single
+   lead record, an owner, language and consent. Verify handoff to a person
+   for requests, billing or sensitive questions. Check that an opt-out
+   stops outreach. Use the actual checkbox timestamp for HighLevel
+   `consentAt`. Review historical records before proactive messaging.
+5. **Verify automation separately.** Start with lead autopilot off. Review
+   the prewritten answers, daily caps, delay, quiet hours and last successful
+   lead job. In isolated testing, confirm that a request for a person,
+   an answered thread and a duplicate delivery do not produce extra replies.
+   Use an authorized test number and provider sandbox for delivery testing.
+6. **Check the result.** Compare the invitation, signature, confirmed
+   mailing, first eligible payment and any reversal with the underlying
+   records. The Meta column follows leads acquired in the last seven days.
+   New customers may pay later. The all-source follow-up count is a
+   separate workload measure. A sample or configured account cannot prove
+   that live generation, lead delivery or payment collection works.
+
+<details>
+<summary>Vista del administrador en español</summary>
+
+![Panel de Credalti Control con datos de ejemplo](review/control-es.png)
+
+El equipo revisa cada anuncio antes de publicarlo. En **Por atender**,
+asigna un responsable y comprueba la autorización para contactar al
+prospecto. Ante una solicitud de atención personal, pausa las respuestas
+automáticas. Revisa las firmas y los pagos por separado.
+
+</details>
+
 ## What to review
 
 | Where | What to try | Expected result |

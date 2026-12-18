@@ -265,6 +265,7 @@ describe("POST /api/webhooks/highlevel", () => {
     expect(res.body).toMatchObject({ ok: true, outcome: "created" });
     const { data } = await h.service.from("prospects").select("*").eq("id", res.body.prospectId as string).single();
     const row = data as Record<string, unknown>;
+    expect(row.consent_at).toBeNull();
     expect(row).toMatchObject({ source: "highlevel", highlevel_contact_id: "hlNew000001", goal: "mortgage", state: "TX", created_by: null, consent_text: CONSENT });
     expect(["ana", "luis"]).toContain(row.salesperson);
     expect((row.source_detail as Record<string, Record<string, unknown>>).firstTouch).toMatchObject({ campaign: "Formulario Casa propia", utm: { source: "facebook" } });
@@ -342,6 +343,12 @@ describe("POST /api/webhooks/highlevel", () => {
     as(null);
     const bad = await json(await route.POST(post({ firstName: "Ana", phone: "12" })));
     expect(bad.status).toBe(422);
+    expect(await json(await route.POST(post({ firstName: "Ana", phone: "12" })))).toMatchObject({ status: 422, body: { duplicate: true } });
+    const blocked = lead({ contactId: "hlGeorgia01", state: "GA", phone: "404-555-0105" });
+    expect(await json(await route.POST(post(blocked)))).toMatchObject({ status: 422, body: { problems: { state: "state_blocked" } } });
+    expect(await json(await route.POST(post(blocked)))).toMatchObject({ status: 422, body: { duplicate: true } });
+    expect(await h.sql("select 1 from public.waitlist where phone_e164 = '+14045550105'")).toHaveLength(0);
+    expect(await h.sql("select 1 from public.prospects where phone_e164 = '+14045550105'")).toHaveLength(0);
     expect(Object.keys(bad.body.problems as object).sort()).toEqual(["consent", "phone", "state"]);
     expect((await route.POST(post({ ...lead(), filler: "x".repeat(20_000) }))).status).toBe(413);
     expect((await route.POST(request("/api/webhooks/highlevel", { raw: "{not json", headers: { "x-credalti-secret": SECRET } }))).status).toBe(400);

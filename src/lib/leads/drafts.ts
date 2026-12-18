@@ -1,6 +1,6 @@
 import { BRAND } from "../brand";
 import { redactSensitive } from "../intake/redact";
-import { askLibrary } from "../site/askAlti";
+import { askLibrary, containsPersonalData } from "../site/askAlti";
 import { bestMatch, type AnswerMatch, type SavedAnswer } from "../staff/answers";
 import type { ReplyProblem } from "../staff/conversation";
 import { DRAFT_MESSAGES, draftProblems, type DraftCaller } from "../staff/drafts";
@@ -52,6 +52,11 @@ export type LeadDraftOutcome =
 
 const MAX_LINES = 12;
 
+function safeContext(text: string): string {
+  if (containsPersonalData(text) || /\b(password|contraseña|passcode|clave de acceso)\b/i.test(text)) return "[REDACTED]";
+  return redactSensitive(text);
+}
+
 /** What the lead wrote since the last answer, or their last message. */
 export function leadQuestion(messages: readonly LeadMessage[]): string | null {
   const lastAnswer = [...messages].reverse().find((m) => m.role === "assistant" && m.source !== "journey");
@@ -75,10 +80,10 @@ export function leadDraftUserMessage(input: { lead: Lead; messages: readonly Lea
   lines.push("CONVERSACIÓN RECIENTE (la más nueva al final):");
   for (const m of input.messages.slice(-MAX_LINES)) {
     const who = m.role === "user" ? "Prospecto" : m.source === "human" ? `Equipo (${m.authorName ?? "persona"})` : `${BRAND.assistant} (IA)`;
-    lines.push(`${who}: ${redactSensitive(m.text.replace(/\s+/g, " ").trim()).slice(0, 800)}`);
+    lines.push(`${who}: ${safeContext(m.text.replace(/\s+/g, " ").trim()).slice(0, 800)}`);
   }
   lines.push("");
-  lines.push(`LO QUE HAY QUE RESPONDER: ${redactSensitive(input.question).slice(0, 1000)}`);
+  lines.push(`LO QUE HAY QUE RESPONDER: ${safeContext(input.question).slice(0, 1000)}`);
   if (input.savedAnswer) {
     lines.push("");
     lines.push(`RESPUESTA APROBADA DEL EQUIPO QUE SE PARECE (a «${input.savedAnswer.question}»):`);
@@ -98,7 +103,12 @@ export async function draftLeadReply(
 ): Promise<LeadDraftOutcome> {
   const words = DRAFT_MESSAGES[input.locale ?? "en"];
   const question = leadQuestion(input.messages);
-  const savedAnswer = question ? bestMatch(question, input.savedAnswers ?? [], undefined, leadLanguage(input.lead)) : null;
+  const approved = (input.savedAnswers ?? []).filter((answer) => !checkLeadReply(answer.answer, answer.language).length
+    && !draftProblems(answer.answer, answer.language).length && safeContext(answer.question) === answer.question && safeContext(answer.answer) === answer.answer);
+  const savedAnswer = question ? bestMatch(question, approved, undefined, leadLanguage(input.lead)) : null;
+  if (input.lead.optedOutAt || (question && (safeContext(question) !== question || /\[(attachment|private information) withheld\]/i.test(question)))) {
+    return { ok: false, code: "failed_rules", message: input.locale === "es" ? "Revisa esta conversación en persona antes de responder." : "Review this conversation personally before replying.", savedAnswer: null };
+  }
   if (!question) return { ok: false, code: "nothing_to_answer", message: input.locale === "es" ? "El prospecto no tiene un mensaje esperando respuesta." : "The lead has no message waiting for an answer.", savedAnswer };
   if (!caller) return { ok: false, code: "not_configured", message: words.noKey, savedAnswer };
   let reasons: string[] = [];

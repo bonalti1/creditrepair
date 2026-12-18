@@ -65,10 +65,13 @@ async function rows(query: PromiseLike<{ data: unknown; error: { message: string
 
 function prospectPermission(prospect?: Row | null): string | null {
   const wording = str(prospect?.consent_text);
-  if (!wording || !/\bwhats\s*app\b/i.test(wording)) return null;
-  // Generic permission to call/email and a bare mention of WhatsApp do not authorize follow-up.
-  if (!/\b(?:i (?:agree|consent|authorize)|acepto|autorizo|doy mi consentimiento)\b/i.test(wording)) return null;
-  if (/\b(?:do not|don't|never|no|nunca)\b[^.!?]*\bwhats\s*app\b/i.test(wording)) return null;
+  // Permission and the channel must be connected. A checkbox allowing email
+  // plus a WhatsApp disclaimer elsewhere on the form is not permission.
+  if (!wording) return null;
+  const statements = wording.split(/[.!?\n]/).filter((s) => /\bwhats\s*app\b/i.test(s));
+  if (statements.some((s) => /\b(?:do not|don['’]t|never|no|nunca|except|excepto|excluding|salvo|without|sin)\b/i.test(s))) return null;
+  if (!statements.some((s) => /\b(?:i (?:agree|consent|authorize)|acepto|autorizo|doy mi consentimiento)\b/i.test(s)
+    && /\b(?:contact\w*|message\w*|mensajes?|escrib\w*|notifi\w*)\b/i.test(s))) return null;
   return iso(prospect?.consent_at);
 }
 

@@ -48,6 +48,12 @@ export function waitingSince(lead: Lead): string | null {
   return lead.lastInboundAt;
 }
 
+/** The waiting filter also includes explicit requests for a person with no open chat. */
+export function needsHumanReply(lead: Lead): boolean {
+  if (lead.optedOutAt || isClosed(effectiveStage(lead))) return false;
+  return !!(lead.handoff || (lead.signup?.wantsPerson && !lead.lastHumanAt) || waitingSince(lead));
+}
+
 export function waitingMinutes(lead: Lead, now: Date): number | null {
   const since = waitingSince(lead);
   return since ? Math.max(0, Math.floor((now.getTime() - Date.parse(since)) / MINUTE)) : null;
@@ -95,7 +101,7 @@ export function filterLeads(leads: readonly Lead[], filter: LeadFilter, viewerHa
   const digits = q.replace(/\D/g, "");
   return leads.filter((lead) => {
     const stage = effectiveStage(lead);
-    if (filter === "waiting" && !waitingSince(lead)) return false;
+    if (filter === "waiting" && !needsHumanReply(lead)) return false;
     if (filter === "mine" && lead.salesperson !== viewerHandle) return false;
     if (filter === "unassigned" && lead.salesperson) return false;
     if (filter === "all" && stage === "archived") return false;

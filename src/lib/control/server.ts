@@ -120,15 +120,19 @@ export async function loadControlExtras(reader: SupabaseClient, db: SupabaseClie
   // The Video Studio, SEO and Ideas in numbers (control/marketing.ts), each for the role that may open it and
   // read the way its own screen reads it (the service role after the same capability, as their routes do;
   // the ideas board through the member's own connection). Titles, statuses and dates only.
-  const [video, seo, ideas] = await Promise.all([
+  const [video, seo, ideas, leadAutoEnabled] = await Promise.all([
     can(member.role, "content.view") ? loadVideoSummary(db) : Promise.resolve(null),
     can(member.role, "seo.view") ? loadSeoSummary(db) : Promise.resolve(null),
     can(member.role, "ideas.add") ? loadIdeasSummary(reader, now) : Promise.resolve(null),
+    can(member.role, "launch") && can(member.role, "leads.work")
+      ? readLeadAutomation(reader).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   return {
     content,
     ads,
+    leadAutoEnabled,
     video,
     seo,
     ideas,
@@ -139,6 +143,12 @@ export async function loadControlExtras(reader: SupabaseClient, db: SupabaseClie
     health,
     partnerNotes,
   };
+}
+
+async function readLeadAutomation(reader: SupabaseClient): Promise<boolean | null> {
+  const { data, error } = await reader.from("lead_autopilot_settings").select("enabled").eq("id", true).maybeSingle();
+  if (error) return null;
+  return data?.enabled === true;
 }
 
 /** The content board in numbers, through the member's own connection; null when it could not be read. */

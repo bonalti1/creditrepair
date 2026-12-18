@@ -2,7 +2,8 @@ import { aiByline, BRAND } from "../brand";
 import { clientTimeZone, isQuietHour, localDay } from "../autopilot/clock";
 import { parseOptKeyword } from "../autopilot/optout";
 import { checkClaimGuardrails, checkMarketingCopy } from "../compliance/guardrails";
-import { containsPersonalData, isGreeting, libraryAnswer, replyProblem } from "../site/askAlti";
+import { containsPersonalData, DIY_WORDS, isGreeting, libraryAnswer, replyProblem } from "../site/askAlti";
+import { matchKeyword, parseKeywords } from "../live/keywords";
 import { checkLeadReply } from "./followUp";
 import { STAFF_TIME_ZONE } from "../staff/stage";
 import { effectiveStage, isClosed, leadLanguage, whatsappWindow } from "./inbox";
@@ -72,6 +73,7 @@ export interface DecisionInput {
   now: Date;
   /** The app's address, for the signup link ("https://credalti.com"). */
   appUrl: string;
+  diy?: boolean;
 }
 
 /** One automatic answer per inbound message, ever. */
@@ -94,24 +96,25 @@ const HANDOFF_WORDS: ReadonlyArray<[HandoffReason, RegExp]> = [
   ["legal", /\s(abogad|lawyer|attorney|sue\s|demand|lawsuit|court|corte|juez|judge|cfpb|ftc|bbb|fiscal|legal\s|ley\s|law\s|derecho)/],
   ["billing", /\s(precio|price|cost|cuesta|cuanto cuesta|cuanto cobra|cuanto es|cuanto pago|how much|pago|pagar|pay\s|payment|cobr|charge|charg|refund|reembols|devoluc|cancel|tarjeta|card|fee|cuota|dinero|money|\$)/],
   ["results", /\s(garantiz|guarant|puntos|points|score|puntaje|subir|raise|boost|borrar|eliminar|delete|remove|quitar|how fast|que tan rapido|aprob|approv)/],
-  ["wants_person", /\s(persona|humano|human|agent|agente|alguien|someone|somebody|representative|representante|llamame|llamenme|call me|call\s|llamada|hablar con|talk to|speak to)/],
+  ["wants_person", /\s(persona|humano|human|agent|agente|alguien|someone|somebody|representative|representante|llamame|llamenme|call me|call\s|llamada|hablar con|talk to|speak to|live chat|real person|team member)/],
 ];
 
 /** Why a person must take this chat, or null. */
 export function handoffReason(text: string): HandoffReason | null {
-  if (containsPersonalData(text)) return "personal_data";
+  if (containsPersonalData(text) || /\[private information withheld\]|\[attachment withheld\]|\b(ssn|itin|password|contraseña|seguro social)\b/i.test(text)) return "personal_data";
   const t = fold(text);
   for (const [reason, pattern] of HANDOFF_WORDS) if (pattern.test(t)) return reason;
   return null;
 }
 
-const SIGNUP_WORDS = /\s(sign up|signup|register|registr|inscrib|empez|start|comenz|link|enlace|where do i|donde|como empiezo|how do i begin|how do i start|unirme|join)/;
+const SIGNUP_WORDS = /\s(sign up|signup|register|registr|inscrib|empez|start|comenz|how do i begin|unirme|join|send (?:me )?(?:the |a )?link|mandame (?:el |un )?enlace)/;
+const NO_SIGNUP = /\b(don t|do not|not ready|not interested|stop|no quiero|no puedo|no me interesa|no deseo|ya no)\b/;
 
 // ── The words ───────────────────────────────────────────────────────────
 
 const GREETING: Record<"en" | "es", string> = {
-  en: `Hi! I'm ${BRAND.assistant}, ${BRAND.name}'s AI assistant, not a person. Thanks for writing. A person on our team will answer you here. If you have a question about how the service works, write it and I'll share what our FAQ says.`,
-  es: `¡Hola! Soy ${BRAND.assistant}, el asistente con IA de ${BRAND.name}, no una persona. Gracias por escribir. Una persona de nuestro equipo te responde aquí. Si tienes una pregunta sobre cómo funciona el servicio, escríbela y te comparto lo que dicen nuestras preguntas frecuentes.`,
+  en: `Hi! I'm ${BRAND.assistant}, ${BRAND.name}'s AI assistant, not a person. Thanks for writing. You can ask for a person in this chat. If you have a question about how the service works, write it and I'll share what our FAQ says.`,
+  es: `¡Hola! Soy ${BRAND.assistant}, el asistente con IA de ${BRAND.name}, no una persona. Gracias por escribir. Puedes pedir hablar con una persona en este chat. Si tienes una pregunta sobre cómo funciona el servicio, escríbela y te comparto lo que dicen nuestras preguntas frecuentes.`,
 };
 
 const FAQ_INTRO: Record<"en" | "es", string> = {
@@ -125,8 +128,8 @@ const FAQ_OUTRO: Record<"en" | "es", string> = {
 };
 
 const SIGNUP: Record<"en" | "es", (url: string) => string> = {
-  en: (url) => `You can sign up in a chat with me, at your own pace, in about 10 minutes: ${url} You read the agreement before signing and have 3 business days to cancel. A person on our team can also answer your questions here first.`,
-  es: (url) => `Puedes registrarte en un chat conmigo, a tu ritmo, en unos 10 minutos: ${url} Lees el acuerdo antes de firmar y tienes 3 días hábiles para cancelar. Si prefieres, una persona de nuestro equipo te responde primero aquí.`,
+  en: (url) => `You can sign up in a chat with me, at your own pace: ${url} You read the agreement before signing and have 3 business days to cancel. A person on our team can also answer your questions here first.`,
+  es: (url) => `Puedes registrarte en un chat conmigo, a tu ritmo: ${url} Lees el acuerdo antes de firmar y tienes 3 días hábiles para cancelar. Si prefieres, puedes pedir hablar con una persona de nuestro equipo aquí primero.`,
 };
 
 /** "🤖 Alti · AI assistant" on its own line, then the words: every automatic message says it is AI. */
@@ -144,34 +147,35 @@ export function signupUrl(appUrl: string, salesperson: string | null, locale: "e
 }
 
 /** Why automatic words may not go out, or null. The claim rules, the staff reply rules and "Ask Alti"'s checks. */
-export function autoWordsProblem(text: string): string | null {
+export function autoWordsProblem(text: string, diy = false): string | null {
   if (checkClaimGuardrails(text).length > 0 || checkMarketingCopy(text).length > 0) return "claims";
-  if (checkLeadReply(text, "en").length > 0) return "claims";
+  if (checkLeadReply(text, "en", diy).length > 0) return "claims";
   // The link and the label are ours; the words around them are checked as "Ask Alti" checks a reply.
   const words = text.replace(/https?:\/\/\S+/g, "").replace(/🤖[^\n]*\n/, "");
-  return replyProblem(words) === "too_long" ? null : replyProblem(words);
+  return replyProblem(words, { diy });
 }
 
 /** The words for an automatic answer to `text`, or why there are none (a hand-off). */
 export function composeAutoReply(
   text: string,
-  context: { firstAnswer: boolean; locale: "en" | "es"; sendSignupLink: boolean; appUrl: string; salesperson: string | null },
+  context: { firstAnswer: boolean; locale: "en" | "es"; sendSignupLink: boolean; appUrl: string; salesperson: string | null; diy?: boolean },
 ): { kind: AutoKind; body: string } | { handoff: HandoffReason } {
   const reason = handoffReason(text);
   if (reason) return { handoff: reason };
   const { locale } = context;
   const t = fold(text);
+  if (NO_SIGNUP.test(t) || (!context.diy && DIY_WORDS.test(text))) return { handoff: "no_fact" };
   let reply: { kind: AutoKind; words: string } | null = null;
   if (context.sendSignupLink && SIGNUP_WORDS.test(t)) {
     reply = { kind: "signup_link", words: SIGNUP[locale](signupUrl(context.appUrl, context.salesperson, locale)) };
   } else {
-    const faq = isGreeting(text) ? null : libraryAnswer(text, locale);
+    const faq = isGreeting(text) ? null : libraryAnswer(text, locale, context.diy);
     if (faq) reply = { kind: "faq", words: `${FAQ_INTRO[locale]} ${faq.a}\n\n${FAQ_OUTRO[locale]}` };
-    else if (context.firstAnswer) reply = { kind: "greeting", words: GREETING[locale] };
+    else if (context.firstAnswer && isGreeting(text)) reply = { kind: "greeting", words: GREETING[locale] };
   }
   if (!reply) return { handoff: "no_fact" };
   const body = labelled(reply.words, locale);
-  if (autoWordsProblem(body)) return { handoff: "guardrails" };
+  if (autoWordsProblem(body, context.diy)) return { handoff: "guardrails" };
   return { kind: reply.kind, body };
 }
 
@@ -184,6 +188,7 @@ export function decideAutoReply(input: DecisionInput): AutoDecision {
   if (lead.signedAt || lead.clientUserId) return { action: "skip", reason: "client" };
   if (isClosed(effectiveStage(lead))) return { action: "skip", reason: "closed" };
   if (lead.optedOutAt) return { action: "skip", reason: "opted_out" };
+  if (lead.handoff || (lead.signup?.wantsPerson && !lead.lastHumanAt)) return { action: "skip", reason: "person" };
 
   const real = messages.filter((m) => m.source !== "highlevel");
   const last = real[real.length - 1];
@@ -201,8 +206,13 @@ export function decideAutoReply(input: DecisionInput): AutoDecision {
   // The lead's own words since the last answer: several short messages get one answer.
   const lastAnswer = [...real].reverse().find((m) => m.role === "assistant");
   const pending = real.filter((m) => m.role === "user" && (!lastAnswer || m.at > lastAnswer.at));
-  const text = pending.map((m) => m.text).join("\n").slice(0, 2000);
-  if (parseOptKeyword(text.trim())) return { action: "skip", reason: "keyword" };
+  if (parseOptKeyword(last.text.trim()) || matchKeyword(last.text, parseKeywords())) return { action: "skip", reason: "keyword" };
+  // Inspect every pending question before shortening the text for FAQ matching.
+  for (const message of pending) {
+    const reason = handoffReason(message.text);
+    if (reason) return { action: "handoff", reason, inboundAt, dedupeKey };
+  }
+  const text = pending.map((m) => m.text).join("\n").slice(-2000);
 
   // A hand-off is never held back by quiet hours or caps: a person must know.
   const locale = leadLanguage(lead);
@@ -212,6 +222,7 @@ export function decideAutoReply(input: DecisionInput): AutoDecision {
     sendSignupLink: settings.sendSignupLink,
     appUrl: input.appUrl,
     salesperson: lead.salesperson,
+    diy: input.diy,
   });
   if ("handoff" in reply) return { action: "handoff", reason: reply.handoff, inboundAt, dedupeKey };
 

@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { optReply, parseOptKeyword } from "@/lib/autopilot/optout";
-import { recordOptChange } from "@/lib/autopilot/store";
-import { BRAND } from "@/lib/brand";
+import { isOptedOut, recordOptChange } from "@/lib/autopilot/store";
+import { loadAutopilotSettings } from "@/lib/leads/inboxServer";
+import { checkLeadReply } from "@/lib/leads/followUp";
+import { containsPersonalData, isGreeting } from "@/lib/site/askAlti";
 import { replyLanguage } from "@/lib/coach/language";
 import { coachSystemPrompt, replyLanguageLine } from "@/lib/coach/systemPrompt";
 import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { checkClaimGuardrails } from "@/lib/compliance/guardrails";
+import { COMPLETE_RESPONSIBILITIES, offersSelfService } from "@/lib/service/clientAvailability";
 import { clientOption } from "@/lib/service/server";
 import { loadWhatsAppThread, storeMessage, toE164, toModelMessages } from "@/lib/chat/history";
 import { CLIENT_FALLBACK_REPLIES, LEAD_GREETINGS, sendWhatsAppText } from "@/lib/integrations/whatsapp";
@@ -14,9 +17,7 @@ import { reportError } from "@/lib/observability/errors";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { safeEqual, verifyMetaSignature } from "@/lib/security/signatures";
 import { getAdminClient } from "@/lib/supabase/admin";
-import { liveLink } from "@/lib/live/keywords";
-import { decideKeywordReply } from "@/lib/live/replies";
-import { ensureFunnelLead, KEYWORD_SENDERS, keywordOf, replyToKeyword } from "@/lib/live/server";
+import { ensureFunnelLead, KEYWORD_SENDERS, keywordOf, optedOut, replyToKeyword } from "@/lib/live/server";
 
 // Inbound WhatsApp (Cloud API webhook). Closes the loop on the WhatsApp layer:
 // users can reply to our notifications and reach the coach without opening the
@@ -34,13 +35,8 @@ import { ensureFunnelLead, KEYWORD_SENDERS, keywordOf, replyToKeyword } from "@/
 // greeting) live with the rest of the WhatsApp copy in integrations/whatsapp.ts.
 const AI_PREFIX = "🤖 ";
 
-// Sales comes first. Someone writing in who is not yet a customer (no profile
-// with that phone number) is a lead, and leads are handled by a person. The assistant
-// introduces itself once, says a teammate will write, and then stays quiet so
-// it never talks over the salesperson. Customers get the assistant as before.
-// Set WHATSAPP_LEAD_REPLIES=ai to let the assistant answer leads too; it is then told
-// that the person is not a client yet, so it explains the service and leaves
-// prices and everything else to the team.
+// Only a client can reach the coach. Control's lead autopilot handles its own
+// queue, including greetings. While off, only a plain first hello gets a fixed greeting.
 const LEAD_GREETING_WINDOW_MS = 24 * 60 * 60_000;
 
 // Per-sender cap on AI replies: 12 in 5 minutes is far above a real
@@ -48,25 +44,15 @@ const LEAD_GREETING_WINDOW_MS = 24 * 60 * 60_000;
 const SENDER_LIMIT = 12;
 const SENDER_WINDOW_MS = 5 * 60_000;
 
-// Meta redelivers on slow responses. The database enforces "once" through the
-// unique external_id; this in-memory set covers the no-database case.
-const seenIds = new Set<string>();
-function firstTimeSeen(id: string): boolean {
-  if (seenIds.has(id)) return false;
-  if (seenIds.size > 5000) seenIds.clear();
-  seenIds.add(id);
-  return true;
-}
-
-/** Tell the sales channel a new lead wrote in. Optional: needs SALES_WEBHOOK_URL. */
-async function notifySales(phoneE164: string): Promise<void> {
+/** Optional notification. A person's number and words stay in the inbox. */
+async function notifySales(): Promise<void> {
   const url = process.env.SALES_WEBHOOK_URL;
   if (!url) return;
   try {
     await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: `Nuevo prospecto por WhatsApp: ${phoneE164}. ${BRAND.assistant} ya lo saludó; falta que le escriba una persona.` }),
+      body: JSON.stringify({ text: "Nuevo mensaje de un prospecto por WhatsApp. Revisa la bandeja de Credalti Control." }),
       signal: AbortSignal.timeout(4000),
     });
   } catch {
@@ -108,10 +94,10 @@ async function leadFromAd(db: NonNullable<ReturnType<typeof getAdminClient>>, ph
   const adId = msg.referral?.source_type === "ad" ? String(msg.referral.source_id ?? "").trim() : "";
   if (!/^\d{3,25}$/.test(adId)) return;
   const at = new Date().toISOString();
-  await db
+  const { error } = await db
     .from("leads")
-    .upsert({ phone_e164: phone, source: "whatsapp", first_touch: { channel: "whatsapp", at, ad: { adId, via: "ctwa" } }, created_at: at }, { onConflict: "phone_e164", ignoreDuplicates: true })
-    .then(() => undefined, () => undefined);
+    .upsert({ phone_e164: phone, source: "whatsapp", first_touch: { channel: "whatsapp", at, ad: { adId, via: "ctwa" } }, created_at: at }, { onConflict: "phone_e164", ignoreDuplicates: true });
+  if (error) throw new Error("Could not save the lead’s ad attribution");
 }
 
 export async function POST(req: Request) {
@@ -120,13 +106,12 @@ export async function POST(req: Request) {
   if (rawBody.length > 1_000_000) return NextResponse.json({ error: "Payload too large" }, { status: 413 });
 
   const appSecret = process.env.WHATSAPP_APP_SECRET;
-  const whatsappConfigured = Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
   if (appSecret) {
     if (!verifyMetaSignature(rawBody, req.headers.get("x-hub-signature-256"), appSecret)) {
       return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
     }
-  } else if (whatsappConfigured) {
-    // Live credentials but no way to authenticate the caller: fail closed.
+  } else {
+    // Inbound messages write leads and consent even if outbound messaging is disabled.
     await reportError(new Error("WHATSAPP_APP_SECRET is not set; inbound WhatsApp webhook is refusing requests"), {
       where: "api/webhooks/whatsapp",
     });
@@ -146,34 +131,50 @@ export async function POST(req: Request) {
   const db = getAdminClient();
   let handled = 0;
 
+  const unavailable = () => NextResponse.json({ error: "Inbound storage unavailable" }, { status: 503 });
+  if (!db && messages.length) return unavailable();
   for (const msg of messages) {
-    if (msg.type !== "text" || !msg.text?.body) continue;
-    if (msg.id && !firstTimeSeen(msg.id)) continue;
-
-    const question = msg.text.body.slice(0, 2000);
+    if (!db || !msg.id || typeof msg.from !== "string") continue;
+    const attachment = ["image", "document", "video", "audio", "contacts", "location"].includes(msg.type);
+    const original = msg.type === "text" && typeof msg.text?.body === "string" ? msg.text.body.trim() : "";
+    if (!original && !attachment) continue;
+    const privateData = containsPersonalData(original) || /\b(password|contraseña|passcode|clave de acceso)\b/i.test(original);
+    const question = attachment ? "[attachment withheld]" : privateData ? "[private information withheld]" : original.slice(0, 4000);
     const phone = toE164(msg.from);
-    if (!phone) continue;
-
-    let userId: string | null = null;
-    /** The client's saved language (profiles.locale); null for a lead. */
-    let savedLocale: string | null = null;
-    if (db) {
-      const { data: profile } = await db.from("profiles").select("id, locale").eq("phone_e164", phone).maybeSingle();
-      userId = (profile?.id as string | undefined) ?? null;
-      savedLocale = (profile?.locale as string | undefined) ?? null;
-      if (!userId) await leadFromAd(db, phone, msg);
-      // A keyword from the live funnel (docs/LIVE-FUNNEL.md): the lead starts with the funnel in its first touch.
-      const live = !userId ? keywordOf(question) : null;
-      if (live) {
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) continue;
+    const now = new Date();
+    const sentAt = Number(msg.timestamp) * 1000;
+    const inboundAt = msg.timestamp && /^\d{9,11}$/.test(msg.timestamp) && sentAt <= now.getTime() ? new Date(sentAt) : now;
+    const stale = now.getTime() - inboundAt.getTime() >= LEAD_GREETING_WINDOW_MS;
+    const opt = parseOptKeyword(question);
+    const { data: profile, error: profileError } = await db.from("profiles").select("id, locale").eq("phone_e164", phone).maybeSingle();
+    if (profileError) return unavailable();
+    const userId = (profile?.id as string | undefined) ?? null;
+    const savedLocale = (profile?.locale as string | undefined) ?? null;
+    const isLead = userId === null;
+    const keyword = isLead ? keywordOf(question) : null;
+    try {
+      if (opt || keyword || msg.referral) {
+        const previous = await db.from("chat_messages").select("id").eq("external_id", msg.id).maybeSingle();
+        if (previous.error) return unavailable();
+        if (previous.data) continue;
+      }
+      if (isLead) await leadFromAd(db, phone, msg);
+      if (keyword) {
         await ensureFunnelLead(db, {
           phone,
           channel: "whatsapp",
-          origin: { tag: "webinar", platform: "whatsapp", keyword: live.keyword.word, campaign: live.campaign, src: "whatsapp" },
-          locale: live.keyword.locale,
-          now: new Date(),
-        }).catch((error) => reportError(error, { where: "api/webhooks/whatsapp:live-lead" }));
+          origin: { tag: "webinar", platform: "whatsapp", keyword: keyword.keyword.word, campaign: keyword.campaign, src: "whatsapp" },
+          locale: keyword.keyword.locale,
+          now,
+        });
       }
-
+      // Persist consent before acknowledging this delivery. A failed consent
+      // write must remain retryable, and an old START cannot undo a newer STOP.
+      if (opt && (!stale || opt.kind === "opt_out")) {
+        await recordOptChange(db, { userId, phone, kind: opt.kind, channel: "whatsapp", keyword: opt.keyword });
+      }
+      // The database's unique provider id survives restarts and parallel deliveries.
       const fresh = await storeMessage(db, {
         userId,
         phoneE164: phone,
@@ -181,99 +182,63 @@ export async function POST(req: Request) {
         role: "user",
         source: "journey",
         text: question,
-        externalId: msg.id ?? null,
+        externalId: msg.id,
+        inboundAt: inboundAt === now ? undefined : inboundAt.toISOString(),
+        retryOnFailure: true,
       });
-      // A failed insert with an id is a redelivery we already answered.
-      if (!fresh && msg.id) continue;
-
-      await db
-        .from("events")
-        .insert({ user_id: userId, kind: "whatsapp_inbound", payload: { from: msg.from } })
-        .then(() => undefined, () => undefined);
+      if (!fresh) continue;
+    } catch (error) {
+      await reportError(error, { where: "api/webhooks/whatsapp:inbound", userId });
+      return unavailable();
     }
-
-    // "BAJA" / "STOP" (or "ALTA" / "START"): recorded and answered once, and
-    // nothing else is done with the message (autopilot/optout.ts). Honored by
-    // every automatic message from the next run on.
-    const opt = parseOptKeyword(question);
+    await db.from("events").insert({ user_id: userId, kind: "whatsapp_inbound", payload: {} }).then(() => undefined, () => undefined);
+    if (stale) continue;
     if (opt) {
       try {
-        if (db) {
-          await recordOptChange(db, { userId, phone, kind: opt.kind, channel: "whatsapp", keyword: opt.keyword });
-        }
-        const locale = opt.keyword === "STOP" || opt.keyword === "START" || opt.keyword === "UNSUBSCRIBE" ? "en" : "es";
-        await sendWhatsAppText(phone.slice(1), optReply(opt.kind, locale), "whatsapp:opt-keyword");
-        handled += 1;
+        const locale = ["BAJA", "PARAR", "ALTO", "NO MAS", "NO MAS MENSAJES", "CANCELAR", "ALTA", "SUSCRIBIR"].includes(opt.keyword) ? "es" : "en";
+        if ((await sendWhatsAppText(phone.slice(1), optReply(opt.kind, locale), "whatsapp:opt-keyword")).sent) handled += 1;
       } catch (error) {
         await reportError(error, { where: "api/webhooks/whatsapp:opt", userId });
       }
       continue;
     }
-
+    if (await optedOut(db, phone, "whatsapp") || (userId && await isOptedOut(db, userId))) continue;
     if (!checkRateLimit(`whatsapp:${phone}`, SENDER_LIMIT, SENDER_WINDOW_MS).allowed) continue;
 
     // Answer in the language of the message; when it does not say, the client's saved language (English otherwise).
     const language = replyLanguage(question, savedLocale === "es" ? "es" : "en");
 
-    const isLead = userId === null;
-
-    // The live funnel's keyword ("CREDIT"): one automatic reply with the /live link instead of the
-    // greeting (live/server.ts: once per person and keyword in the window, STOP and quiet hours
-    // respected; a reply to a message they just sent, as the greeting is).
-    const keyword = isLead ? keywordOf(question) : null;
     if (keyword) {
-      const now = new Date();
-      const inboundAt = msg.timestamp && /^\d{9,11}$/.test(msg.timestamp) ? new Date(Number(msg.timestamp) * 1000).toISOString() : now.toISOString();
       try {
-        if (db) {
-          const outcome = await replyToKeyword(
-            db,
-            { channel: "whatsapp", phone, match: keyword, inboundRef: msg.id ?? `${phone}:${inboundAt}`, inboundAt, isClient: false, savedLocale: null, appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "", now },
-            KEYWORD_SENDERS.whatsapp,
-          );
-          if (outcome.sent) {
-            handled += 1;
-            await notifySales(phone);
-          }
-        } else if (checkRateLimit(`live-keyword:${phone}:${keyword.keyword.word}`, 1, 7 * 24 * 60 * 60_000).allowed) {
-          // No database: the same words, deduped in memory.
-          const locale = keyword.keyword.locale ?? "en";
-          const link = liveLink(process.env.NEXT_PUBLIC_APP_URL ?? "", { src: "whatsapp", keyword: keyword.keyword.word, campaign: keyword.campaign, locale });
-          const decision = decideKeywordReply({ channel: "whatsapp", isClient: false, optedOut: false, lastReplyAt: null, inboundAt, state: null, locale, link, now });
-          if (decision.action === "send" && (await KEYWORD_SENDERS.whatsapp.send(phone, decision.body)).sent) handled += 1;
-        }
+        const outcome = await replyToKeyword(
+          db,
+          { channel: "whatsapp", phone, match: keyword, inboundRef: msg.id, inboundAt: inboundAt.toISOString(), isClient: false, savedLocale: null, appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "", now },
+          KEYWORD_SENDERS.whatsapp,
+        );
+        if (outcome.sent) handled += 1;
+        await notifySales();
       } catch (error) {
         await reportError(error, { where: "api/webhooks/whatsapp:live-keyword" });
       }
       continue;
     }
 
-    if (isLead && process.env.WHATSAPP_LEAD_REPLIES !== "ai") {
-      // One greeting per lead per day; after that the thread belongs to sales.
-      const firstToday = checkRateLimit(`whatsapp-lead:${phone}`, 1, LEAD_GREETING_WINDOW_MS).allowed;
-      const alreadyGreeted = db
-        ? (await loadWhatsAppThread(db, phone, { limit: 20 })).some((turn) => turn.role === "assistant")
-        : false;
-      if (firstToday && !alreadyGreeted) {
-        try {
-          await sendWhatsAppText(phone.slice(1), AI_PREFIX + LEAD_GREETINGS[language], "whatsapp:lead-greeting");
-          if (db) {
-            await storeMessage(db, {
-              phoneE164: phone,
-              channel: "whatsapp",
-              role: "assistant",
-              source: "journey",
-              text: LEAD_GREETINGS[language],
-            });
-            await db
-              .from("events")
-              .insert({ kind: "whatsapp_lead", payload: { from: msg.from } })
-              .then(() => undefined, () => undefined);
+    if (isLead) {
+      const thread = await loadWhatsAppThread(db, phone, { limit: 2 });
+      if (thread.length === 1) {
+        await notifySales();
+        await db.from("events").insert({ kind: "whatsapp_lead", payload: {} }).then(() => undefined, () => undefined);
+        if (isGreeting(question) && !(await loadAutopilotSettings(db)).enabled
+            && checkRateLimit(`whatsapp-lead:${phone}`, 1, LEAD_GREETING_WINDOW_MS).allowed) {
+          try {
+            const greeting = AI_PREFIX + LEAD_GREETINGS[language];
+            if ((await sendWhatsAppText(phone.slice(1), greeting, "whatsapp:lead-greeting")).sent) {
+              await storeMessage(db, { phoneE164: phone, channel: "whatsapp", role: "assistant", source: "journey", text: greeting });
+              handled += 1;
+            }
+          } catch (error) {
+            await reportError(error, { where: "api/webhooks/whatsapp:lead" });
           }
-          await notifySales(phone);
-          handled += 1;
-        } catch (error) {
-          await reportError(error, { where: "api/webhooks/whatsapp:lead" });
         }
       }
       continue;
@@ -281,23 +246,20 @@ export async function POST(req: Request) {
 
     let reply = CLIENT_FALLBACK_REPLIES[language];
     const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (apiKey) {
+    if (apiKey && !attachment && !privateData) {
       try {
-        const thread = db ? await loadWhatsAppThread(db, phone) : [];
-        const context = toModelMessages(
-          thread.length > 0 ? thread : [{ role: "user", text: question }],
-        );
+        const thread = await loadWhatsAppThread(db, phone);
+        const context = toModelMessages(thread.filter((turn) => !containsPersonalData(turn.text)));
+        const mode = await clientOption(db, userId);
+        const offered = await diyOffered();
         const client = new Anthropic({ apiKey });
         const response = await client.messages.create({
           model: "claude-sonnet-5",
           max_tokens: 600,
           system:
-            coachSystemPrompt(db && userId ? await clientOption(db, userId) : undefined, savedLocale === "es" ? "es" : "en", { diyOffered: await diyOffered() }) +
+            coachSystemPrompt(mode, savedLocale === "es" ? "es" : "en", { diyOffered: offered }) +
             `\n\n${replyLanguageLine(language)}` +
-            "\n\nContexto: estás respondiendo por WhatsApp. Sé breve (máximo ~4 oraciones) y cálido." +
-            (isLead
-              ? " Esta persona todavía no es cliente: explícale cómo funciona el servicio, no des precios y dile que una persona del equipo le responde aquí mismo."
-              : ""),
+            "\n\nContexto: estás respondiendo por WhatsApp. Sé breve (máximo ~4 oraciones) y cálido.",
           messages: context.length > 0 ? context : [{ role: "user", content: question }],
         });
         const text = response.content
@@ -305,30 +267,30 @@ export async function POST(req: Request) {
           .map((b) => b.text)
           .join("")
           .trim();
-        if (text && checkClaimGuardrails(text).length === 0) reply = text;
+        if (text && !containsPersonalData(text) && checkClaimGuardrails(text, mode).length === 0 && checkLeadReply(text, language, true).length === 0) {
+          reply = !offered && mode === "full_service" && offersSelfService(text) ? COMPLETE_RESPONSIBILITIES[language] : text;
+        }
       } catch (error) {
         await reportError(error, { where: "api/webhooks/whatsapp:coach", userId });
       }
     }
 
     try {
-      await sendWhatsAppText(phone.slice(1), AI_PREFIX + reply, "whatsapp:coach-reply");
-      if (db) {
+      if ((await sendWhatsAppText(phone.slice(1), AI_PREFIX + reply, "whatsapp:coach-reply")).sent) {
         await storeMessage(db, {
           userId,
           phoneE164: phone,
           channel: "whatsapp",
           role: "assistant",
           source: "coach",
-          text: reply,
+          text: AI_PREFIX + reply,
         });
+        handled += 1;
       }
-      handled += 1;
     } catch (error) {
       await reportError(error, { where: "api/webhooks/whatsapp:send", userId });
     }
   }
 
-  // Always 200 fast once authenticated — Meta retries aggressively on non-200.
   return NextResponse.json({ received: messages.length, handled });
 }

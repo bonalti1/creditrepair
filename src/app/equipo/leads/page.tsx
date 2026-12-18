@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getLeadData, type LeadList } from "@/lib/leads/data";
 import { priorityLeads } from "@/lib/leads/followUp";
-import { countByStage, filterLeads, LEAD_FILTERS_ORDER, sortLeads, waitingSince, type LeadFilter } from "@/lib/leads/inbox";
+import { countByStage, filterLeads, LEAD_FILTERS_ORDER, sortLeads, needsHumanReply, type LeadFilter } from "@/lib/leads/inbox";
 import { deniedReason } from "@/lib/staff/permissions";
 import { useTx } from "@/lib/staff/i18n/StaffLocale";
 import { useStaff } from "@/lib/staff/useStaff";
@@ -45,6 +45,7 @@ export default function LeadsPage() {
     if (v && (TABS as readonly string[]).includes(v)) setTab(v as Tab);
     const f = params.get("filtro");
     if (f && (LEAD_FILTERS_ORDER as readonly string[]).includes(f)) setFilter(f as LeadFilter);
+    setPriority(params.get("prioridad") === "1");
     setSelected(params.get("lead"));
     setAppUrl(window.location.origin);
   }, []);
@@ -69,6 +70,8 @@ export default function LeadsPage() {
     setSelected(lead);
     const params = new URLSearchParams();
     if (nextTab !== "inbox") params.set("vista", nextTab);
+    if (priority) params.set("prioridad", "1");
+    if (filter !== "all") params.set("filtro", filter);
     if (lead) params.set("lead", lead);
     window.history.replaceState(null, "", `/equipo/leads${params.size ? `?${params.toString()}` : ""}`);
   };
@@ -84,7 +87,7 @@ export default function LeadsPage() {
   const byStage = countByStage(leads);
   const counts: Partial<Record<LeadFilter, number>> = {
     all: filterLeads(leads, "all", viewer?.handle ?? null).length,
-    waiting: leads.filter((l) => waitingSince(l)).length,
+    waiting: leads.filter(needsHumanReply).length,
     mine: leads.filter((l) => l.salesperson === viewer?.handle).length,
     unassigned: leads.filter((l) => !l.salesperson).length,
     ...byStage,

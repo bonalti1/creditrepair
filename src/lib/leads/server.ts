@@ -33,7 +33,7 @@ export interface IncomingLead {
   /** The Meta ad the form came from (its id, that a Facebook click id was there): the Ads Manager credits the lead to it (docs/ADS.md). */
   ad?: { adId?: string; fbclid?: true; via: "form" } | null;
   consentText: string;
-  consentAt: string;
+  consentAt: string | null;
   /** What HighLevel says about the assigned user (handle, email or name). */
   salespersonHint: string | null;
   partner: { id: string; salesperson: string | null } | null;
@@ -53,7 +53,7 @@ function check<T>(result: { data: T | null; error: { message: string } | null },
 export async function receiveLead(db: SupabaseClient, lead: IncomingLead, now: Date = new Date()): Promise<LeadOutcome> {
   const filters = [`phone_e164.eq.${lead.phone}`, ...(lead.contactId ? [`highlevel_contact_id.eq.${lead.contactId}`] : [])].join(",");
   const [prospectRows, profileRows] = await Promise.all([
-    db.from("prospects").select("id, phone_e164, highlevel_contact_id, created_at, converted_user_id, lost_at, partner_id, email, consent_text, source_detail").or(filters),
+    db.from("prospects").select("id, phone_e164, highlevel_contact_id, created_at, converted_user_id, lost_at, partner_id, email, consent_text, consent_at, source_detail").or(filters),
     db.from("profiles").select("id, phone_e164, highlevel_contact_id").or(filters),
   ]);
   const prospects = check<Row[]>(prospectRows as never, "prospects") ?? [];
@@ -90,7 +90,7 @@ export async function receiveLead(db: SupabaseClient, lead: IncomingLead, now: D
     const update: Row = { last_touch_at: at, source_detail: { ...detail, lastTouch: touch } };
     if (!row.email && lead.email) update.email = lead.email;
     if (!row.highlevel_contact_id && lead.contactId) update.highlevel_contact_id = lead.contactId;
-    if (!row.consent_text) {
+    if (!row.consent_text || (!row.consent_at && lead.consentAt && row.phone_e164 === lead.phone && row.consent_text === lead.consentText)) {
       update.consent_text = lead.consentText;
       update.consent_at = lead.consentAt;
     }

@@ -19,6 +19,7 @@ import { dateLocale } from "@/lib/staff/i18n/locale";
 import { useTx } from "@/lib/staff/i18n/StaffLocale";
 import { useStaff } from "@/lib/staff/useStaff";
 import Icon from "@/components/Icon";
+import Acquisition from "@/components/staff/control/Acquisition";
 import DepartmentStrip from "@/components/staff/control/DepartmentStrip";
 import OverviewCards from "@/components/staff/control/OverviewCards";
 import SafeBoundary from "@/components/staff/control/SafeBoundary";
@@ -121,9 +122,9 @@ export default function ControlPage() {
   const cards = useMemo(
     () =>
       ready
-        ? overviewCards({ clients, queue, leads, leadsError, extras, money: can("billing.view") ? moneySummary(clients, now) : null, books: books?.snapshot ?? null, handle: viewer?.handle ?? null, can, now, locale })
+        ? overviewCards({ demo: data.demo, clients, queue, leads, leadsError, extras, money: can("billing.view") ? moneySummary(clients, now) : null, books: books?.snapshot ?? null, handle: viewer?.handle ?? null, can, now, locale })
         : [],
-    [ready, clients, queue, leads, leadsError, extras, books, now, locale, viewer],
+    [ready, data.demo, clients, queue, leads, leadsError, extras, books, now, locale, viewer],
   );
   const items = useMemo(
     () =>
@@ -163,8 +164,9 @@ export default function ControlPage() {
     });
   }, [ready, cards, tiles, extras, contentViewer]);
 
-  if (!ready) return null;
+  if (!ready) return <p className="px-4 py-6 text-sm text-slate-600" role="status">{t("Cargando Credalti Control…", "Loading Credalti Control…")}</p>;
 
+  const incomplete = (worksLeads && !leads) || !extras;
   const weekday = now.toLocaleDateString(dateLocale(locale), { weekday: "long", day: "numeric", month: "long" });
   const minutes = todayMinutes(items);
 
@@ -213,13 +215,13 @@ export default function ControlPage() {
           <AltiWaveLoop height={176} decorative className="-mb-px hidden shrink-0 self-end sm:block" />
           <div className="min-w-0 flex-1 pb-5">
             <h1 className="page-title text-white">{weekday.charAt(0).toUpperCase() + weekday.slice(1)}</h1>
-            <p className="mt-1 text-[14.5px] leading-snug text-blue-100">{t("Todo el negocio en una pantalla, con números reales.", "The whole business on one screen, with real numbers.")}</p>
+            <p className="mt-1 text-[14.5px] leading-snug text-blue-100">{data.demo ? t("Demostración con datos de ejemplo.", "Demo with sample records.") : t("Clientes, ventas y tareas pendientes.", "Clients, sales and open tasks.")}</p>
             <div className="mt-3 flex items-start gap-2.5" data-testid="alti-greeting">
               <CharacterAvatar character="assistant" size={36} tone="ivory" decorative className="sm:hidden" />
               <div className="min-w-0 rounded-[14px] rounded-tl-[4px] bg-white/10 px-3.5 py-2.5">
                 <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-amber-300" data-on-navy>{aiByline(locale)}</p>
                 <p className="mt-0.5 text-[15px] leading-snug text-white">
-                  {hello} {items.length === 0 ? t("Nada necesita a una persona ahora.", "Nothing needs a person right now.") : t("Lo que no puede esperar va primero en Hoy.", "What can't wait is first in Today.")}
+                  {hello} {incomplete ? t("Faltan datos para confirmar las tareas de hoy.", "Some records are unavailable. Today’s list may be incomplete.") : items.length === 0 ? t("Nada necesita a una persona ahora.", "Nothing needs a person right now.") : t("Lo que no puede esperar va primero en Hoy.", "What can't wait is first in Today.")}
                 </p>
               </div>
             </div>
@@ -232,7 +234,9 @@ export default function ControlPage() {
                 {t(`Hoy: ${count(items.length, "cosa", "cosas")} · ~${minutes} minutos`, `Today: ${count(items.length, "thing", "things")} · ~${minutes} minutes`)}
               </h2>
               <p className="mt-1 text-[13px] leading-snug text-blue-100">
-                {items.length === 0
+                {incomplete
+                  ? <button type="button" className="font-semibold underline" onClick={() => void load()}>{t("Volver a cargar las tareas", "Reload tasks")}</button>
+                  : items.length === 0
                   ? t("Nada necesita una persona ahora.", "Nothing needs a person right now.")
                   : t("En orden: lo que no puede esperar primero. Cada cosa trae sus pasos.", "In order: what can't wait comes first. Each item carries its steps.")}
               </p>
@@ -262,6 +266,11 @@ export default function ControlPage() {
       <SafeBoundary>
         <DepartmentStrip tiles={tiles} />
       </SafeBoundary>
+      {view === "overview" && seesLaunch && worksLeads && can("ads.view") && can("ads.draft") && can("content.view") && (
+        <SafeBoundary>
+          <Acquisition demo={data.demo} launch={launch} leads={leads} extras={extras} now={now} />
+        </SafeBoundary>
+      )}
       {launch && !launch.summary.live && (
         <SafeBoundary>
           <LaunchOverviewCard report={launch} />
