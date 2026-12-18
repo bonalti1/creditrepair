@@ -1,7 +1,9 @@
 # Go live: what the owner does, in order
 
-The software is finished as far as it can go without real accounts. This is
-the list of what only the owner can do, with the messages already written.
+Use this procedure to decide whether to enroll a limited first group.
+Keep public acquisition, automatic mailing and real charges paused during
+testing. The checklist records decisions. It cannot grant legal approval,
+verify a vendor contract or turn on production services.
 
 **The checklist, checked:** once the database is on, open
 `/equipo/lanzamiento` («Listo para lanzar», administrators only). It shows how
@@ -22,9 +24,9 @@ name shown. Never paste a key into a chat or an email.
 
 > Quick question for the new project. Does Miami Credit have a partner or
 > affiliate account with IdentityIQ (IDIQ)? If yes: who is your account manager
-> there, and what do they pay you per signup? Also, can you export one
-> 3-bureau report from IdentityIQ (your own is fine) and send me the file? We
-> need a real example to build the part of the app that reads reports.
+> there, and what do they pay you per signup? Can you ask whether IDIQ
+> provides a synthetic three-bureau export and documentation for developers?
+> Please keep personal credit reports and account details out of messages.
 
 ### To IdentityIQ's partner team
 
@@ -78,24 +80,25 @@ name shown. Never paste a key into a chat or an email.
 >    the app which items are inaccurate. What may a salesperson say, and how
 >    may we pay them (per signup, per active client)?
 > 4. **Phone calls.** We have told salespeople to keep everything in writing.
->    If we ever sell by voice call, what does the Telemarketing Sales Rule require?
+>    Please review the full path from ads and referrals through inbound and
+>    outbound calls, webinars and follow-up. Which channels and payment
+>    arrangements are allowed? What records and waiting periods apply under
+>    the Telemarketing Sales Rule and other federal and Texas requirements?
 > 5. **AI assistant.** The assistant always says it is AI. Anything else you want disclosed?
 > 6. **My sister's company** does traditional credit repair in Florida. How
 >    should the two businesses be related, if at all?
 > 7. **Texas registration and bond.** We expect to need them as a credit
 >    services organization. Please confirm, and in whose name.
 > 8. **The agreement and the fee (Credalti Complete).** What the service agreement must disclose,
->    the 3-business-day right to cancel, and when the monthly fee may be
->    charged so that nothing is charged before the service it pays for.
+>    the applicable right to cancel, when work may begin, and the conditions
+>    and evidence required before any charge.
 > 9. **Letters in the client's name.** Our staff prepares and mails them. What
 >    must the client sign for that? (The letter packet asks this in detail.)
-> 10. **Billing plans.** We offer plans like Credit Repair Cloud's (monthly for
->    a month in which letters were mailed, per round, flat fee in installments,
->    pay per deleted item), each charged only after the work (Credalti Complete; Credalti DIY is a
->    monthly subscription after the 3-business-day window, per
->    `docs/SERVICE-OPTIONS.md`). The questions,
->    plan by plan, are in `docs/BILLING.md`; each plan's contract text needs
->    your approval, as do the card and the bank-debit (ACH) authorizations.
+> 10. **Billing plans.** Please review each proposed fee, work milestone,
+>    proof requirement, card authorization and ACH authorization in
+>    `docs/BILLING.md`. Confirm in writing which plans, channels and English
+>    and Spanish materials we may use. Please identify any features to
+>    withhold or change before testing with real clients.
 
 ---
 
@@ -106,7 +109,7 @@ Open each one, then copy the values named in the last column into Render
 
 | # | Account | What it is for | Variables to set in Render |
 | --- | --- | --- | --- |
-| 1 | **Render** | Hosting. Already set up: the demo runs at `creditcapi-demo.onrender.com`. | (this is where the others go) |
+| 1 | **Render** | Hosting. Use a production service and domain separate from the demo. | (this is where the others go) |
 | 2 | **Supabase** | Database and login. Create a project. Step by step: `docs/DATABASE.md` | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (secret) |
 | 3 | **A text-message provider** (Twilio, paid per message) connected in Supabase (Authentication → Providers → Phone). Supabase does not send texts itself | Login codes by text | set inside Supabase, not Render |
 | 4 | **Anthropic** | Alti (the AI assistant), and letter wording | `ANTHROPIC_API_KEY` |
@@ -120,11 +123,12 @@ Also set, with no account needed:
 
 | Variable | Value |
 | --- | --- |
-| `NEXT_PUBLIC_APP_URL` | The app's address, for example `https://app.credalti.com` |
+| `NEXT_PUBLIC_APP_URL` | Approved public HTTPS origin for client links, such as `https://app.credalti.com` |
+| `NEXT_PUBLIC_SITE_URL` | Public HTTPS origin for the website if separate from the app |
 | `NEXT_PUBLIC_WHATSAPP_NUMBER` | The sales WhatsApp number, digits only, with country code |
 | `NEXT_PUBLIC_MONITORING_SIGNUP_URL` | The partner link from IdentityIQ (when you have it) |
 | `NEXT_PUBLIC_MONITORING_PRICE` | The price on that link's checkout page, for example `$31.49` |
-| `MONITORING_PROVIDER` | Leave empty until report reading is built |
+| `MONITORING_PROVIDER` | Set `manual` and assign a staff member to check **No new report** daily |
 | `NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION` | Not for launch (only Credalti Complete is sold). Only to offer Credalti DIY later: the DIY agreement version, set after the attorney approves it (`docs/SERVICE-OPTIONS.md`). Offering DIY also needs the switch "Offer Credalti DIY to the public" on `/equipo/planes`, which stays Off at launch. The old `NEXT_PUBLIC_SERVICE_MODE` is retired. |
 
 ### The service agreement
@@ -142,7 +146,7 @@ In short:
 
 ### Billing plans and payments
 
-- [ ] Build the plans in `/equipo/planes` (CRC's types; no setup fee; the first work fee is charged after the first round)
+- [ ] Build only the plans reviewed for the chosen offer and sales channels in `/equipo/planes`. Keep charging paused during tests
 - [ ] The attorney approves each plan version's contract text; record each approval in `/equipo/planes`, then offer the plan and pick the default. No client can sign until the plan they are offered is approved
 - [ ] The attorney approves the card and the ACH authorizations; then set `NEXT_PUBLIC_PAYMENT_AUTHORIZATION_APPROVED_VERSION` and `NEXT_PUBLIC_ACH_AUTHORIZATION_APPROVED_VERSION`
 - [ ] In the processor's portal, point webhooks at `https://<app>/api/billing/webhooks/nmi` (or `/authorize_net`)
@@ -151,10 +155,12 @@ In short:
 - [ ] Pay per delete and referral credits stay off unless the attorney approves them in writing
 - [ ] **Launch sells only Credalti Complete.** Leave "Offer Credalti DIY to the public" (top of `/equipo/planes`) **Off**: the website, the signup, the video page, the classes and Alti then show only Credalti Complete, and the DIY agreement is not needed for launch (`/equipo/lanzamiento` lists it under "Later"). On announcement day: the attorney approves the DIY agreement (`NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION`) and a DIY plan, then turn the switch on; it takes effect at once, no redeploy (`docs/SERVICE-OPTIONS.md`, «Launch: only Credalti Complete»)
 
-## Step 3 — Three one-time setups
+## Step 3 — Three one-time setups and mail tracking
 
-1. **Database.** Follow `docs/DATABASE.md`: run `supabase/setup.sql` once in
-   the SQL editor, check the ID-photo bucket, connect the SMS provider, put the
+1. **Database.** Follow `docs/DATABASE.md`. Use `supabase/setup.sql` only on
+   an empty project. For an existing installation, back up first and apply
+   only pending migrations in order through the latest release.
+   Check the ID-photo bucket, connect the SMS provider, put the
    keys in Render, and make yourself the first administrator
    (`supabase/first-admin.sql`). The moment the Supabase keys are set, the
    app stops being the demo: the console and the client app read and write the
@@ -166,70 +172,131 @@ In short:
 3. **Hourly clock.** In n8n, create a workflow with two steps: "Schedule
    Trigger" every hour, then "HTTP Request" — POST to
    `https://YOUR-APP/api/cron/rounds` with header `x-webhook-secret` set to
-   your `N8N_WEBHOOK_SECRET`.
+   your `N8N_WEBHOOK_SECRET`. Set an alert for HTTP failures. With
+   `MONITORING_PROVIDER=manual`, the job leaves due rounds open for staff.
+   In **No new report** (**Sin reporte nuevo**), check the source, date,
+   bureaus and apparent removals against the original before saving an upload.
+   Missing or demo configuration fails the check. See [Workflow 1](n8n.md).
 4. **Mail tracking.** In the Lob dashboard, Webhooks → Create: address
    `https://YOUR-APP/api/webhooks/lob`, and select the letter events (the
    ordinary ones and the "certified" ones). Copy the webhook's secret into
-   `LOB_WEBHOOK_SECRET`. Use "send test event" once and confirm
-   `/api/health` shows mail tracking as set.
+   `LOB_WEBHOOK_SECRET`. Test the callback with a sandbox event. Verify
+   receipt and signature handling separately from live proof of posting.
 
 ## Step 4 — Check it
 
-Open `/equipo/lanzamiento`: every item should say Ready. For the same check
-from outside the console, ask the developer (or Claude) to open `https://YOUR-APP/api/health` with the
-header `x-webhook-secret`. It lists every integration as set or missing, checks
-the database tables, and says whether the app is ready for customers. It never
-shows a key.
+### Domain and operational checks
 
-Then run one full pass yourself (the database part in detail: `docs/DATABASE.md`, step 7):
+- Confirm domain ownership and TLS for the website and app. Follow links
+  from a test invitation and sign in on mobile. Check the public price,
+  monitoring cost, phone number, privacy policy and cancellation instructions
+  in English and Spanish. No customer link should land on a demo service.
+- Public `GET /api/health` answers only whether the server responds. Use the
+  protected check from a trusted monitor with `x-webhook-secret` supplied by
+  its secret store. Verify that the response contains `checks`, `blocking`
+  and `readyForCustomers`. A missing or wrong secret gives only the public
+  response. Check the JSON fields even if HTTP status is 200.
+- Set up the five required jobs in [n8n](n8n.md). Verify a recent successful
+  heartbeat for each under `/equipo/lanzamiento?vista=salud`. Route a test
+  alert to the person on duty. Agree how to pause enrollments, mail and
+  payments if an integration fails. The domain check can be marked complete
+  while other items still block the pilot.
 
-- [ ] Sign in at `/login` with your own number: you land on the console (`/equipo`), with no "Demo" pill
-- [ ] With "Offer Credalti DIY to the public" Off, open `/`, `/precios` and `/registro` signed out: only Credalti Complete, no comparison, no "DIY"
-- [ ] Open `/equipo/invitar`, create a link for a test client with a **second** phone, open it on that phone
-- [ ] Sign in with that phone number; write the mailing address in "Mis cartas"
-- [ ] Upload a photo of an ID and a proof of address
-- [ ] In the console, import the test client's report ("Importar reporte")
-- [ ] Review the items and confirm one. The letters page should show the
-      letters as being prepared by the team, with no approve button
-- [ ] In the console, "Enviar" the round (it waits until the client has signed and the 3-day window is over,
-      and until its letters are approved in `/equipo/cartas`; for this test pass only, you may set
-      `LETTERS_ALLOW_UNAPPROVED=1` instead, and remove it afterwards)
-- [ ] With Lob's **test** key, confirm the letter appears in Lob's dashboard with
-      the ID pages behind it; check how the address sits on the first page
-- [ ] Send a WhatsApp message from a number that is not a customer: Alti should
-      greet once and then stay quiet
-- [ ] Only then switch Lob to the live key
+### Recovery drill
+
+- Document the backup schedule, retention, acceptable data loss, recovery
+  time target, responsible person and alternate. Check private object storage
+  separately. A database backup may include only the references to ID files.
+- In an isolated test environment with outbound jobs, mail and billing
+  disabled, restore a synthetic case from backup. Verify its agreement,
+  report, letter history, ledger and private document. Confirm that another
+  test client cannot see that document. Record the restore date, measured
+  recovery time and any gaps. Resolve gaps and repeat before sign-off.
+- Keep approved recovery records in a restricted location. Checklist notes
+  should contain only a date, reviewer and reference. Never include client
+  information, keys, documents or download links.
+
+### Report review coverage
+
+- Assign a daily reviewer and a backup to **No new report**. Verify the
+  reviewer's assigned cases and escalation path. Record who covers absences.
+- Use synthetic data in an isolated database to rehearse the staff upload.
+  A missing bureau, blank section, sample source or older snapshot must
+  leave the previous report, item outcomes and open round unchanged. Check
+  a complete newer report against the original before accepting any removal.
+- Migration `0053_apply_report.sql` leaves older snapshots unverified.
+  Hold any case whose latest report has `reconciled=false`. A designated
+  reviewer must compare the original report, source, date and bureau
+  coverage against the saved snapshot, normalized items, changes and
+  results. Record the reviewer, date and evidence reference. Only an
+  explicit reviewed correction for that individual case may clear the
+  hold. If evidence is missing, obtain the original or a verified new
+  report and escalate for reconciliation. Never bulk backfill this flag.
+- If an installation previously used a sample provider, quarantine affected
+  cases for review. Reconcile the source report, round status, evidence,
+  client messages and any charges. Do not relabel demo data as real.
+  Keep those cases paused until corrected and reviewed.
+
+### Full rehearsal
+
+Use a separate staging project, approved test accounts, synthetic documents
+and sandbox payments. Keep production recipients and payment methods out.
+
+- [ ] Sign in as admin, invite a second test account, and check both languages.
+- [ ] Verify the displayed offer, plan, monitoring disclosure, total cost and
+      agreement match the reviewed versions. Record a cancellation and
+      confirm work is blocked. Test an eligible case separately.
+- [ ] Verify both identity documents and a reviewed report. Confirm that the
+      client's own answers determine what is disputed. Review a letter draft
+      and its address, recipient, attachments and approved wording.
+- [ ] Confirm that a test key cannot post a letter or produce billable work.
+      Use a sandbox or local fixture to rehearse tracking and a returned letter.
+- [ ] Check a sandbox decline, refund, ACH return, duplicate callback, opt-out
+      and failed job. Verify that each reaches the right team member and
+      creates no duplicate reminder or charge.
 
 ## Step 5 — Before the first real letter
 
-- [ ] **The attorney approves the letters, in the editor.** With the database
-      on, no round is mailed or printed for a client until every letter it uses
-      has an attorney-approved version (`docs/LETTERS-EDITOR.md`). In
-      `/equipo/cartas`, press "Enviar al abogado las 42 sin revisar" (or change
-      a letter first), print the packet to PDF and send it; when the attorney
-      answers, open each letter and "Registrar la decisión del abogado" with
-      their name and date. At least the ten letters marked "se usa en las
-      rondas" must be approved: `/api/health` lists any that are not under
-      "Letters approved by the attorney"
-- [ ] `LETTERS_ALLOW_UNAPPROVED` is **not** set in the hosting settings (it is
-      only for testing with Lob's test key; `/api/health` fails while it is set)
-- [ ] Open each `source` link in `src/lib/domain/bureaus.ts` and confirm the address
-- [ ] Mail one letter to yourself
-- [ ] In `/equipo/acreedores`, add the dispute address of each creditor and
-      collector your clients' letters go to, with the source and today's date.
-      A letter to a company without one waits, and the home screen says which
-- [ ] Check the details marked `UNVERIFIED` against Lob's documentation
-      (`src/lib/integrations/lob.ts`, `src/lib/mail/pricing.ts`,
-      `src/lib/mail/tracking.ts`, `src/lib/security/signatures.ts`): they could
-      not be opened from the build environment
-- [ ] Mail one certified letter to yourself with the test key, then the live
-      key, and watch its tracking reach the client page
+- [ ] Record counsel's approval of the current letter versions in
+      `/equipo/cartas`. Leave `LETTERS_ALLOW_UNAPPROVED` unset. Verify
+      each bureau and creditor address with current sources.
+- [ ] Verify the integration details marked `UNVERIFIED` in the mail and
+      signature modules against current vendor documentation. Review
+      simulated or historical Lob records individually before reopening
+      cases. An old provider ID alone does not prove a letter was posted.
+- [ ] After the rehearsal and explicit owner approval, use the live Lob
+      key and webhook secret for a controlled mail test to the owner's
+      address. Use harmless test content for each intended mail class.
+      Budget for postage. Keep automatic sending off and do not use a real
+      client dispute. Verify posting, tracking and receipt independently.
+- [ ] A submission is pending until a verified posting event. For office
+      mail, record confirmation only after actual posting. Investigate any
+      discrepancy before authorizing client mail or related charges.
+
+### Limited pilot
+
+1. The owner confirms dated counsel review for the selected state, offer,
+   language, acquisition channels, cancellation procedure, source access,
+   disclosures and billing triggers. Check registration, bond and processor
+   acceptance. Keep unreviewed plans, channels and states off.
+2. Record a small enrollment cap, reviewer, backup, review date and pause
+   procedure. Mark the pilot item only after this review. Recheck
+   `/equipo/lanzamiento` and the protected health response. Resolve all
+   required blockers before accepting a real client.
+3. Review each pilot file before its first mailing and charge. Reconcile
+   fees to signed terms, actual service and supporting records. Pause the
+   affected process on any missing consent, unexplained removal, incorrect
+   letter, missed cancellation, duplicate charge or failed reconciliation.
+   Investigate, correct and retest before resuming.
+4. Review the first cohort's waiting time, incomplete reports, returned
+   mail, support requests, cancellations, refunds and net collected amount
+   before increasing the cap. Revisit approvals after material changes.
 
 ## What is still waiting on other people
 
 | Waiting on | Unlocks |
 | --- | --- |
-| IdentityIQ: a sample report or partner documentation | Reading real reports. Until then the app shows the sample report. |
+| IdentityIQ: a sample report or partner documentation | Automatic report pulls require a verified integration. Use reviewed staff uploads until then. |
 | IdentityIQ: partner link and price | The subscribe button and naming IdentityIQ in the app |
 | IdentityIQ: paid-ads permission | Any ad spend |
 | Attorney | Launch itself; Texas registration and bond; the service agreement text (`docs/AGREEMENT.md`); approval of the letters in `/equipo/cartas` (`docs/LETTERS-EDITOR.md`), without which no round is mailed; each plan version, the card and ACH authorizations, pay per delete and referral credits (`docs/BILLING.md`) |

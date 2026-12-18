@@ -1,0 +1,41 @@
+# Credalti Complete release checks
+
+This change is for a staged Texas pilot. The public demo uses example records. A successful build, a working demo or a green public health response does not authorize enrollment. Keep customer communications, charges, outbound mail and scheduled jobs paused during migration and rehearsal. Use a separate staging database with synthetic customers.
+
+## What to review
+
+| Where | What to try | Expected result |
+| --- | --- | --- |
+| Home and `/registro` | Start in each language. Open the example, compare prices and ask for a person. | Guided signup, a separate monitoring cost and commission, and a clear demo or connection message. Only a configured contact method is available. |
+| `/onboarding`, `/registro`, `/live` | Select a closed state and simulate failed storage. | The form keeps the entry and offers retry. Confirmation requires a saved entry. |
+| `/acuerdo` and `/acuerdo/copia` | In the isolated demo, switch languages between acknowledgement and signature. Save a PDF, cancel, then reopen the copy. | The disclosures keep their first language. The signed contract retains its own language and completed notice. Both copies of the notice print. Cancellation explains independent monitoring renewal. |
+| `/documentos` | Try a PDF as ID and a supported photo as proof of address. | Only supported identity images proceed. Credit reports have a separate intake path. Use synthetic files. |
+| `/audit`, `/items`, `/asistente` | Compare bureaus, defer a decision, ask for help and return. | Differences prompt review. The customer decides what is inaccurate. A deferred item cannot generate a dispute by itself. |
+| `/caso` and `/rounds` | Load the example, compare dates, then check a mixed delivery case in staging. | Estimates and confirmed receipt are distinguished. One delivered letter cannot establish receipt of every letter. |
+| `/equipo/clientes`, `/equipo/enviar`, `/equipo/imprimir` | Review a batch, missing enclosure, incomplete submission and confirmed posting. | A request to mail stays pending. Missing proof blocks applicable charges. Only confirm office mail after the postal service has the complete batch. |
+| `/equipo/leads` | Compare unassigned leads, replies awaiting staff and expired contact windows. | Review ownership and permission before responding. Preparing a WhatsApp link is separate from sending a message. |
+| Partner portal | Check the progress preview and revoke sharing. | Optional progress stops. Basic referral status, limited name, contact dates and team assignment may remain visible to the original referrer. Exported materials use the public referral link. |
+| `/equipo/negocio`, `/equipo/contabilidad`, `/equipo/anuncios` | Compare signups, graduation, collections and recorded costs. Test a campaign with clicks and zero payers. | Graduates are separate from churn. The 90-day contribution estimate is company-wide. Missing key costs suppress it. A campaign without verified payers cannot be a winner. |
+
+## Deployment order
+
+1. Review [the go-live checklist](GO-LIVE.md) and the protected `/equipo/lanzamiento` screen. Document the rollback owner, pause procedure and a tested restore of the database and private files. Keep the demo separate from customer accounts.
+2. For an existing database, verify migration history, take a backup and apply only missing migrations in sequence. A database already at 0051 needs **0052, 0053 and 0054**, in that order. Reserve `supabase/setup.sql` for a new empty project. Deploy the matching app build before resuming any job.
+3. Reconcile prior records one case at a time. The migration intentionally makes no blanket finding about historical activity. Log who checked the original source, when they checked it and what evidence supports the decision.
+4. Verify the authenticated readiness check and all relevant staff queues in staging. Exercise retries, duplicate callbacks, a client who cancels, a closed state, an unavailable report and opt-out. Compare charges, receipts, mail events and communications with the providers before enabling real activity.
+5. If evidence is incomplete, keep affected work paused. If a rollout fails, preserve new events, reconcile any external side effects and restore the tested matching application and database versions under the recovery procedure. Never replay the queue blindly.
+
+| Migration | Operational effect |
+| --- | --- |
+| [0052](../supabase/migrations/0052_mail_evidence.sql) | Adds live mailing evidence and posting checks. Cancels queued notices tied to identified simulated letters. Historical Lob IDs require review, including IDs from real mailings. Review in-flight charges and prior notifications separately. |
+| [0053](../supabase/migrations/0053_apply_report.sql) | Commits the report, account changes and proof together. Older snapshots start unverified. Check the latest original against canonical records before clearing a hold. A sample report can never establish a real baseline. |
+| [0054](../supabase/migrations/0054_partner_progress.sql) | Aligns response timing and progress, recalculates due dates on mailed rounds and retains sharing controls. Review any rounds that become due before restarting the scheduler. |
+
+## Owner decisions before a pilot
+
+- Keep Complete as the launch offer. Have counsel confirm the service area, business details, maximum term and cost, payment timing, dispute text, notices, privacy practices, processor contracts and retention. Run `npm run --silent agreement:review` privately for the current draft. See [agreement records](AGREEMENT.md).
+- Use `MONITORING_PROVIDER=manual` with a named person reviewing uploads and overdue refreshes. IdentityIQ and SmartCredit automatic retrieval still require working partner integrations and validation. Confirm the actual renewal price and commission against the checkout.
+- Verify live provider setup, proof of posting, a cancellation rehearsal, contact consent and billing reversals. Do not enable automated charges or sends based on simulated activity. A separate authorized provider test is required.
+- Confirm a pilot size and stop conditions. Track time from intake to review, unanswered leads, confirmed mail, returns, overdue responses, disputes with evidence, cancellations, refunds and net cash. Stop if records disagree, an unauthorized contact occurs or payment precedes eligible work.
+- Treat the starting ad rules as decision support. They require at least seven spend days, two verified paying clients and a cost no higher than $300 per payer. Reassess against actual contribution before raising spend. No automatic budget change is made.
+- Publish authentic founder material with consent and captions via `src/lib/site/owner.ts`. Keep testimonials in the existing review and approval process. No claims about customer outcomes are needed for this release.

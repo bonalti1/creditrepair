@@ -20,7 +20,7 @@ organic posts do the same. English first, Spanish one tap away; Texas only.
 | Host script and run of show (printable) | `/equipo/webinars/<id>/guion` | `webinars.view` |
 | Campaigns and cost per client (the scorecard) | `/equipo/webinars?vista=campanas` (a tab inside Webinars) | `campaigns.view` |
 | The public registration page | `/webinar/<slug>` (and `/webinar/baja`, the reminders' unsubscribe) | anyone |
-| «Fix my credit»'s short link (for any stream chat) | `/webinar/<slug>/empezar` (`?p=facebook`…) → `/live` | anyone |
+| «Request my private report review»'s short link (for any stream chat) | `/webinar/<slug>/empezar` (`?p=facebook`…) → `/live` | anyone |
 | Live chats (a person joins Alti's signup chat) | `/equipo/chats` (Lead Manager) | `leads.work` (see `docs/SIGNUP-CHAT.md`) |
 | The Overview's «Next webinar» card | `/equipo/control` | `webinars.view` |
 
@@ -33,7 +33,7 @@ Code: `src/lib/webinars/` (`types.ts`, `time.ts`, `register.ts`,
 `publicCopy.ts`, `reminders.ts`, `unsubscribe.ts`, `attendance.ts`,
 `scripts.ts`, `live.ts`, `packages.ts`, `scorecard.ts`, `value.ts`,
 `views.ts`, `check.ts`, `text.ts`, `demo.ts`, `data.ts`, `server.ts`, and for
-«Fix my credit» `offer.ts`, `offerToken.ts`, `offerServer.ts`, `offerDemo.ts`),
+«Request my private report review» `offer.ts`, `offerToken.ts`, `offerServer.ts`, `offerDemo.ts`),
 `src/components/staff/webinars/`, `src/components/site/WebinarRegistration.tsx`,
 `src/components/site/WebinarOffer.tsx`, the pages above, `POST /api/webinars`,
 `GET /api/webinars/offer`, `POST /api/webinars/unsubscribe`,
@@ -123,10 +123,10 @@ stored with the registration, with the time, IP and browser.
 While the class is live the page shows a "Watch on Zoom / Facebook / …"
 button per platform; afterwards, the replay (or "the replay shows here once
 it's ready"); a cancelled one says so. Live and under the replay it also shows
-**«Fix my credit — see the next steps»** (below).
+**«Request my private report review»** (below).
 
 A **new** registration also sets an httpOnly cookie with a signed token
-(`offerToken.ts`), so «Fix my credit» on that device opens `/live` already
+(`offerToken.ts`), so «Request my private report review» on that device opens `/live` already
 knowing the person. A number that was already registered gets no cookie
 (typing someone else's number shows nothing of theirs).
 
@@ -207,12 +207,12 @@ phone):
   countdown.
 - **«Show the offer now»** and the short link (below).
 - **The counters**, refreshed every 5 seconds: registered, attended, keyword
-  messages, **tapped Fix my credit**, reports uploaded, videos sent, videos
+  messages, **tapped Request my private report review**, reports uploaded, videos sent, videos
   watched, signups started, signed. Videos read "Comes with the keyword funnel" until the live funnel
   says (below).
 - **The moderator's messages**, in English or Spanish (a switch), each with
   «Copy»: welcome, "don't post personal info", the class link, the keyword
-  (call to action 1), «Fix my credit» with the short link, the two packages
+  (call to action 1), «Request my private report review» with the short link, the two packages
   (call to action 2), sign up yourself,
   the question prompt, the home-buyer prompt, and the close with the replay
   (call to action 3).
@@ -226,7 +226,7 @@ Nothing in the console sends anything: the moderator pastes the messages in
 the stream's chat, and the brother answers the leads in Lead Manager. The one
 thing it changes for viewers is «Show the offer now».
 
-### The «Fix my credit» button
+### The «Request my private report review» button
 
 The owner's ask: whoever wants to fix their credit taps a button in the live
 link and lands on a page that shows them what to do, so the class brings
@@ -234,8 +234,8 @@ clients. Credalti Complete only, for now (owner, 2026-12): the attendee pages
 name no other package.
 
 - **Where**: on `/webinar/<slug>` while the class is live (under the "Watch
-  on …" buttons) and after it (under the replay): «Fix my credit — see the
-  next steps» / «Arreglar mi crédito — ver los siguientes pasos», with one
+  on …" buttons) and after it (under the replay): «Request my private report review — see the
+  next steps» / «Pedir mi revisión privada del reporte», with one
   line on what happens (share your report, a person explains it in a short
   private video, you decide whether to start Credalti Complete, or not; Texas
   only). Never before the class, never on a cancelled one.
@@ -277,7 +277,7 @@ name no other package.
   read per few seconds). When off, the button stays, quiet. Each on and off
   is recorded with who and when (`webinar_offer_switches`, append-only) and
   shown under the switch.
-- **«Tapped Fix my credit»**: people, not leads. One per browser per webinar
+- **«Tapped Request my private report review»**: people, not leads. One per browser per webinar
   (a random id in an httpOnly cookie; only the SHA-256 of it with the
   webinar's id is stored), with the phase (live, replay), the platform the
   link named, whether the offer was being shown and whether they had
@@ -436,7 +436,7 @@ under the first that matches:
 | Other costs | the costs recorded on the campaign (not voided) |
 | Registered, attended | registrations of the campaign's webinars |
 | Leads | the campaign's leads (above) |
-| Tapped Fix my credit | taps on the campaign's webinars' «Fix my credit» in its dates (people, once each; not leads) |
+| Tapped Request my private report review | taps on the campaign's webinars' «Request my private report review» in its dates (people, once each; not leads) |
 | Reports uploaded | of those, the ones whose client has a report on file (only the client id is read, never the report) |
 | Reports uploaded | (also) the report the lead uploaded on `/live` (the live funnel) |
 | Videos sent / watched | the live funnel (above); "No data yet" if it cannot be read |
@@ -519,7 +519,7 @@ leads from the Ads Manager's sample account, keyword leads arriving during
 the live class and under an organic post, organic), some signed and matched to the
 demo's sample clients (so their value comes from the demo's own books, with
 sample DIY clients and one upgrade), two later purchases, two signup
-chats waiting, and sample «Fix my credit» taps (the live class's keep arriving
+chats waiting, and sample «Request my private report review» taps (the live class's keep arriving
 with the minutes; the ended one's include the replay's). «Show the offer now»
 and a tap on the button or the short link are kept in this browser
 (`offerDemo.ts`), so the class page (another tab hears it at once), the
@@ -568,14 +568,14 @@ staff, nobody else; written only by the server. Sentinel `webinar_offer_taps`.
    non-Meta costs as they happen.
 6. **Apply migration 0045** (or the whole `supabase/setup.sql`), and keep
    `UNSUBSCRIBE_SECRET` set: it also signs the registrant's token that lets
-   «Fix my credit» skip retyping.
+   «Request my private report review» skip retyping.
 7. **During each class**: turn on «Show the offer now» when the host invites
    people to start, paste the short link (per platform) in each stream's
    chat, turn it off at the end. On Instagram and TikTok lives, where links
    in comments are not clickable, put the short link in the bio.
 8. **Offer the two packages' plans** (named with "Complete" and "DIY") so
    the script reads their prices instead of "[price]".
-9. Ask the attorney whether «Fix my credit» as the button's words is fine in
+9. Ask the attorney whether «Request my private report review» as the button's words is fine in
    Texas (the guardrails pass it; it promises no result, and the page says
    nobody can), and whether the class's sign-up invitation (call to action 2)
    and the follow-ups need anything more in Texas (the same questions as the

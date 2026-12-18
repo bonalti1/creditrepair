@@ -63,9 +63,11 @@ automatic purge of report files in the app.
 
 ### 2. ID and proof of address
 
-The client uploads them where they always did (`IdentityDocs`). The file goes
-to the private `identity-docs` bucket as before (it is the enclosure behind
-each letter). Claude describes the picture (kind of document, legible or not,
+The client uploads JPG or PNG photos in `IdentityDocs`. The browser and
+server check the file signature and size. Older PDFs appear in the portal
+with a request to replace them because the mail provider needs images.
+The original photos, including visible numbers, are kept in the private
+`identity-docs` bucket for use as enclosures. Claude describes the picture (kind of document, legible or not,
 problems such as glare or a cut-off edge, the name, the address, the statement
 date, the expiry date). Code decides (`src/lib/intake/identity.ts`):
 
@@ -175,12 +177,13 @@ verified address book.
 | Document | Sent | Never sent / never kept |
 | --- | --- | --- |
 | Saved report page | The page's **text** (markup removed), with SSN-like numbers and birth dates replaced by `[REDACTED]` before sending | SSN, date of birth (removed before sending) |
-| Report PDF | The PDF as is (no PDF library is installed to edit it). The instructions say to ignore the SSN, birth date and ID numbers and never write them; the answer is checked and thrown away whole if any appear | SSN and birth date are in the PDF the AI reads, but never in anything stored from it |
-| ID, proof of address | The photo or PDF, and a short instruction. Name and address on file are **not** sent: they are compared in code | ID numbers (no field for them; an answer with a long digit run where a name or address goes is not used). Stored: only the status and the reasons |
+| Report PDF | The PDF as is (no PDF library is installed to edit it). The instructions say to ignore the SSN, birth date and ID numbers and never write them; the answer is checked and thrown away whole if any appear | The original PDF may include identifiers. The structured reading excludes them. |
+| ID, proof of address | The original photo and a short instruction. Name and address on file are **not** sent: they are compared in code | ID numbers (no field for them; an answer with a long digit run where a name or address goes is not used). The private file retains visible numbers. The review records status and reasons separately. |
 | Bureau letter | The photo or PDF | Stored: bureau, date, per item the creditor, the last 4 digits, the outcome and the quote |
 
-Nothing is sent without `ANTHROPIC_API_KEY`. The client's name, phone, email,
-answers, attestation and the other documents are never sent.
+Nothing is sent without `ANTHROPIC_API_KEY`. Profile fields, attestations and
+unrelated documents are not added to the request. The file itself may contain
+names, contact information and other personal data.
 
 ## Model, cost, caching
 
@@ -299,8 +302,8 @@ same documents and keep it only if the accuracy holds.
    > domicilio y las cartas de los burós. La IA solo lee y revisa esos
    > documentos; no decide qué es inexacto ni qué se disputa: eso lo decides
    > tú. Antes de enviar un documento quitamos tu número de Seguro Social y tu
-   > fecha de nacimiento cuando es posible, y no guardamos los números de tu
-   > identificación. Una persona de nuestro equipo revisa todo lo que la
+   > fecha de nacimiento cuando es posible, y guardamos las imágenes originales en privado, incluidos los números
+   > visibles en tu identificación. Una persona de nuestro equipo revisa todo lo que la
    > revisión automática no puede confirmar. Puedes pedir que una persona
    > revise tus documentos sin usar la IA escribiéndonos a
    > [PENDIENTE: correo].
@@ -311,7 +314,7 @@ same documents and keep it only if the accuracy holds.
    > The AI only reads and checks those documents; it does not decide what is
    > inaccurate or what is disputed: you do. Before sending a document we
    > remove your Social Security number and date of birth where possible, and
-   > we do not store your ID numbers. A person on our team reviews anything the
+   > we store original images privately, including visible ID numbers. A person on our team reviews anything the
    > automatic check cannot confirm. You can ask for a person to review your
    > documents without the AI by writing to [PENDING: email].
 

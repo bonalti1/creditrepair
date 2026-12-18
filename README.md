@@ -1,30 +1,28 @@
 # Credalti — credit dispute software
 
+See [release checks and migration order](docs/RELEASE-CHECKS.md) before rolling out to customer accounts.
+
 *(Company: Credalti. Alti is the AI assistant and the only voice, always labelled as AI; the robot AltiBot is a small cameo only (owner's decisions of 2026-11-24; see docs/BRAND.md). Called CreditCapi until November 2026; the assistant was a capybara until the brand kit of November 2026. Internal/spec name: Bonalti Credit.)*
 
 **What it is:** Credalti is a full-service credit services company, in
-English and Spanish (English first, Spanish if needed), launching in Texas. A sales team talks to the lead first and
-sends an invitation into the app. The client signs a service agreement,
-uploads ID and proof of address, connects credit monitoring (IdentityIQ), and
+English and Spanish (English first, Spanish if needed), launching in Texas. A lead can start guided signup or receive a team invitation. The client signs a service agreement,
+uploads ID and proof of address, sets up separate credit monitoring, and
 reviews each item on their report, saying which ones are inaccurate and why.
 From there Credalti's staff prepares and mails the dispute letters for the
 client, in rounds whose timing follows the evidence (30 days from the bureaus'
 receipt plus 5 for their answer, about 35–45 days; `src/lib/rounds/timing.ts`), from the staff console at `/equipo`
-(see `src/lib/staff/`), with software automated enough for two staff to run
-fulfillment. The client can read the letters and follow their status.
+(see `src/lib/staff/`), with staff review of exceptions and a manual report queue. The client can read the letters and follow their status.
 
-Credalti charges a monthly service fee, separate from the monitoring
-subscription the client pays to the monitoring provider. Amounts are not
-decided and no price is written anywhere in the app. Credalti Complete charges
-only for work already done (each month, right after the letters are mailed);
-Credalti DIY is a simple monthly subscription after the 3-business-day window
-(`docs/SERVICE-OPTIONS.md`); see `docs/BILLING.md`.
+The service fee is separate from the monitoring subscription. Public plan
+amounts come from approved, active versions. Credalti Complete charges for
+completed work under the signed terms. See [billing](docs/BILLING.md).
+The launch offer is Complete. Staff can review reports manually while
+automated partner retrieval remains unavailable.
 The engine underneath follows the spec in `Bonalti Credit SaaS — Spec v2`
 (Dispute Beast architecture + Armor), which was written for a do-it-yourself
 product.
 
-**Service options:** each client chooses Credalti Complete (done for you) or
-Credalti DIY (do it yourself, guided by Alti). See `docs/SERVICE-OPTIONS.md`.
+**Service options** include Complete and, when separately enabled, DIY. See `docs/SERVICE-OPTIONS.md`.
 The mode changes the client app's wording, whether the approve button exists,
 the WhatsApp templates, the assistant's instructions and one claim rule.
 
@@ -61,9 +59,10 @@ triggers) · WhatsApp Cloud API · Lob (letter printing/mailing) · Claude API
 | `src/lib/letters/variation.ts` | Claude-powered per-letter wording variation (e-OSCAR countermeasure) |
 | `src/lib/letters/fonts.ts` | Print/handwritten font rotation, deterministic per letter |
 | `src/lib/coach/systemPrompt.ts` | Alti's instructions (the AI assistant), per service mode, answering in the language the client writes in (else the app's; `src/lib/coach/language.ts`): explains the service, never promises a result, never picks items, never quotes a price, hands over to the team |
-| `src/lib/integrations/lob.ts` | Lob mail client: first class or certified (with electronic return receipt), parsed addresses, idempotency key; simulated without an API key. Which request details are verified is listed at the top |
+| `src/lib/integrations/lob.ts` | First-class or certified mail. Live submission requires a live key and tracking webhook. Posting needs separate evidence. |
 | `src/lib/integrations/whatsapp.ts` | WhatsApp Cloud API sender; message copy runs through guardrails |
-| `src/app/api/reports/import` | Import + parse + diff a monitoring pull; deletion celebration |
+| `src/app/api/reports/import` | Non-persistent preview only. Reviewed uploads use `/api/staff/reports`. |
+| `src/app/api/cron/rounds` | Set `MONITORING_PROVIDER=manual` for staff report review. Missing or unavailable adapters fail the heartbeat. See [the launch checklist](docs/GO-LIVE.md). |
 | `src/app/api/attacks/build` | Build the draft round plan (requires active monitoring subscription) |
 | `src/app/api/attacks/approve` | The self-serve approval (refuses with 409 under full service, where letters leave only from the staff send). Both go through `src/lib/rounds/send.ts` |
 | `src/app/api/coach` | Coach endpoint with post-hoc guardrail lint on output |
@@ -75,7 +74,7 @@ triggers) · WhatsApp Cloud API · Lob (letter printing/mailing) · Claude API
 | `src/lib/security/` | Rate limiter, constant-time secret checks, WhatsApp webhook signature verification |
 | `src/lib/observability/errors.ts`, `src/instrumentation.ts` | Error log lines + optional alert webhook (`ERROR_WEBHOOK_URL`) |
 | `src/lib/__tests__/`, `content/spots.test.ts` | Test suite (`npm test`), run in CI |
-| `src/lib/monitoring/subscription.ts` | When a monitoring subscription counts as active: a report from the last 45 days, and no cancellation on record |
+| `src/lib/monitoring/subscription.ts` | Fresh, reconciled reports can prove access. Canceled or past-due status blocks work. |
 | `src/lib/letters/enclosures.ts` | ID and proof-of-address photos attached as pages behind each mailed letter |
 | `supabase/setup.sql` | Every migration in order, for pasting into the Supabase SQL editor (a test keeps it in sync) |
 | `src/lib/sales/`, `src/app/equipo/invitar` | Sales-first handoff: the salesperson's invite link and the page that builds it — see `docs/SALES-FLOW.md` |
@@ -146,8 +145,8 @@ triggers) · WhatsApp Cloud API · Lob (letter printing/mailing) · Claude API
    everything negative", no real-estate bait — linted at send time for
    WhatsApp, staff replies and coach output; use `assertClaimGuardrails` for
    any new copy surface.
-4. **Monitoring gate.** The attack builder requires an active monitoring
-   subscription (`monitoring_subscriptions.status = 'active'`).
+4. **Monitoring gate.** The letter builder requires a fresh, reconciled
+   report and no explicit cancellation or past-due hold.
 5. **The AI may only reword prose.** A model-varied letter is mailed only if
    its item lines, header, signature and legal citations are identical to the
    template's (`variationProblems` in `src/lib/letters/variation.ts`);
@@ -202,8 +201,8 @@ reports what is configured and what is missing.
   guardrails, TSR/funnel) · TX CSO registration + $10k bond (default: register)
 - [x] **Phase 1:** onboarding UI, report import + parser, Supabase Auth (magic
   link, login gate in `src/proxy.ts`, RLS-backed persistence), monitoring adapter layer
-  (`src/lib/monitoring/` — demo adapter live; Array skeleton awaits partner
-  sandbox for payload mapping)
+  (`src/lib/monitoring/` supports reviewed staff uploads. Automatic pulls
+  await verified partner access and tested mapping.)
 - [x] **Phase 2:** item finder (guided wizard), flagging + attestation
   (server-persisted via `/api/flags`), attack builder
 - [x] **Phase 3:** letter engine + Lob + round loop, letter outcome tracking

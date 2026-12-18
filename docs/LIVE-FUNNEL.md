@@ -56,7 +56,7 @@ inaccurate.
 - Pin: «Send CREDIT to our WhatsApp {number}, or tap: {APP_URL}/live?src=webinar&c={campaign}».
 - When someone asks "how?": "Send CREDIT to our WhatsApp, or tap the pinned link. A person answers."
 - When someone writes their situation in public ("I have 3 collections"):
-  "Thanks for sharing! Please send us the details privately on WhatsApp, not here: comments are public."
+  "Please keep personal details out of comments and messages. Use the private upload form for documents."
 - Never answer prices, results or legal questions in the comments: "Great
   question, send it to us on WhatsApp and a person answers you there."
 - Delete comments that post a phone number, an account number, a Social
@@ -77,8 +77,8 @@ as saved answers. Each passes the claim rules; none promises a result.
 | --- | --- | --- |
 | `/link` | Here is your link to get your credit report reviewed by our team, at no cost: {APP_URL}/live?src=whatsapp | Aquí está tu enlace para que nuestro equipo revise tu reporte de crédito, sin costo: {APP_URL}/live?src=whatsapp&lang=es |
 | `/report` | You can get your reports at annualcreditreport.com, the official site where the law lets you get them at no cost. Save each one as a PDF and upload it on your link. Never send us your Social Security number. | Puedes sacar tus reportes en annualcreditreport.com, el sitio oficial donde la ley te permite sacarlos sin costo. Guarda cada uno como PDF y súbelo en tu enlace. Nunca nos mandes tu número de Seguro Social. |
-| `/video` | Thanks! A person on our team is reviewing your report and will send you a short private video here. Then you decide. | ¡Gracias! Una persona del equipo está revisando tu reporte y te manda aquí un video privado corto. Luego tú decides. |
-| `/packages` | We have two ways to work together. Credalti Complete: done for you, charged each month right after your letters are mailed. Credalti DIY: you do it yourself, guided by Alti, a simple monthly subscription. Start with DIY, upgrade anytime and keep everything you've done. | Tenemos dos formas de trabajar. Credalti Complete: lo hacemos por ti, se cobra cada mes justo después de enviar tus cartas. Credalti DIY: lo haces tú, con la guía de Alti, una suscripción mensual sencilla. Empieza con DIY, cambia a Complete cuando quieras y conserva todo lo que ya hiciste. |
+| `/video` | Thanks! A person on our team is reviewing your report and will send you a private video link here. Then you decide. | ¡Gracias! Una persona del equipo está revisando tu reporte y te manda aquí un enlace a un video privado corto. Luego tú decides. |
+| `/packages` | Review the current service options and approved costs at {APP_URL}/precios before sharing documents. Monitoring is a separate subscription. Check renewal and cancellation with the provider. Credalti earns a commission. | Revisa las opciones y los costos aprobados en {APP_URL}/precios antes de compartir documentos. El monitoreo es una suscripción aparte. Confirma la renovación y cancelación con el proveedor. Credalti recibe una comisión. |
 | `/results` | Nobody can promise a result: the bureaus decide, and results vary. You decide what is inaccurate on your report, and we explain everything before you sign. | Nadie puede prometer un resultado: los burós deciden y los resultados varían. Tú decides qué es inexacto en tu reporte, y te explicamos todo antes de firmar. |
 | `/texas` | Right now we serve Texas only. If you live in another state, leave your email on your link and we'll write when we open there. | Por ahora solo atendemos en Texas. Si vives en otro estado, deja tu correo en tu enlace y te escribimos cuando abramos ahí. |
 
@@ -244,9 +244,9 @@ engines (a campaign page).
   `src/lib/ads/capture.ts`), go into the lead's first touch.
 - The word "free" is never used: the review is "at no cost".
 
-### From a class («Fix my credit», docs/WEBINARS.md)
+### From a class («Request my private report review», docs/WEBINARS.md)
 
-A class page's «Fix my credit» button and its short link
+A class page's «Request my private report review» button and its short link
 (`/webinar/<slug>/empezar`) land here with `from=class`, `w=<webinar id>`,
 `src=webinar`, `c=<campaign tag>`, `p=<platform>` and the `utm_*` tags. Then:
 

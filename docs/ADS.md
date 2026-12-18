@@ -115,10 +115,10 @@ numbers (`AD_RULES`). In order, the first that applies:
 1. No spend in the dates → **Needs data**.
 2. Spent **$150** or more with no result and no lead → **Turn off** (even during the test).
 3. Fewer than **7 days** with spend → **Testing** ("day 3 of 7").
-4. **2** or more signed clients at **$300** or less each → **Winner**.
+4. **2** or more distinct signed clients with verified payments at **$300** or less per payer → **Winner**. Payment evidence is current for the leads acquired in the selected window. Pending, test, fully credited, refunded and disputed payments are excluded unless a dispute was won. This measures acquisition cost only. Check service costs and net collections before raising spend.
 5. Over **$45** per result, after spending **$50** → **Turn off**.
 6. Fewer than **10** results → **Testing** ("6 of 10 results").
-7. **$25** per result or less → **Winner**.
+7. No signed clients → **Needs data**. Check the first touch and sales follow-up.
 8. **$45** per result or less → **Looking good**.
 9. Anything else → **Turn off**.
 
@@ -134,8 +134,7 @@ and as the red circle of section 2 «Marketing» (`navBadges.ts`, its own
 source, added to Content's number, from `BadgeProbe` on any page, the last 7
 days).
 
-**What to make next** (`whatToMakeNext`): what most winners (Winner and
-Looking good) share, in counts a person can check: video or picture (against
+**What to make next** (`whatToMakeNext`): what most verified acquisition winners share, in counts a person can check: video or picture (against
 all judged ads), language, button, the length of the text, words that come
 back in the headline and first line, and the goal. Nothing is said with fewer
 than two winners.

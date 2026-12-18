@@ -199,7 +199,7 @@ ver tu progreso** (`/mas/compartir`):
 
 | Level | The partner sees |
 | --- | --- |
-| **No compartir** (default) | Only the coarse referral status of migration 0017 (Contactado / Firmó / Activo / No siguió) |
+| **No compartir** (default) | A referrer can see first name, last initial, referral status, contact dates and who is assisting. Someone added only by code cannot view progress. |
 | **Solo el avance** | The client's full name; their stage in plain words; milestone dates (agreement signed, the day the team may start, documents complete, review finished, each round mailed, the bureaus' ~30 days to answer, the next round expected); the client's goal if they gave one ("Comprar una casa") |
 | **Avance y resumen** | The above, plus two counts: items disputed in the current round, and disputed items that no longer appear on the most recent report. Counts only, never which items; never a percentage |
 
@@ -211,6 +211,19 @@ The screen shows, for the option selected, exactly what the partner **will**
 and **will never** see, and a preview of the partner's screen built from the
 client's own case. A client can add a partner who did not refer them by typing
 the partner's code; the same choice and text follow.
+
+Clients can choose **Stop sharing progress** on a partner card without
+opening the full choice again. The server records the revocation even if the
+consent text changed. This also turns off home-buying milestones. **Not now**
+dismisses a request without granting permission. Previously viewed information
+cannot be recalled. Signed-in partner pages recheck access when a hidden tab
+becomes visible.
+
+Migration 0054 calculates each estimated response window from the latest
+receipt, allowing five days for transit where there is no certified scan.
+It excludes simulated and unconfirmed provider rounds from shared progress
+and counts. The next date is a report review estimate. Further letters require
+their own justification.
 
 **Home-ready milestones (migration 0030, `docs/AFTERCARE.md`).** A client may
 also let a real estate agent or loan officer see their home-buying milestones
@@ -446,6 +459,13 @@ when on; worded for the partner's kind, never realtor-only; every line passes
 thumbs-up pose labelled "Alti · AI assistant", the QR code, the process and
 the fee line; print styles fit one Letter page; AltiBot never appears); and
 the "How Credalti works" page.
+
+The website at `/socios` gives an example of asking permission before an
+introduction. An approved partner can open **Share Credalti** in
+`/socios/portal`, download the QR as SVG or all six messages as a text file,
+and share a selected message through the device share sheet where supported.
+The kit uses the public `/r/<code>` link. A partner can let the client enter
+their own details without forwarding documents or a private portal link.
 
 ### Partner types
 
