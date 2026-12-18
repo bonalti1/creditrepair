@@ -7,6 +7,8 @@ import type { ResolvedTerms } from "./terms";
 // (service_agreements, migration 0010) and from the demo's local storage.
 
 export interface AgreementState extends AgreementRecord {
+  disclosureLocale?: AgreementLocale;
+  disclosureHash?: string;
   /** AGREEMENT_VERSION of the text that was acknowledged and signed. */
   version: string | null;
   /** The language the documents were shown in when signed. */
@@ -44,7 +46,9 @@ const isoOrNull = (value: unknown): string | null =>
 const textOrNull = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
 /** A row of public.service_agreements as the app's record. */
-export function agreementFromRow(row: Record<string, unknown>): AgreementState {
+export function agreementFromRow(row: Record<string, unknown>, includePacket = false): AgreementState {
+  const terms = row.terms && typeof row.terms === "object" ? { ...(row.terms as ResolvedTerms) } : null;
+  if (terms && !includePacket) delete terms.signedPacket;
   return {
     disclosureAcknowledgedAt: isoOrNull(row.disclosure_acknowledged_at),
     signedAt: isoOrNull(row.signed_at),
@@ -58,7 +62,8 @@ export function agreementFromRow(row: Record<string, unknown>): AgreementState {
     cancelledWithinWindow: typeof row.cancelled_within_window === "boolean" ? row.cancelled_within_window : null,
     cancellationReason: textOrNull(row.cancellation_reason),
     serviceEndReason: textOrNull(row.service_end_reason),
-    terms: row.terms && typeof row.terms === "object" ? (row.terms as ResolvedTerms) : null,
+    ...(includePacket ? { disclosureLocale: row.disclosure_locale === "en" ? "en" as const : "es" as const, disclosureHash: textOrNull(row.disclosure_hash) ?? undefined } : {}),
+    terms,
   };
 }
 
@@ -70,6 +75,8 @@ export function normalizeAgreement(raw: unknown): AgreementState | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const v = raw as Record<string, unknown>;
   const state: AgreementState = {
+    ...(v.disclosureLocale === "en" || v.disclosureLocale === "es" ? { disclosureLocale: v.disclosureLocale } : {}),
+    ...(typeof v.disclosureHash === "string" ? { disclosureHash: v.disclosureHash } : {}),
     disclosureAcknowledgedAt: isoOrNull(v.disclosureAcknowledgedAt),
     signedAt: isoOrNull(v.signedAt),
     cancellationDeadline: isoOrNull(v.cancellationDeadline),

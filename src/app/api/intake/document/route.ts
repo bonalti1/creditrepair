@@ -95,18 +95,31 @@ export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const db = getAdminClient();
-  if (!db) return NextResponse.json({ checks: [] });
-  const { data } = await db
+  if (!db) return NextResponse.json({ error: "Document checks unavailable" }, { status: 503 });
+  const { data, error } = await db
     .from("intake_documents")
     .select("id, kind, status, simulated, reasons, created_at, cost_usd, result")
     .eq("user_id", user.id)
     .in("kind", KINDS as string[])
     .order("created_at", { ascending: false })
     .limit(20);
+  const documents = await db.from("identity_documents").select("kind, storage_path, uploaded_at")
+    .eq("user_id", user.id).in("kind", KINDS as string[]);
+  if (error || documents.error) return NextResponse.json({ error: "Document checks unavailable" }, { status: 503 });
   const newest = new Map<string, unknown>();
   for (const row of (data as Record<string, unknown>[] | null) ?? []) {
     const record = intakeRecordFromRow(row);
     if (record && !newest.has(record.kind)) newest.set(record.kind, { kind: record.kind, status: record.status, reasons: record.reasons, simulated: record.simulated, at: record.at });
+  }
+  // Old PDFs could pass the AI review, but cannot be enclosed in a mailed letter.
+  // The current storage path wins over a previous review. Never return the path to the UI.
+  for (const doc of documents.data ?? []) {
+    if (!/\.(jpe?g|png)$/i.test(doc.storage_path)) {
+      newest.set(doc.kind, {
+        kind: doc.kind, status: "needs_person", reasons: ["Necesitamos una foto JPG o PNG para adjuntarla a tu carta."],
+        simulated: false, at: doc.uploaded_at, replaceImage: true,
+      });
+    }
   }
   return NextResponse.json({ checks: [...newest.values()] });
 }

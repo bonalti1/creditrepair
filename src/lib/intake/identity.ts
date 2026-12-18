@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { callClaude, imageBlock, pdfBlock, type ModelCaller } from "./claude";
+import { callClaude, imageBlock, type ModelCaller } from "./claude";
 import { intakeConfigured, intakeModel, PROOF_OF_ADDRESS_MAX_AGE_DAYS } from "./config";
 import { estimateCostUsd, NO_USAGE, type ModelUsage } from "./cost";
 import { daysBetween, DAY_MS, parseLooseDate } from "./dates";
@@ -223,7 +223,7 @@ export async function checkIdentityDocument(input: {
   if (!input.call && !intakeConfigured()) return simulatedIdentityCheck(input.kind, input.live);
   const upload = checkUpload("identity", input.bytes);
   if (!upload.ok) return { status: "needs_person", reasons: [upload.message], simulated: false, model: intakeModel(), usage: NO_USAGE, costUsd: 0 };
-  const block = upload.kind === "pdf" ? pdfBlock(input.bytes, "Uploaded document") : imageBlock(input.bytes, upload.kind === "png" ? "image/png" : "image/jpeg");
+  const block = imageBlock(input.bytes, upload.kind === "png" ? "image/png" : "image/jpeg");
   const answer = await (input.call ?? callClaude)({
     task: "identity",
     system: IDENTITY_SYSTEM_PROMPT,

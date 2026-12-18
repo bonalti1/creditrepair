@@ -17,7 +17,8 @@ import { LIVE_CHAT_COPY } from "@/lib/signup/liveChat";
 const WHATSAPP = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || null;
 
 export function whatsappLink(text: string, number: string | null = WHATSAPP): string | null {
-  return number ? `https://wa.me/${number}?text=${encodeURIComponent(text)}` : null;
+  const digits = number?.trim().replace(/^\+/, "");
+  return digits && /^[1-9]\d{7,14}$/.test(digits) ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}` : null;
 }
 
 export function PersonIcon({ size = 32 }: { size?: number }) {
@@ -32,6 +33,8 @@ export default function TalkToPerson({
   locale,
   caseRef,
   callsEnabled,
+  mode = "live",
+  onReconnect,
   onClose,
   onChosen,
   onChatHere,
@@ -39,6 +42,8 @@ export default function TalkToPerson({
   locale: "en" | "es";
   caseRef: string;
   callsEnabled: boolean;
+  mode?: "live" | "demo" | "offline";
+  onReconnect?: () => void;
   onClose: () => void;
   /** Told when they open WhatsApp or the call page (recorded as "wants a person"). */
   onChosen: () => void;
@@ -47,7 +52,8 @@ export default function TalkToPerson({
 }) {
   const c = SIGNUP_COPY[locale].talk;
   const here = LIVE_CHAT_COPY[locale];
-  const href = whatsappLink(c.whatsappText(caseRef));
+  const href = mode === "live" ? whatsappLink(c.whatsappText(caseRef)) : null;
+  const words = SIGNUP_COPY[locale];
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,12 +70,22 @@ export default function TalkToPerson({
       <div className="flex items-center gap-3">
         <PersonIcon size={40} />
         <h2 id="talk-title" className="text-[19px] font-semibold text-slate-900">
-          {c.title}
+          {mode === "live" ? c.title : words.preview}
         </h2>
       </div>
-      <p className="mt-2 text-[15px] leading-relaxed text-slate-600">{c.lead}</p>
+      <p className="mt-2 text-[15px] leading-relaxed text-slate-600">{mode === "demo" ? words.demoHelp : mode === "offline" ? words.localHelp : c.lead}</p>
       <div className="mt-4 grid gap-2.5">
-        {onChatHere && (
+        {mode === "demo" && (
+          <p className="rounded-xl bg-slate-100 p-3 text-sm leading-relaxed text-slate-700" data-testid="talk-demo">
+            {locale === "es"
+              ? "En el registro real puedes pedir ayuda en el chat con tu número de caso. Aquí puedes probar el registro con datos de ejemplo."
+              : "During live signup, you can request help in the chat using your case number. Here you can try signup with sample details."}
+          </p>
+        )}
+        {mode === "offline" && onReconnect && (
+          <button type="button" onClick={onReconnect} className="min-h-12 rounded-full bg-blue-700 px-4 font-semibold text-white">{words.retry}</button>
+        )}
+        {mode === "live" && onChatHere && (
           <>
             <button type="button" onClick={onChatHere} className="pressable flex h-12 items-center justify-center gap-2 rounded-full bg-blue-700 px-5 text-[16px] font-semibold text-white hover:bg-blue-800" data-testid="talk-here">
               <Icon name="person" size={18} />
@@ -90,12 +106,12 @@ export default function TalkToPerson({
             <Icon name="chat" size={18} />
             {c.whatsapp}
           </a>
-        ) : (
+        ) : mode === "live" ? (
           <p className="rounded-2xl bg-slate-100 px-4 py-3 text-[14px] leading-snug text-slate-600" data-testid="talk-no-whatsapp">
             {c.noWhatsapp}
           </p>
-        )}
-        {callsEnabled && (
+        ) : null}
+        {mode === "live" && callsEnabled && (
           <>
             <Link
               href={`/registro/llamada?caso=${encodeURIComponent(caseRef)}`}

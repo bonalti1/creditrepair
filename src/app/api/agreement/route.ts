@@ -17,7 +17,8 @@ import { getServerSupabase, getSessionUser } from "@/lib/supabase/server";
 // In the demo (no database) it answers "not signed in", like the other stores'
 // endpoints, and the screens fall back to this device's storage.
 
-export async function GET() {
+export async function GET(req?: Request) {
+  const copy = req && new URL(req.url).searchParams.get("copy") === "1";
   const supabase = await getServerSupabase();
   const user = await getSessionUser();
   if (!supabase || !user) return NextResponse.json({ authenticated: false, agreement: null });
@@ -27,7 +28,8 @@ export async function GET() {
       .from(AGREEMENT_TABLE)
       .select("*")
       .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
+      // During an option switch a newer acknowledgement can coexist with a signed contract.
+      .order(copy ? "signed_at" : "created_at", { ascending: false, nullsFirst: false })
       .limit(1)
       .maybeSingle(),
     supabase.from("profiles").select("full_name, state").eq("id", user.id).maybeSingle(),
@@ -52,7 +54,7 @@ export async function GET() {
     switchPending: choice?.switchPending ?? false,
     signedOption: choice?.signed ?? null,
     authenticated: true,
-    agreement: row ? agreementFromRow(row as Record<string, unknown>) : null,
+    agreement: row ? agreementFromRow(row as Record<string, unknown>, copy) : null,
     profileName: (profile?.full_name as string | undefined) || null,
     readiness: { mode: readiness.mode, canSign: readiness.canSign, version: readiness.version, stateDocuments: readiness.stateDocuments },
   });

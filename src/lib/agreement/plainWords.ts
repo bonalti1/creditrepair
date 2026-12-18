@@ -42,6 +42,6 @@ export function plainWhenCharged(terms: Pick<ResolvedTerms, "serviceOption">, lo
       : "Credalti DIY is a simple monthly subscription: it is charged after your 3 business days to cancel, not for work our team does.";
   }
   return es
-    ? "Con Credalti Complete, cada cobro se hace solo después del trabajo que paga: cada mes, justo después de enviar tus cartas."
-    : "With Credalti Complete, each charge is made only after the work it pays for: each month, right after your letters are mailed.";
+    ? "Credalti Complete te cobra solo después de terminar el trabajo cubierto por ese pago. Consulta las fechas y los importes en tu plan."
+    : "Credalti Complete charges you only after we finish the work covered by that payment. See your plan for timing and amounts.";
 }

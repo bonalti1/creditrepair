@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { getBrowserSupabase } from "@/lib/supabase/client";
+import { IDENTITY_ACCEPT, IdentityNotice, identityProblem } from "@/components/IdentityNotice";
 import { useLocale } from "@/lib/i18n";
 
 // Identity documents: bureaus routinely reject or stall disputes that arrive
@@ -29,6 +30,7 @@ interface Check {
   status: "accepted" | "needs_person" | "read" | "failed";
   reasons: string[];
   simulated: boolean;
+  replaceImage?: boolean;
 }
 
 export default function IdentityDocs() {
@@ -63,6 +65,11 @@ export default function IdentityDocs() {
     setBusy(kind);
     setProblems((p) => ({ ...p, [kind]: undefined }));
     try {
+      const problem = await identityProblem(file, es);
+      if (problem) {
+        setProblems((p) => ({ ...p, [kind]: problem }));
+        return;
+      }
       const form = new FormData();
       form.set("kind", kind);
       form.set("file", file);
@@ -83,8 +90,8 @@ export default function IdentityDocs() {
 
   const title = es ? "Tus documentos de identidad" : "Your identity documents";
   const why = es
-    ? "Los burós suelen exigir copia de tu identificación y comprobante de domicilio con cada disputa. Toma una foto clara de cada uno, una sola vez, y se adjuntan a todas tus cartas."
-    : "Bureaus typically require a copy of your ID and proof of address with each dispute. Take one clear photo of each, once, and they are attached to all your letters.";
+    ? "Los burós suelen exigir copia de tu identificación y comprobante de domicilio con cada disputa. Toma una foto clara de cada uno para las cartas que los requieran."
+    : "Bureaus typically require a copy of your ID and proof of address with each dispute. Take a clear photo of each for letters that require them.";
 
   return (
     <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4" data-testid="identity-docs">
@@ -96,21 +103,22 @@ export default function IdentityDocs() {
         </p>
       ) : (
         <div className="mt-3 space-y-2">
+          <IdentityNotice es={es} live={Boolean(supabase)} />
           {KINDS.map((k) => {
             const check = checks[k.kind];
             return (
               <div key={k.kind} className="rounded-lg border border-slate-200 px-3 py-2 text-sm" data-testid={`doc-${k.kind}`}>
                 <label className="flex items-center justify-between gap-3">
                   <span>
-                    {uploaded[k.kind] ? "✅ " : "📎 "}
+                    {check?.status === "accepted" ? "✅ " : "📎 "}
                     {es ? k.es : k.en}
                   </span>
-                  <span className="cursor-pointer rounded bg-amber-400 px-3 py-1 text-xs font-semibold text-blue-900">
+                  <span className="cursor-pointer rounded focus-within:ring-2 focus-within:ring-blue-700 bg-amber-400 px-3 py-1 text-xs font-semibold text-blue-900">
                     {busy === k.kind ? (es ? "Revisando…" : "Checking…") : uploaded[k.kind] ? (es ? "Reemplazar" : "Replace") : es ? "Subir" : "Upload"}
                     <input
                       type="file"
-                      accept="image/jpeg,image/png,application/pdf,.heic,.heif"
-                      className="hidden"
+                      accept={IDENTITY_ACCEPT}
+                      className="sr-only"
                       disabled={busy !== null}
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -131,7 +139,9 @@ export default function IdentityDocs() {
                     data-testid={`check-${check.status}`}
                   >
                     <p className="font-semibold">
-                      {check.status === "accepted"
+                      {check.replaceImage
+                        ? es ? "Reemplaza el archivo" : "Replace this file"
+                        : check.status === "accepted"
                         ? es
                           ? "Revisado automáticamente"
                           : "Checked automatically"
@@ -142,10 +152,10 @@ export default function IdentityDocs() {
                     </p>
                     <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
                       {check.reasons.map((r) => (
-                        <li key={r}>{r}</li>
+                        <li key={r}>{check.replaceImage && !es ? "We need a JPG or PNG photo to include with your letter." : r}</li>
                       ))}
                     </ul>
-                    {check.status !== "accepted" && (
+                    {!check.replaceImage && check.status !== "accepted" && (
                       <p className="mt-1">{es ? "Si quieres, sube una foto nueva, completa y bien iluminada." : "If you like, upload a new, complete, well-lit photo."}</p>
                     )}
                   </div>
@@ -153,11 +163,6 @@ export default function IdentityDocs() {
               </div>
             );
           })}
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            {es
-              ? "Una revisión automática con IA comprueba que el documento se lea y coincida con tu cuenta. No guardamos los números de tu identificación."
-              : "An automatic AI check confirms the document is readable and matches your account. We do not store your ID numbers."}
-          </p>
           {/* What our team said about each document, and the other documents a client may send (docs/FULFILLMENT.md). */}
           <a href="/documentos" className="inline-flex min-h-11 items-center text-[13px] font-medium text-blue-700 underline-offset-2 hover:underline">
             {es ? "Ver lo que dijo nuestro equipo y enviar otros documentos →" : "See what our team said and send other documents →"}

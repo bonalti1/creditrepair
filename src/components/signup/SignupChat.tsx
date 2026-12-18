@@ -15,6 +15,7 @@ import { deadlineMoment } from "@/lib/agreement/format";
 import { attributionFromSearch, readAttribution, sanitizeAttribution } from "@/lib/ads/capture";
 import { aiByline, BRAND } from "@/lib/brand";
 import { ALL_STATES, NOT_OPEN_COPY, stateLaw } from "@/lib/compliance/states";
+import { submitWaitlist, WAITLIST_COPY, type WaitlistError } from "@/lib/signup/waitlist";
 import { useOpenStates } from "@/lib/compliance/useOpenStates";
 import { NO_SOFT_PULL, reportStepMode, SOFT_PULL_CONSENT } from "@/lib/credit/softPull";
 import { useLocale } from "@/lib/i18n";
@@ -48,7 +49,7 @@ import { offerableOption } from "@/lib/service/diyLaunch";
 import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import AgreementFlow, { type SheetKind } from "./AgreementSheets";
 import { AltiRun, Transcript, TypingDots, YouBubble } from "./Bubbles";
-import LivePerson, { livePersonOpen, rememberLivePerson } from "./LivePerson";
+import LivePerson, { livePersonOpen } from "./LivePerson";
 import PhoneSignIn from "./PhoneSignIn";
 import ReferredShareOffer from "@/components/partners/ReferredShareOffer";
 import SignupProgressBar from "./SignupProgressBar";
@@ -256,6 +257,8 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
   const openStates = useOpenStates();
   const [progress, setProgress] = useState<SignupProgress | null>(null);
   const [resumed, setResumed] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [connectFailed, setConnectFailed] = useState(false);
   const [talk, setTalk] = useState(false);
   const [sheet, setSheet] = useState<SheetKind | null>(null);
   const [asking, setAsking] = useState(false);
@@ -263,6 +266,8 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
   const [thinking, setThinking] = useState(false);
   const [stateChoice, setStateChoice] = useState("TX");
   const [waitlistEmail, setWaitlistEmail] = useState("");
+  const [waitlistError, setWaitlistError] = useState<WaitlistError | null>(null);
+  const [waitlistPending, setWaitlistPending] = useState(false);
   const [waitlisted, setWaitlisted] = useState(false);
   // A person in this chat (LivePerson.tsx): "new" asks for one now; "open" is a thread asked for before (this device).
   const [person, setPerson] = useState<"off" | "new" | "open">("off");
@@ -284,7 +289,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
         save(SIGNUP_STORAGE_KEY, JSON.stringify(saved));
       }
       setProgress(saved);
-      if (livePersonOpen(saved.caseRef)) setPerson("open");
+      if (live && saved.token && livePersonOpen(saved.caseRef)) setPerson("open");
       setResumed(saved.path === "chat" && Boolean(saved.answers.firstName) && saved.stage !== "done");
       if (saved.answers.state) setStateChoice(saved.answers.state);
       return;
@@ -363,6 +368,26 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
 
   if (!progress) return null;
   const a = progress.answers;
+  const supportMode = !live ? "demo" : progress.token ? "live" : "offline";
+  const reference = supportMode === "demo" ? c.sampleRef(progress.caseRef) : supportMode === "offline" ? c.localRef(progress.caseRef) : c.alti.caseRef(progress.caseRef);
+  const reconnect = async () => {
+    if (supportMode !== "offline" || reconnecting) return;
+    setReconnecting(true);
+    setConnectFailed(false);
+    try {
+      const res = await fetch("/api/signup", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "start", locale, attribution: readAttribution() }),
+      });
+      const started = res.ok ? await res.json() as { caseRef?: string; token?: string; live?: boolean } : null;
+      if (!started?.live || !started.caseRef || !started.token) throw new Error("Unavailable");
+      update({ caseRef: started.caseRef, token: started.token });
+    } catch {
+      setConnectFailed(true);
+    } finally {
+      setReconnecting(false);
+    }
+  };
   const monitoringUrl = MONITORING_OFFER.signupUrl;
 
   /** Signed in: the answers go to the profile, the same record onboarding writes. */
@@ -398,13 +423,36 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     setThinking(false);
     setQa((list) => [
       ...list,
-      { key: `a${list.length}`, who: "alti", text: body?.reply ?? (locale === "es" ? "No pude responder ahora. Una persona del equipo puede ayudarte por WhatsApp." : "I couldn't answer right now. A person on our team can help on WhatsApp.") },
+      { key: `a${list.length}`, who: "alti", text: body?.reply ?? (locale === "es" ? "No pude responder ahora. Intenta de nuevo en un momento." : "I couldn’t answer right now. Please try again in a moment.") },
     ]);
   };
 
   // Only the chosen option's plans (Credalti Complete or Credalti DIY); while DIY is not offered, Complete's.
   const planFor = diy ? progress.option : "full_service";
   const planList = plans[locale].filter((p) => !planFor || p.option === planFor);
+  const offeredPlans = (
+    <ul className="space-y-3" data-testid="plan-offered">
+      {planList.map((p) => (
+        <li key={p.id} className="rounded-2xl bg-slate-50 p-4">
+          <p className="text-[16px] font-semibold text-slate-900">{p.name}</p>
+          <ul className="mt-1.5 space-y-1 text-[14px] leading-snug text-slate-700">
+            {p.terms.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[15px] font-semibold text-blue-900">{p.most}</p>
+        </li>
+      ))}
+    </ul>
+  );
+  const monitoringTerms = (
+    <div className="space-y-1 text-sm leading-relaxed text-slate-700" data-testid="monitoring-terms">
+      <p>{monitoringNote[locale]}</p>
+      <p>{locale === "es"
+        ? "Antes de suscribirte, verifica con el proveedor el precio y la fecha de renovación. Cancela el monitoreo directamente con ese proveedor."
+        : "Before subscribing, check the renewal price and date with the provider. Cancel monitoring directly with that provider."}</p>
+    </div>
+  );
   const stateStatus = openStates.status(stateChoice);
 
   /** The answer widget under Alti's latest question. */
@@ -419,7 +467,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
           <div className="space-y-3">
             <label className="block">
               <span className="sr-only">{c.input.state}</span>
-              <select value={stateChoice} onChange={(e) => setStateChoice(e.target.value)} className={FIELD} data-testid="state-select">
+              <select value={stateChoice} disabled={waitlistPending} onChange={(e) => { setStateChoice(e.target.value); setWaitlisted(false); setWaitlistError(null); }} className={FIELD} data-testid="state-select">
                 {STATES.map((s) => (
                   <option key={s} value={s}>{`${stateLaw(s)?.name ?? s} (${s})`}</option>
                 ))}
@@ -449,18 +497,24 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                 data-testid="state-waitlist"
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await fetch("/api/waitlist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: waitlistEmail, state: stateChoice, locale }) }).catch(() => undefined);
-                  setWaitlisted(true);
+                  if (waitlistPending) return;
+                  setWaitlistPending(true);
+                  setWaitlistError(null);
+                  const problem = await submitWaitlist({ email: waitlistEmail, state: stateChoice, locale });
+                  setWaitlistPending(false);
+                  if (problem) setWaitlistError(problem);
+                  else setWaitlisted(true);
                 }}
               >
                 <p className="text-[16px] font-semibold text-slate-900">{NOT_OPEN_COPY[locale].title(stateName(stateChoice))}</p>
                 <p className="mt-1 text-[14px] text-slate-600">{NOT_OPEN_COPY[locale].body}</p>
                 <label className="mt-3 block">
                   <span className="sr-only">{c.waitlist.email}</span>
-                  <input type="email" required value={waitlistEmail} onChange={(e) => setWaitlistEmail(e.target.value)} placeholder={c.waitlist.email} className={FIELD} />
+                  <input type="email" required disabled={waitlistPending} value={waitlistEmail} onChange={(e) => setWaitlistEmail(e.target.value)} placeholder={c.waitlist.email} className={FIELD} />
                 </label>
-                <button type="submit" className={`${PRIMARY} mt-3`}>
-                  {c.waitlist.notify}
+                {waitlistError && <p role="alert" className="mt-2 text-sm text-red-700">{WAITLIST_COPY[locale][waitlistError]}</p>}
+                <button type="submit" disabled={waitlistPending} className={`${PRIMARY} mt-3`}>
+                  {waitlistPending ? WAITLIST_COPY[locale].pending : c.waitlist.notify}
                 </button>
               </form>
             )}
@@ -522,16 +576,38 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
         return (
           <ReferredShareOffer locale={locale} name={`${a.firstName ?? ""} ${a.lastName ?? ""}`.trim()} goal={a.goal}>
           <div className={`${CARD} space-y-4`} data-testid="identity-step">
-            <MailingAddress />
-            <IdentityDocs />
-            <div className="grid gap-2 sm:grid-cols-2">
-              <button type="button" onClick={() => update({ identity: "done" })} className={PRIMARY} data-testid="identity-done">
-                {c.input.next}
-              </button>
-              <button type="button" onClick={() => update({ identity: "later" })} className={SECONDARY} data-testid="identity-later">
-                {locale === "es" ? "Lo hago después" : "I'll do this later"}
-              </button>
-            </div>
+            <h3 className="text-lg font-semibold text-blue-950">{locale === "es" ? "Costos antes de continuar" : "Costs before you continue"}</h3>
+            {planList.length ? offeredPlans : (
+              <p className="text-sm leading-relaxed text-slate-700" data-testid="identity-no-price">
+                {locale === "es"
+                  ? "Aún no hay un precio aprobado para mostrarte. Puedes seguir sin subir documentos."
+                  : "We don’t have an approved price to show yet. You can continue without uploading documents."}
+              </p>
+            )}
+            {monitoringTerms}
+            <p className="text-sm leading-relaxed text-slate-700">
+              {locale === "es"
+                ? "Puedes dejar la identificación para después. Guardamos las imágenes originales en privado. Anthropic puede recibirlas para una revisión con IA."
+                : "You can add ID later. We store original images privately. Anthropic may receive them for an AI check."}{" "}
+              <Link href="/privacidad" target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">
+                {locale === "es" ? "Privacidad" : "Privacy policy"}
+              </Link>
+            </p>
+            <button type="button" onClick={() => update({ identity: "later" })} className={PRIMARY} data-testid="identity-later">
+              {locale === "es" ? "Continuar sin documentos" : "Continue without documents"}
+            </button>
+            {planList.length > 0 && (
+              <details className="group" data-testid="identity-optional">
+                <summary className="cursor-pointer rounded-xl border border-slate-300 px-4 py-3 text-base font-semibold text-blue-800">
+                  {locale === "es" ? "Agregar dirección y fotos ahora (opcional)" : "Add address and photos now (optional)"}
+                </summary>
+                <MailingAddress />
+                <IdentityDocs />
+                <button type="button" onClick={() => update({ identity: "done" })} className={`${PRIMARY} mt-4`} data-testid="identity-done">
+                  {c.input.next}
+                </button>
+              </details>
+            )}
           </div>
           </ReferredShareOffer>
         );
@@ -559,19 +635,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
         return (
           <div className={CARD} data-testid="plan-step">
             {planList.length > 0 ? (
-              <ul className="space-y-3" data-testid="plan-offered">
-                {planList.map((p) => (
-                  <li key={p.id} className="rounded-2xl bg-slate-50 p-4">
-                    <p className="text-[16px] font-semibold text-slate-900">{p.name}</p>
-                    <ul className="mt-1.5 space-y-1 text-[14px] leading-snug text-slate-700">
-                      {p.terms.map((t) => (
-                        <li key={t}>{t}</li>
-                      ))}
-                    </ul>
-                    <p className="mt-2 text-[15px] font-semibold text-blue-900">{p.most}</p>
-                  </li>
-                ))}
-              </ul>
+              offeredPlans
             ) : (
               <div data-testid="plan-rule">
                 <p className="text-[15px] font-semibold text-slate-900">{c.plan.ruleTitle}</p>
@@ -644,11 +708,12 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
           <header className="sticky top-0 z-30 border-b hairline bg-slate-50/95 px-4 pb-3 pt-3 backdrop-blur sm:px-6">
             <div className="flex items-center justify-between gap-3">
               <Link href="/" aria-label={BRAND.name} className="flex h-11 items-center">
-                <Logo size={24} priority />
+                <span className="hidden min-[400px]:inline-flex"><Logo size={24} priority /></span>
+                <span className="inline-flex min-[400px]:hidden"><Logo size={24} variant="check" /></span>
               </Link>
-              <div className="flex items-center gap-2">
-                <span className="flex h-9 items-center gap-1.5 rounded-full bg-white px-3 text-[13px] font-semibold text-slate-700 shadow-[0_0_0_1px_rgba(0,0,0,0.08)]" aria-label={c.caseAria(progress.caseRef)} data-testid="case-ref">
-                  <span aria-hidden="true" className="font-medium text-slate-500">{c.caseLabel}</span>
+              <div className="flex items-center gap-1 min-[400px]:gap-2">
+                <span className="flex h-9 items-center gap-1.5 rounded-full bg-white px-2 min-[400px]:px-3 text-[13px] font-semibold text-slate-700 shadow-[0_0_0_1px_rgba(0,0,0,0.08)]" aria-label={supportMode === "live" ? c.caseAria(progress.caseRef) : reference} data-testid="case-ref">
+                  <span aria-hidden="true" className="font-medium text-slate-500">{supportMode === "live" ? c.caseLabel : supportMode === "demo" ? "Demo" : "Local"}</span>
                   <span aria-hidden="true" className="font-mono tabular-nums tracking-wide text-blue-900">{progress.caseRef}</span>
                 </span>
                 <LocaleToggle />
@@ -660,6 +725,12 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
           </header>
 
           <div className="flex-1 space-y-3 px-3 py-5 sm:px-6" role="log" aria-live="polite" aria-relevant="additions" data-testid="signup-thread">
+            {supportMode === "offline" && (
+              <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-blue-950" role="status">
+                <p>{connectFailed ? c.localRef(progress.caseRef) : c.localHelp}</p>
+                <button type="button" disabled={reconnecting} className="min-h-11 font-semibold underline" onClick={() => void reconnect()}>{reconnecting ? "…" : c.retry}</button>
+              </div>
+            )}
             {question === "choose" ? (
               <>
                 <div className="flex items-center gap-3 px-1">
@@ -669,7 +740,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                     <p className="text-[13px] text-slate-500">{locale === "es" ? "Inteligencia artificial, no una persona" : "Artificial intelligence, not a person"}</p>
                   </div>
                 </div>
-                <AltiRun lines={[c.alti.hello, c.alti.caseRef(progress.caseRef)]} locale={locale} />
+                <AltiRun lines={[c.alti.hello, reference]} locale={locale} />
                 <h1 className="px-1 pt-3 font-display text-[28px] font-bold leading-tight text-blue-700">{c.choose.title}</h1>
                 <div className="grid gap-3 sm:grid-cols-2" data-testid="signup-choose">
                   <button type="button" onClick={() => update({ path: "chat" })} className="card pressable flex items-center gap-4 p-5 text-left hover:bg-blue-50" data-testid="choose-alti">
@@ -683,8 +754,8 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                   <button type="button" onClick={() => setTalk(true)} className="card pressable flex items-center gap-4 p-5 text-left hover:bg-blue-50" data-testid="choose-person">
                     <PersonIcon size={52} />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[17px] font-semibold text-slate-900">{c.choose.person}</span>
-                      <span className="block text-[14px] leading-snug text-slate-500">{callsEnabled ? c.choose.personSubCalls : c.choose.personSub}</span>
+                      <span className="block text-[17px] font-semibold text-slate-900">{supportMode === "live" ? c.choose.person : c.preview}</span>
+                      <span className="block text-[14px] leading-snug text-slate-500">{supportMode === "demo" ? c.demoHelp : supportMode === "offline" ? c.localHelp : callsEnabled ? c.choose.personSubCalls : c.choose.personSub}</span>
                     </span>
                     <Icon name="chevron" size={18} className="shrink-0 text-slate-400" />
                   </button>
@@ -751,6 +822,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                   >
                     <div className={`${CARD} space-y-2.5`} data-testid="signup-done">
                       <p className="font-display text-[20px] font-bold text-blue-700">{c.done.title}</p>
+                      {monitoringUrl && monitoringTerms}
                       {monitoringUrl ? (
                         <a href={monitoringUrl} target="_blank" rel="noopener noreferrer sponsored" className={PRIMARY}>
                           {c.done.monitoring}
@@ -769,14 +841,16 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                 )}
               </>
             )}
-            {person !== "off" && (
-              <LivePerson caseRef={progress.caseRef} token={progress.token} locale={locale} step={progress.stage} state={a.state ?? null} requested={person === "new"} onStatus={setPersonStatus} />
+            {supportMode === "live" && person !== "off" && (
+              <LivePerson caseRef={progress.caseRef} token={progress.token} locale={locale} requested={person === "new"} onStatus={setPersonStatus} />
             )}
             {talk && (
               <TalkToPerson
                 locale={locale}
                 caseRef={progress.caseRef}
                 callsEnabled={callsEnabled}
+                mode={supportMode}
+                onReconnect={reconnecting ? undefined : () => void reconnect()}
                 onClose={() => {
                   setTalk(false);
                   talkButton.current?.focus();
@@ -785,7 +859,6 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                 onChatHere={
                   person === "off"
                     ? () => {
-                        rememberLivePerson(progress.caseRef);
                         setPerson("new");
                         setTalk(false);
                       }
@@ -807,7 +880,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
               data-testid="talk-button"
             >
               <PersonIcon size={32} />
-              {c.talk.button}
+              {supportMode === "live" ? c.talk.button : c.preview}
             </button>
           </footer>
         </main>

@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import AgreementDocumentCard, { Blocks, DraftBanner } from "@/components/agreement/AgreementDocument";
 import Icon from "@/components/Icon";
-import { agreementDocuments, agreementVersionOf } from "@/lib/agreement/documents";
+import { readSignedPacket } from "@/lib/agreement/packet";
+import { DISCLOSURE_STEP, agreementDocuments, agreementVersionOf } from "@/lib/agreement/documents";
 import { deadlineMoment, recordMoment } from "@/lib/agreement/format";
 import { deadlineOf } from "@/lib/agreement/gate";
 import { agreementReadiness } from "@/lib/agreement/readiness";
-import { resolveTerms, withOption } from "@/lib/agreement/terms";
+import { resolveTerms, withPlan, withOption } from "@/lib/agreement/terms";
 import { useLocale } from "@/lib/i18n";
 import { useAgreement } from "@/lib/ux/agreementStore";
 
@@ -16,14 +17,10 @@ import { useAgreement } from "@/lib/ux/agreementStore";
 // notice of cancellation twice (the law attaches it in duplicate), set up to
 // print cleanly. Open at any time, before or after signing.
 //
-// A signed copy is drawn from what was signed: the language and the business
-// terms recorded with the signature, not today's. The text itself is this
-// build's; the version and fingerprint printed on the copy say which text the
-// signature belongs to.
-
+// A historical copy must match its original signature record.
 export default function AcuerdoCopiaPage() {
   const { locale: appLocale } = useLocale();
-  const { agreement, hydrated, mode, option } = useAgreement();
+  const { agreement, hydrated, mode, option, plan, unavailable } = useAgreement(true);
   const readiness = useMemo(() => agreementReadiness(), []);
   const [printedAt, setPrintedAt] = useState<Date | null>(null);
   useEffect(() => setPrintedAt(new Date()), []);
@@ -34,15 +31,21 @@ export default function AcuerdoCopiaPage() {
   const locale = signed && agreement?.locale ? agreement.locale : appLocale;
   const es = locale === "es";
   // A signed copy is the option it was signed for; before signing, the option chosen.
-  const terms = (signed && agreement?.terms) || withOption(resolveTerms(), option);
+  const terms = (signed && agreement?.terms) || withOption(withPlan(resolveTerms(), plan), option);
   const AGREEMENT_VERSION = agreementVersionOf(terms);
   const deadline = agreement ? deadlineOf(agreement) : null;
-  const documents = agreementDocuments(locale, terms, { deadline });
+  const packet = signed && agreement ? readSignedPacket(agreement) : null;
+  if (unavailable || (signed && !packet)) {
+    return <main className="card space-y-4 p-6">
+      <h1 className="text-xl font-semibold">{es ? "No pudimos verificar tu copia" : "We couldn't verify your copy"}</h1>
+      <p role="alert">{es ? "Vuelve a intentarlo o pide tu copia al equipo. Todavía puedes consultar tus opciones de cancelación en Mi acuerdo." : "Try again or ask the team for your copy. You can still check cancellation options in My agreement."}</p>
+      <Link className="block underline" href="/acuerdo">{es ? "Mi acuerdo" : "My agreement"}</Link>
+    </main>;
+  }
+  const documents = packet?.documents ?? agreementDocuments(locale, terms, { deadline });
   const notice = documents.find((d) => d.key === "cancellation_notice")!;
   const contract = documents.find((d) => d.key === "contract")!;
-  const marks = !readiness.ready;
-  const sameVersion = !agreement?.version || agreement.version === AGREEMENT_VERSION;
-
+  const marks = !signed && !readiness.ready;
   const rows: Array<[string, string]> = agreement
     ? [
         [
@@ -101,13 +104,6 @@ export default function AcuerdoCopiaPage() {
       </div>
 
       {(marks || mode === "demo_draft") && <DraftBanner locale={locale} demo={mode !== "blocked"} />}
-      {!sameVersion && (
-        <p role="note" className="rounded-2xl bg-slate-100 px-4 py-3 text-[14px] leading-snug text-slate-700">
-          {es
-            ? `Usted firmó la versión ${agreement?.version}. El texto que se muestra es la versión vigente (${AGREEMENT_VERSION}); pida al equipo la copia exacta de la versión que firmó.`
-            : `You signed version ${agreement?.version}. The text shown is the current version (${AGREEMENT_VERSION}); ask the team for the exact copy of the version you signed.`}
-        </p>
-      )}
 
       <section className="card px-5 py-6 sm:px-7" data-testid="signature-record">
         <h2 className="text-[22px] font-semibold leading-tight text-slate-900">
@@ -132,10 +128,10 @@ export default function AcuerdoCopiaPage() {
       </section>
 
       {documents.map((document, index) => (
-        <div key={document.key} className={index > 0 ? "page-break" : ""}>
+        <div lang={DISCLOSURE_STEP.includes(document.key) ? packet?.disclosureLocale ?? locale : locale} key={document.key} className={index > 0 ? "page-break" : ""}>
           <AgreementDocumentCard
             document={document}
-            locale={locale}
+            locale={DISCLOSURE_STEP.includes(document.key) ? packet?.disclosureLocale ?? locale : locale}
             marks={marks}
             number={es ? `Documento ${index + 1} de ${documents.length}` : `Document ${index + 1} of ${documents.length}`}
           />
