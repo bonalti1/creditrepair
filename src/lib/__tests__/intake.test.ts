@@ -557,12 +557,12 @@ describe("intake: round outcomes come from the report; letters only add what a r
     return parseReport(raw);
   })();
 
-  it("deleted, updated and (after the window) verified, from the report alone", () => {
+  it("a later report can show disappearance or a change but cannot prove verification", () => {
     const o = roundOutcomes({ before, after, disputed: [midland, capital, inquiry], windowClosed: true });
     expect(o.get(midland)).toEqual({ outcome: "deleted", source: "report" });
     expect(o.get(capital)).toEqual({ outcome: "updated", source: "report" });
-    expect(o.get(inquiry)).toEqual({ outcome: "verified", source: "report" });
-    expect(verifiedItems(o)).toEqual([inquiry]);
+    expect(o.get(inquiry)).toEqual({ outcome: "pending", source: "report" });
+    expect(verifiedItems(o)).toEqual([]);
     expect(roundOutcomes({ before, after, disputed: [inquiry], windowClosed: false }).get(inquiry)!.outcome).toBe("pending");
     expect(roundOutcomes({ before, after: null, disputed: [inquiry], windowClosed: false }).size).toBe(0);
   });

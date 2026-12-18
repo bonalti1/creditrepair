@@ -91,8 +91,8 @@ export function AiReportUpload({ clientId, onRead }: { clientId: string; onRead:
     <div className="mt-3" data-testid="ai-upload">
       <p className="text-[13px] leading-snug text-slate-600">
         {t(
-          "El PDF o la página guardada del reporte de 3 burós que el cliente descarga de su monitoreo (IdentityIQ, SmartCredit, MyFreeScoreNow…). La IA lo transcribe con la página y la cita de cada punto, y el sistema revisa la lectura. Aquí verás primero lo que no está claro; no se guarda nada hasta «Guardar reporte».",
-          "The PDF or saved page of the 3-bureau report the client downloads from their monitoring (IdentityIQ, SmartCredit, MyFreeScoreNow…). The AI transcribes it with each item's page and quote, and the system checks the reading. You'll see what isn't clear first; nothing is saved until “Save report”.",
+          "Sube el reporte de 3 burós solo con autorización del cliente. En producción guardamos el original y el resultado de la lectura al subirlo. Anthropic puede recibir el PDF completo, incluidos los datos visibles, o texto de la página guardada. Revisa las citas y corrige los datos antes de guardar el reporte en el caso.",
+          "Upload the three-bureau report only with client authorization. In production, we store the original and the reading when uploaded. Anthropic may receive the entire PDF, including visible personal data, or text from the saved page. Check the quotes and correct the details before saving the report to the case.",
         )}
       </p>
       <div className="mt-3">

@@ -3,6 +3,7 @@ import { parseReport } from "../domain/parser";
 import { historyFromPullRows } from "../reports/history";
 import type { ReportHistoryEntry } from "../staff/types";
 import type { Bureau, LetterTargetType, NormalizedReport } from "../domain/types";
+import { pendingRemail, unconfirmedProviderRounds } from "../mail/evidence";
 import type { ClientLetterMail } from "../mail/clientView";
 import { mergeScoreHistory } from "../scores/history";
 import { loadScoreEntries, scoreHistoryShownFor } from "../scores/server";
@@ -185,11 +186,12 @@ export async function loadClientRound(db: SupabaseClient, userId: string): Promi
 
   const letters = await db
     .from("letters")
-    .select("id, target_type, target_key, template_key, status, mail_class, mail_status, mailed_at, delivered_at, returned_at")
+    .select("id, round_id, target_type, target_key, template_key, status, mail_provider, lob_id, mail_live, remail_of, mail_class, mail_status, mailed_at, delivered_at, returned_at")
     .eq("user_id", userId)
     .eq("round_id", String(round.id));
   if (letters.error) throw new Error(`letters: ${letters.error.message}`);
-  const sent = ((letters.data as Row[] | null) ?? []).filter((l) => l.status !== "draft");
+  const sent = ((letters.data as Row[] | null) ?? []).filter((l) => l.status !== "draft" && !pendingRemail(l));
+  if (unconfirmedProviderRounds(sent).size > 0) return { round: null };
   const links = sent.length > 0 ? await db.from("letter_items").select("letter_id, item_id").in("letter_id", sent.map((l) => String(l.id))) : { data: [], error: null };
   if (links.error) throw new Error(`letter_items: ${links.error.message}`);
   const itemIds = [...new Set(((links.data as Row[] | null) ?? []).map((l) => String(l.item_id)))];

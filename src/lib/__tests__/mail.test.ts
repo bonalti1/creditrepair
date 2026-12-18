@@ -389,18 +389,27 @@ describe("mail: the Lob request", () => {
       vi.unstubAllGlobals();
     });
 
-    it("without a key: a simulated result, and the addresses are still checked", async () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("rejects missing and test keys and missing webhook configuration before sending", async () => {
       delete process.env.LOB_API_KEY;
       const fetchSpy = vi.fn();
       vi.stubGlobal("fetch", fetchSpy);
-      const result = await mailLetter({ to, from, bodyHtml: "x", idempotencyKey: "abc", mailClass: "certified" });
-      expect(result).toEqual({ provider: "stub", externalId: "stub_abc", status: "queued", mailClass: "certified", trackingNumber: null, expectedDeliveryDate: null });
+      const send = () => mailLetter({ to, from, bodyHtml: "x", idempotencyKey: "abc", mailClass: "certified" });
+      vi.stubEnv("LOB_WEBHOOK_SECRET", "secret");
+      await expect(send()).rejects.toThrow(/Live mail/);
+      process.env.LOB_API_KEY = "test_key";
+      await expect(send()).rejects.toThrow(/Live mail/);
+      process.env.LOB_API_KEY = "live_example";
+      vi.stubEnv("LOB_WEBHOOK_SECRET", "");
+      await expect(send()).rejects.toThrow(/Live mail/);
       expect(fetchSpy).not.toHaveBeenCalled();
       await expect(mailLetter({ to: { name: "X", addressLines: [] }, from, bodyHtml: "x", idempotencyKey: "abc" })).rejects.toThrow(MailAddressError);
     });
 
     it("with a key: JSON, basic auth and the letter's id as the idempotency key", async () => {
-      process.env.LOB_API_KEY = "test_key";
+      vi.stubEnv("LOB_WEBHOOK_SECRET", "secret");
+      process.env.LOB_API_KEY = "live_example";
       const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ id: "ltr_1", tracking_number: null, expected_delivery_date: "2026-12-09" }), { status: 200 }));
       vi.stubGlobal("fetch", fetchSpy);
       const result = await mailLetter({ to, from, bodyHtml: "x", idempotencyKey: "letter-uuid", mailClass: "certified" });
@@ -410,12 +419,13 @@ describe("mail: the Lob request", () => {
       const headers = init.headers as Record<string, string>;
       expect(headers["Idempotency-Key"]).toBe("letter-uuid");
       expect(headers["Content-Type"]).toBe("application/json");
-      expect(headers.Authorization).toBe(`Basic ${Buffer.from("test_key:").toString("base64")}`);
+      expect(headers.Authorization).toBe(`Basic ${Buffer.from("live_example:").toString("base64")}`);
       expect(JSON.parse(init.body as string)).toMatchObject({ extra_service: "certified", to: { address_city: "Atlanta" } });
     });
 
     it("with a key: a refusal from Lob is an error, so the caller keeps the letter as a draft", async () => {
-      process.env.LOB_API_KEY = "test_key";
+      vi.stubEnv("LOB_WEBHOOK_SECRET", "secret");
+      process.env.LOB_API_KEY = "live_example";
       vi.stubGlobal("fetch", vi.fn(async () => new Response("bad address", { status: 422 })));
       await expect(mailLetter({ to, from, bodyHtml: "x", idempotencyKey: "k" })).rejects.toThrow(/Lob error 422/);
     });
@@ -759,15 +769,16 @@ describe("mail: sending a round from the console", () => {
     expect(to["Capital One"]).toBe("P.O. Box 31293 | Salt Lake City, UT 84131-1293");
     expect(to["Midland Credit Management"]).toBe("P.O. Box 4242 | Dallas, TX 75201");
     expect(JSON.stringify(plan.letters.map((l) => l.to))).not.toMatch(/Camino De La Reina|30285/);
-    expect(plan.letters.find((l) => l.letter.recipient.type === "bureau")?.addressFrom).toBe("registry");
+    expect(plan.letters.some((l) => l.letter.recipient.type === "bureau")).toBe(false);
+    expect(roundMailPlan(rosario, rosario.rounds[1]!, withMidland, later).letters[0]?.addressFrom).toBe("registry");
     expect(plan.totalMills).toBe(plan.letters.reduce((n, l) => n + l.cost.mills, 0));
   });
 
   it("lets staff change a letter's class for this send, and prices it", () => {
-    const round4 = rosario.rounds[3]!;
-    const bureau = round4.letters.find((l) => l.recipient.type === "bureau")!;
-    const plain = roundMailPlan(rosario, round4, withMidland, later);
-    const upgraded = roundMailPlan(rosario, round4, withMidland, later, { [bureau.id]: "certified_return_receipt" });
+    const round2 = rosario.rounds[1]!;
+    const bureau = round2.letters.find((l) => l.recipient.type === "bureau")!;
+    const plain = roundMailPlan(rosario, round2, withMidland, later);
+    const upgraded = roundMailPlan(rosario, round2, withMidland, later, { [bureau.id]: "certified_return_receipt" });
     const before = plain.letters.find((l) => l.letter.id === bureau.id)!;
     const after = upgraded.letters.find((l) => l.letter.id === bureau.id)!;
     expect(before.mailClass).toBe(before.defaultClass);
@@ -860,13 +871,13 @@ describe("mail: returned letters and the response window", () => {
     const delivered = movRound.letters.map((l) => letterDeliveredAt(l)!).sort();
     expect(responseWindowStart(movRound)).toBe(delivered[delivered.length - 1]);
     expect(new Date(responseWindowStart(movRound)!).getTime()).toBeGreaterThan(new Date(movRound.mailedAt!).getTime());
-    // Round 2 went first class: "delivered" is the mail service's estimate, so the mailing date stands.
+    // Round 2 went first class: "delivered" is the mail service's estimate, so allow five days in transit.
     const firstClass = rosario.rounds.find((r) => r.number === 2)!;
     expect(firstClass.letters.every((l) => l.mail?.mailClass === "first_class" && Boolean(l.mail.deliveredAt))).toBe(true);
-    expect(responseWindowStart(firstClass)).toBe(firstClass.mailedAt);
+    expect(responseWindowStart(firstClass)).toBe(new Date(Date.parse(firstClass.mailedAt!) + 5 * DAY).toISOString());
     // A returned letter does not count.
     const back = { ...movRound, letters: movRound.letters.map((l) => ({ ...l, mailStatus: "returned" as const })) };
-    expect(responseWindowStart(back)).toBe(movRound.mailedAt);
+    expect(responseWindowStart(back)).toBe(new Date(Date.parse(movRound.mailedAt!) + 5 * DAY).toISOString());
   });
 
   it("the system re-imports the report 35 days after the certified delivery (30 + 5 for the answer), not 40 after mailing", () => {
@@ -929,8 +940,9 @@ describe("mail: the client's letter status", () => {
   it("counts the response window from a certified delivery when the client app knows one", () => {
     const certified = clientLetterMail({ templateKey: "mov_request" }, mailedAt, { status: "delivered", deliveredAt: "2026-11-07T18:00:00.000Z" });
     const firstClass = clientLetterMail({ templateKey: "dispute_611_accounts" }, mailedAt, { status: "delivered", deliveredAt: "2026-11-09T18:00:00.000Z" });
-    expect(clientResponseWindowStart(mailedAt, [certified, firstClass])).toBe("2026-11-07T18:00:00.000Z");
-    expect(clientResponseWindowStart(mailedAt, [firstClass])).toBe(mailedAt);
+    expect(clientResponseWindowStart(mailedAt, [certified])).toBe("2026-11-07T18:00:00.000Z");
+    expect(clientResponseWindowStart(mailedAt, [certified, firstClass])).toBe(firstClass.deliveredAt);
+    expect(clientResponseWindowStart(mailedAt, [firstClass])).toBe(firstClass.deliveredAt);
   });
 
   it("the new customer-facing files keep the house wording rules", () => {

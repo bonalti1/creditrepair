@@ -136,7 +136,10 @@ export type NoteCode =
   | "texas_closed"
   | "audited"
   | "not_audited"
-  | "demo_provider"
+  | "check_addresses"
+  | "manual_reporting"
+  | "report_source_missing"
+  | "adapter_missing"
   | "provider_set"
   | "diy_not_launched"
   | "diy_hidden"
@@ -303,13 +306,13 @@ export const WHATSAPP_TEMPLATE_NAMES: readonly string[] = [
 // ── Migrations (the database part) ────────────────────────────────────────
 
 /**
- * One table (or column) each migration creates, to tell which migrations a
+ * One table, column or read-only function per migration, to tell which migrations a
  * database has without reading its migration history (Supabase's SQL editor
- * keeps none). Null: the migration only changes functions, triggers or
- * defaults, which the app's database API cannot see. Every migration file has
+ * keeps none). Null means no available check. RPC probes must be read-only,
+ * with parameters that cannot match a case. Every migration file has
  * an entry; a test fails when one is added without it.
  */
-export const MIGRATION_SENTINELS: Record<string, { table: string; column?: string } | null> = {
+export const MIGRATION_SENTINELS: Record<string, { table: string; column?: string } | { rpc: string; args: Record<string, null> } | null> = {
   "0001_init": { table: "events" },
   "0002_review_states_and_outcomes": { table: "letter_items", column: "outcome" },
   "0003_waitlist_documents": { table: "identity_documents" },
@@ -361,6 +364,9 @@ export const MIGRATION_SENTINELS: Record<string, { table: string; column?: strin
   "0049_diy_launch": { table: "diy_launch_changes" },
   "0050_score_entries": { table: "score_entries" },
   "0051_report_imports": { table: "report_imports" },
+  "0052_mail_evidence": { table: "letters", column: "mail_live" },
+  "0053_apply_report": { table: "report_pulls", column: "reconciled" },
+  "0054_partner_progress": { rpc: "round_response_window_end", args: { p_round: null, p_mailed_at: null } },
 };
 
 /** Credalti DIY is offered to the public (the switch on /equipo/planes). Off when nothing says so. */
@@ -539,13 +545,15 @@ const ITEMS: LaunchItem[] = [
     kind: "auto",
     docs: { file: GO_LIVE, section: "Step 4 — Check it" },
     blocks: ["mail"],
-    waitsOn: ["lob_key", "test_pass"],
+    waitsOn: ["lob_key", "lob_webhook", "test_pass"],
     priority: 40,
     evaluate: (f) =>
       f.env.lobMode === null
         ? { state: "missing", notes: [{ code: "waits_on", args: ["lob_key"] }] }
         : f.env.lobMode === "live"
-          ? { state: "ready", notes: [{ code: "mode_live" }] }
+          ? f.env.lobLiveConfigured
+            ? { state: "ready", notes: [{ code: "mode_live" }] }
+            : { state: "missing", notes: [{ code: "not_set", args: ["LOB_API_KEY / LOB_WEBHOOK_SECRET"] }], missingEnv: unset(f, ["LOB_API_KEY", "LOB_WEBHOOK_SECRET"]) }
           : f.env.lobMode === "test"
             ? { state: "missing", notes: [{ code: "mode_test" }] }
             : { state: "check", notes: [{ code: "mode_unknown" }] },
@@ -598,9 +606,35 @@ const ITEMS: LaunchItem[] = [
   { key: "payment_webhook_pointed", group: "accounts", needed: "required", who: "owner", kind: "manual", docs: { file: GO_LIVE, section: "Billing plans and payments" }, blocks: ["charging"], waitsOn: ["payment_gateway"], priority: 21 },
   { key: "payment_sandbox_checks", group: "accounts", needed: "required", who: "developer", kind: "manual", docs: { file: "docs/BILLING.md", section: "Gateways (BILLING_GATEWAY=nmi|authorize_net|demo)" }, blocks: ["charging"], waitsOn: ["payment_gateway"], priority: 22 },
   { key: "n8n_secret", group: "accounts", needed: "required", who: "owner", kind: "auto", env: ["N8N_WEBHOOK_SECRET"], docs: { file: "docs/n8n.md", section: "Workflow 1: hourly round check" }, blocks: ["automation"], priority: 23, evaluate: allSet(["N8N_WEBHOOK_SECRET"]) },
-  { key: "app_url", group: "accounts", needed: "required", who: "owner", kind: "auto", env: ["NEXT_PUBLIC_APP_URL", "NEXT_PUBLIC_SITE_URL"], docs: { file: GO_LIVE, section: "Step 2 — Open the accounts" }, blocks: ["whatsapp", "signup"], priority: 24, evaluate: allSet(["NEXT_PUBLIC_APP_URL"]) },
+  {
+    key: "app_url", group: "accounts", needed: "required", who: "owner", kind: "auto",
+    env: ["NEXT_PUBLIC_APP_URL", "NEXT_PUBLIC_SITE_URL"],
+    docs: { file: GO_LIVE, section: "Step 2 — Open the accounts" },
+    blocks: ["whatsapp", "signup"], priority: 24,
+    evaluate: (f) => !f.env.set.NEXT_PUBLIC_APP_URL
+      ? allSet(["NEXT_PUBLIC_APP_URL"])(f)
+      : f.env.publicAddressesValid
+        ? { state: "ready", notes: [{ code: "set" }] }
+        : { state: "check", notes: [{ code: "check_addresses" }] },
+  },
   { key: "identityiq_link", group: "accounts", needed: "required", who: "identityiq", kind: "auto", env: ["NEXT_PUBLIC_MONITORING_SIGNUP_URL"], docs: { file: "docs/IDENTITYIQ.md", section: "Going live checklist" }, blocks: ["monitoring"], priority: 25, evaluate: allSet(["NEXT_PUBLIC_MONITORING_SIGNUP_URL"]) },
   { key: "identityiq_price", group: "accounts", needed: "required", who: "identityiq", kind: "auto", env: ["NEXT_PUBLIC_MONITORING_PRICE"], docs: { file: GO_LIVE, section: "Step 2 — Open the accounts" }, blocks: ["monitoring"], waitsOn: ["identityiq_link"], priority: 26, evaluate: allSet(["NEXT_PUBLIC_MONITORING_PRICE"]) },
+  {
+    key: "report_refresh",
+    group: "accounts",
+    needed: "required",
+    who: "owner",
+    kind: "auto",
+    env: ["MONITORING_PROVIDER"],
+    docs: { file: "docs/n8n.md", section: "Workflow 1: hourly round check" },
+    blocks: ["monitoring", "automation"],
+    priority: 27,
+    evaluate: (f) => f.env.reportMode === "manual"
+      ? { state: "ready", notes: [{ code: "manual_reporting" }] }
+      : f.env.reportMode === "live"
+        ? { state: "ready", notes: [{ code: "provider_set" }] }
+        : { state: "missing", notes: [{ code: "report_source_missing" }] },
+  },
   {
     key: "identityiq_reports",
     group: "accounts",
@@ -611,7 +645,7 @@ const ITEMS: LaunchItem[] = [
     docs: { file: "docs/IDENTITYIQ.md", section: "What is blocked, and what unblocks it" },
     blocks: [],
     priority: 90,
-    evaluate: (f) => (f.env.monitoringProvider === "demo" ? { state: "missing", notes: [{ code: "demo_provider" }] } : { state: "ready", notes: [{ code: "provider_set" }] }),
+    evaluate: (f) => f.env.reportAdapters.identityiq ? { state: "ready", notes: [{ code: "provider_set" }] } : { state: "missing", notes: [{ code: "adapter_missing" }] },
   },
   {
     key: "smartcredit_reports",
@@ -623,7 +657,7 @@ const ITEMS: LaunchItem[] = [
     docs: { file: "docs/FULFILLMENT.md", section: "SmartCredit" },
     blocks: [],
     priority: 90.5,
-    evaluate: allSet(["SMARTCREDIT_API_KEY", "SMARTCREDIT_API_BASE_URL"]),
+    evaluate: (f) => f.env.reportAdapters.smartcredit ? { state: "ready", notes: [{ code: "provider_set" }] } : { state: "missing", notes: [{ code: "adapter_missing" }] },
   },
   { key: "email", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["EMAIL_API_KEY", "EMAIL_FROM", "UNSUBSCRIBE_SECRET", "EMAIL_API_URL"], docs: { file: "docs/AUTOPILOT.md", section: "Channels" }, blocks: ["automation"], priority: 31, evaluate: allSet(["EMAIL_API_KEY", "EMAIL_FROM", "UNSUBSCRIBE_SECRET"]) },
   { key: "error_alerts", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["ERROR_WEBHOOK_URL"], docs: { file: GO_LIVE, section: "Step 2 — Open the accounts" }, blocks: ["alerts"], priority: 32, evaluate: allSet(["ERROR_WEBHOOK_URL"]) },
@@ -695,6 +729,12 @@ const ITEMS: LaunchItem[] = [
     waitsOn: ["db_connected"],
     priority: 35,
     evaluate: (f) => needsDb(f, (db) => (db.bucketPrivate === true ? { state: "ready", notes: [] } : db.bucketPrivate === false ? { state: "failing", notes: [] } : { state: "missing", notes: [{ code: "none_yet" }] })),
+  },
+
+  {
+    key: "backup_restore", group: "database", needed: "required", who: "developer", kind: "manual",
+    docs: { file: GO_LIVE, section: "Recovery drill" }, blocks: ["signup"],
+    waitsOn: ["db_migrations", "db_id_bucket"], priority: 36,
   },
 
   // ── Scheduled jobs ──
@@ -775,10 +815,26 @@ const ITEMS: LaunchItem[] = [
     priority: 98,
     evaluate: allSet(["NEXT_PUBLIC_BILLING_FEE_CARD_BPS", "NEXT_PUBLIC_BILLING_FEE_CARD_FIXED_CENTS", "NEXT_PUBLIC_BILLING_FEE_ACH_BPS", "NEXT_PUBLIC_BILLING_FEE_ACH_FIXED_CENTS"]),
   },
+  {
+    key: "domain_health", group: "business", needed: "required", who: "developer", kind: "manual",
+    docs: { file: GO_LIVE, section: "Domain and operational checks" }, blocks: ["signup", "alerts"],
+    waitsOn: ["app_url", "db_connected", "n8n_secret"], priority: 39,
+  },
+  {
+    key: "report_owner", group: "business", needed: "required", who: "owner", kind: "manual",
+    docs: { file: GO_LIVE, section: "Report review coverage" }, blocks: ["monitoring"],
+    waitsOn: ["report_refresh"], priority: 41,
+  },
   { key: "bureau_addresses", group: "business", needed: "required", who: "owner", kind: "manual", docs: { file: GO_LIVE, section: "Step 5 — Before the first real letter" }, blocks: ["mail"], priority: 44 },
   { key: "creditor_addresses", group: "business", needed: "recommended", who: "owner", kind: "manual", docs: { file: GO_LIVE, section: "Step 5 — Before the first real letter" }, blocks: ["mail"], waitsOn: ["supabase"], priority: 51 },
   { key: "test_pass", group: "business", needed: "required", who: "owner", kind: "manual", docs: { file: GO_LIVE, section: "Step 4 — Check it" }, blocks: ["signup"], waitsOn: ["supabase", "phone_login", "lob_key"], priority: 45 },
-  { key: "letter_to_self", group: "business", needed: "required", who: "owner", kind: "manual", docs: { file: GO_LIVE, section: "Step 5 — Before the first real letter" }, blocks: ["mail"], waitsOn: ["lob_key", "letters_approved"], priority: 46 },
+  { key: "letter_to_self", group: "business", needed: "required", who: "owner", kind: "manual", docs: { file: GO_LIVE, section: "Step 5 — Before the first real letter" }, blocks: ["mail"], waitsOn: ["lob_live", "letters_approved"], priority: 46 },
+  {
+    key: "pilot_approval", group: "business", needed: "required", who: "owner", kind: "manual",
+    docs: { file: GO_LIVE, section: "Limited pilot" }, blocks: ["signup", "charging"],
+    waitsOn: ["attorney_review", "test_pass", "domain_health", "backup_restore", "report_owner", "letter_to_self", "payment_sandbox_checks"],
+    priority: 50,
+  },
 ];
 
 export const LAUNCH_ITEMS: readonly LaunchItem[] = ITEMS.map((item) => (item.kind === "manual" ? { ...item, evaluate: tick(item.key) } : item));

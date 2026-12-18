@@ -14,7 +14,6 @@ import {
   type PrintBatch,
   type PrintLetter,
 } from "@/lib/staff/printBatch";
-import { RESPONSE_WINDOW_DAYS } from "@/lib/staff/stage";
 import { useStaff } from "@/lib/staff/useStaff";
 import { useMail } from "@/lib/mail/useMail";
 import { useLetterVersions } from "@/lib/letters/versions/useLetterVersions";
@@ -276,6 +275,7 @@ function PrintView() {
   /** Pages on paper, measured from the sheets on screen (they are the same size as the paper). */
   const [pages, setPages] = useState<number | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [postedBatch, setPostedBatch] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [marked, setMarked] = useState<{ rounds: number; clients: number } | null>(null);
 
@@ -297,6 +297,8 @@ function PrintView() {
   if (!ready) return null;
 
   const { counts, toMark } = batch;
+  // Confirmation belongs to these exact rounds. Reloading a different batch clears it.
+  const batchKey = JSON.stringify(toMark);
   const markClients = new Set(toMark.map((ref) => ref.clientId)).size;
   const markSummary = t(
     `${count(toMark.length, "ronda", "rondas")} de ${count(markClients, "cliente", "clientes")}`,
@@ -305,10 +307,10 @@ function PrintView() {
   const shownPages = pages ?? counts.pagesAtLeast;
 
   const mark = async () => {
-    if (toMark.length === 0 || working) return;
+    if (toMark.length === 0 || working || postedBatch !== batchKey) return;
     setWorking(true);
     try {
-      await data.markRoundsSent(toMark, { via: "print" });
+      await data.markRoundsSent(toMark, { via: "print", posted: true });
       setMarked({ rounds: toMark.length, clients: markClients });
     } catch (error) {
       // With the database the server checks every round again; one it refuses is not marked.
@@ -365,7 +367,7 @@ function PrintView() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirming(true)}
+                  onClick={() => { setPostedBatch(null); setConfirming(true); }}
                   disabled={toMark.length === 0 || confirming}
                   className={SECONDARY_BUTTON}
                 >
@@ -384,13 +386,16 @@ function PrintView() {
                     .filter((r) => !r.alreadySent)
                     .map((r) => t(`${r.letters[0]!.clientName} (ronda ${r.round.number})`, `${r.letters[0]!.clientName} (round ${r.round.number})`))
                     .join(" · ")}
-                  {t(
-                    `. Hazlo cuando los sobres ya estén en el correo: desde ese día el sistema cuenta los ${RESPONSE_WINDOW_DAYS} días de respuesta.`,
-                    `. Do this once the envelopes are in the mail: from that day the system counts the ${RESPONSE_WINDOW_DAYS} days for answers.`,
-                  )}
                 </p>
+                <label className="mt-4 flex cursor-pointer items-start gap-3 text-[15px]">
+                  <input type="checkbox" data-testid="posted-attestation" className="mt-0.5 h-5 w-5 shrink-0" checked={postedBatch === batchKey} onChange={(e) => setPostedBatch(e.currentTarget.checked ? batchKey : null)} />
+                  <span>{t(
+                    "Confirmo que revisé los anexos y entregué todos estos sobres al servicio postal. Se registrarán mi identidad y la fecha. Esto puede habilitar cobros.",
+                    "I checked the enclosures and handed all these envelopes to the postal service. My identity and the date will be recorded. This may allow billing.",
+                  )}</span>
+                </label>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={mark} disabled={working} className={PRIMARY_BUTTON_COMPACT}>
+                  <button type="button" onClick={mark} disabled={working || postedBatch !== batchKey} className={PRIMARY_BUTTON_COMPACT}>
                     {t(`Sí, marcar ${count(toMark.length, "ronda", "rondas")}`, `Yes, mark ${count(toMark.length, "round", "rounds")}`)}
                   </button>
                   <button type="button" onClick={() => setConfirming(false)} className={SECONDARY_BUTTON_COMPACT}>
@@ -405,8 +410,8 @@ function PrintView() {
                 <Icon name="check" size={18} className="mt-px shrink-0" />
                 <span>
                   {t(
-                    `${count(marked.rounds, "ronda marcada", "rondas marcadas")} como ${marked.rounds === 1 ? "enviada" : "enviadas"} por correo, de ${count(marked.clients, "cliente", "clientes")}. El sistema vuelve a importar cada reporte en ${RESPONSE_WINDOW_DAYS} días.`,
-                    `${count(marked.rounds, "round", "rounds")} marked as mailed, for ${count(marked.clients, "client", "clients")}. The system imports each report again in ${RESPONSE_WINDOW_DAYS} days.`,
+                    `${count(marked.rounds, "ronda marcada", "rondas marcadas")} como ${marked.rounds === 1 ? "enviada" : "enviadas"} por correo, de ${count(marked.clients, "cliente", "clientes")}. Consulta la próxima fecha de revisión en cada caso.`,
+                    `${count(marked.rounds, "round", "rounds")} marked as mailed, for ${count(marked.clients, "client", "clients")}. Check each case for the next review date.`,
                   )}
                   {data.demo && t(" (En la demo solo quedan marcadas.)", " (In the demo they're only marked.)")}
                 </span>

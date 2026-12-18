@@ -277,7 +277,7 @@ describe("the Lead Audit for a /live lead", () => {
     expect((await json(await route.POST(request("/api/staff/audits", { action: "send", kind: "lead", auditId, channel: "whatsapp" })))).body.code).toBe("opted_out");
   });
 
-  it("without the messages consent there is no email", async () => {
+  it("without messages consent there is no email or WhatsApp handoff", async () => {
     const route = await import("@/app/api/staff/audits/route");
     const other = uid();
     const otherReview = uid();
@@ -288,6 +288,7 @@ describe("the Lead Audit for a /live lead", () => {
     const made = await json(await route.POST(request("/api/staff/audits", { action: "generate", kind: "lead", reviewId: otherReview, locale: "en" })));
     const id = String((made.body.audit as { id: string }).id);
     expect((await json(await route.POST(request("/api/staff/audits", { action: "send", kind: "lead", auditId: id, channel: "email" })))).body.code).toBe("no_consent");
+    expect((await json(await route.POST(request("/api/staff/audits", { action: "send", kind: "lead", auditId: id, channel: "whatsapp" })))).body.code).toBe("no_consent");
   });
 
   it("goes with the review: content and link deleted, the bare record kept", async () => {

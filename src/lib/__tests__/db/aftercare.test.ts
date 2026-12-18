@@ -1,3 +1,4 @@
+import { recordPosting } from "./mailFixture";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { introHash, INTRO_CONSENT_VERSION } from "../../aftercare/connect";
@@ -78,6 +79,7 @@ async function mailRound(user: string, n: number, daysAgo: number): Promise<stri
   const { data: round } = await h.service.from("attack_rounds").insert({ user_id: user, round_number: n, status: "mailed", mailed_at: ago(daysAgo) }).select("id").single();
   const id = (round as { id: string }).id;
   await h.service.from("letters").insert({ user_id: user, round_id: id, target_type: "bureau", target_key: "equifax", target_name: "Equifax", template_key: "dispute_611_accounts", escalation_stage: "initial", body: "Carta", status: "mailed", mailed_at: ago(daysAgo) });
+  await recordPosting(h, id);
   return id;
 }
 

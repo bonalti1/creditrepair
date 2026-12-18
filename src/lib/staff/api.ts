@@ -122,9 +122,11 @@ export const roundsBodySchema = z
       .max(MAX_ROUNDS_PER_SEND),
     /** "print": printed in the office and mailed by hand. */
     via: z.enum(["mail", "print"]),
+    posted: z.literal(true).optional(),
     /** Letter id (as the console shows it) → class. */
     mailClasses: z.record(z.string().max(300), z.enum(["first_class", "certified", "certified_return_receipt"])).optional(),
   })
-  .strict();
+  .strict()
+  .refine((body) => (body.via === "print") === (body.posted === true), { message: "Confirm office posting for print batches only." });
 
 export type RoundsBody = z.infer<typeof roundsBodySchema>;

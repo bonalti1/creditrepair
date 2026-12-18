@@ -1,3 +1,4 @@
+import { confirmQueued } from "./mailFixture";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createDemoGateway } from "../../billing/gateway";
@@ -19,7 +20,7 @@ import { addStaff, approveBuiltinLetters, DAY, signAgreement } from "./seed";
 //   invite's data → the client writes their address and uploads documents →
 //   the agreement is signed → a specialist imports the report → the client
 //   answers every item, with a reason and the attestation → the console shows
-//   round 1 ready → the specialist sends it (no Lob key: the simulated mail
+//   round 1 ready → the specialist sends it (no Lob key: the test mail
 //   service) → Lob's tracking webhook says delivered → the round is billable,
 //   and the billing run charges it once.
 //
@@ -31,7 +32,7 @@ import { addStaff, approveBuiltinLetters, DAY, signAgreement } from "./seed";
 //     /api/agreement/sign records it, backdated past the 3-business-day
 //     window: the real sign route refuses until an attorney-approved text is
 //     configured (agreementReadiness), which a test cannot honestly fake.
-//   - The mail service is Lob's simulated path (no LOB_API_KEY); the payment
+//   - The mail service is an injected test transport; the payment
 //     processor is the demo gateway.
 //   - PostgREST: see pg.ts for what the adapter does not emulate.
 
@@ -52,6 +53,12 @@ vi.mock("@/lib/supabase/server", () => {
   };
 });
 vi.mock("@/lib/supabase/admin", () => ({ getAdminClient: () => session.admin }));
+
+vi.mock("@/lib/integrations/lob", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/integrations/lob")>()),
+  isLobConfigured: () => true,
+  mailLetter: (await import("./mailFixture")).submittedLetter,
+}));
 
 let h: Harness;
 let ip = 0;
@@ -262,9 +269,9 @@ describe("invite → sign → import → answers → round → send → tracking
       [CLIENT],
     );
     expect(letters.length).toBe(roundLetters.length);
-    for (const l of letters) expect(l).toMatchObject({ status: "queued", mail_class: "certified", mail_provider: "simulated", target_type: "bureau" });
+    for (const l of letters) expect(l).toMatchObject({ status: "queued", mail_class: "certified", mail_provider: "lob", target_type: "bureau" });
     const [round] = await h.sql<{ status: string; sent_by_name: string; mail_via: string }>(`select status, sent_by_name, mail_via from public.attack_rounds where user_id = $1`, [CLIENT]);
-    expect(round).toMatchObject({ status: "mailed", sent_by_name: "marta", mail_via: "mail" });
+    expect(round).toMatchObject({ status: "approved", sent_by_name: "marta", mail_via: "mail" });
     // Every letter item was attested by the client.
     const unattested = await h.sql(
       `select 1 from public.letter_items li join public.letters l on l.id = li.letter_id
@@ -279,12 +286,8 @@ describe("invite → sign → import → answers → round → send → tracking
     expect((again.body.outcomes as Array<{ sent: boolean }>)[0]!.sent).toBe(false);
     expect((await h.sql(`select 1 from public.letters where user_id = $1`, [CLIENT])).length).toBe(roundLetters.length);
 
-    // The client sees the round as mailed, with each letter on its way.
-    signIn(h.as(CLIENT));
-    const mine = (await json(await (await import("@/app/api/rounds/route")).GET(call("/api/rounds")))).body as unknown as ClientRoundPayload;
-    expect(mine.round?.number).toBe(1);
-    expect(mine.round?.letters.every((l) => l.mail.status === "in_transit" && l.mail.mailClass === "certified")).toBe(true);
-    expect(mine.round?.fingerprints.length).toBeGreaterThan(0);
+    expect(chargeEligibility((await loadBilling(h.service, CLIENT)).context, new Date(Date.now() + 2 * DAY))).toMatchObject({ eligible: false, code: "nothing_mailed" });
+    expect(await h.sql(`select 1 from public.outbound_messages where user_id=$1 and topic='letters_mailed'`, [CLIENT])).toHaveLength(0);
   });
 
   it("Lob's signed tracking webhook records a delivery once", async () => {
@@ -314,6 +317,13 @@ describe("invite → sign → import → answers → round → send → tracking
       expect(row).toMatchObject({ mail_status: "delivered", tracking_number: "9407111899223197428490" });
       expect((await h.sql(`select 1 from public.mail_events where letter_id = $1`, [letter!.id])).length).toBe(1);
 
+      await confirmQueued(h, CLIENT);
+      // The client sees the round as mailed, with each letter on its way.
+      signIn(h.as(CLIENT));
+      const mine = (await json(await (await import("@/app/api/rounds/route")).GET(call("/api/rounds")))).body as unknown as ClientRoundPayload;
+      expect(mine.round?.number).toBe(1);
+      expect(mine.round?.letters.every((l) => ["in_transit", "delivered"].includes(l.mail.status) && l.mail.mailClass === "certified")).toBe(true);
+      expect(mine.round?.fingerprints.length).toBeGreaterThan(0);
       // The specialist's console shows the delivery on the letter.
       const clients = await import("@/app/api/staff/clients/route");
       signIn(h.as(marta.userId));

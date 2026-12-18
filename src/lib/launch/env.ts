@@ -4,6 +4,8 @@ import { resolveTerms, TERM_ENV, type TermKey, type TermsSource } from "../agree
 import { ACH_AUTHORIZATION_VERSION } from "../billing/achAuthorization";
 import { PAYMENT_AUTHORIZATION_VERSION } from "../billing/authorization";
 import { getPaymentGateway } from "../billing/gateway";
+import { isLobConfigured } from "../integrations/lob";
+import { liveMonitoringAdapter, reportSource } from "../monitoring";
 
 // What Launch readiness may know about the hosting settings. Server only.
 //
@@ -63,6 +65,8 @@ export interface EnvFacts {
   /** Variable name → set (non-blank). Names only. */
   set: Record<string, boolean>;
   lobMode: LobMode | null;
+  lobLiveConfigured: boolean;
+  publicAddressesValid: boolean;
   gateway: GatewayName | null;
   /** The processor's adapter could be built from its variables (every required one is set). */
   gatewayComplete: boolean;
@@ -81,12 +85,26 @@ export interface EnvFacts {
   /** Template names listed in WHATSAPP_APPROVED_TEMPLATES. */
   templatesListed: string[];
   tiktokAudited: boolean;
-  monitoringProvider: "demo" | "identityiq" | "other";
+  reportMode: "manual" | "live" | "unavailable";
+  reportAdapters: { identityiq: boolean; smartcredit: boolean };
   /** NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION equals the Credalti DIY agreement's version (docs/SERVICE-OPTIONS.md). */
   diyAgreementApproved: boolean;
 }
 
 const blank = (v: string | undefined) => !v || v.trim() === "";
+
+/** Configuration syntax only. Reachability and ownership are checked separately. */
+function publicOrigin(value: string | undefined): boolean {
+  if (!value?.trim()) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password &&
+      url.pathname === "/" && !url.search && !url.hash && url.hostname.includes(".") &&
+      !/^(localhost|127\.|0\.)|\.(localhost|invalid|example|test|local)$/i.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
 
 /** Facts about the settings, as safe words and yes/no. */
 export function envFacts(env: Record<string, string | undefined> = process.env, names: readonly string[] = []): EnvFacts {
@@ -117,10 +135,12 @@ export function envFacts(env: Record<string, string | undefined> = process.env, 
   const required: TermKey[] = ["companyLegalName", "companyAddress", "companyEmail", "monthlyFee", "estimatedMonths", "texasRegistrationNumber", "bondSuretyName", "bondSuretyAddress", "texasAgentName", "texasAgentAddress"];
   const termsMissing = required.filter((key) => terms[key] === null).map((key) => TERM_ENV[key]);
 
-  const provider = (env.MONITORING_PROVIDER ?? "").trim().toLowerCase();
   return {
     set,
     lobMode,
+    lobLiveConfigured: isLobConfigured(env),
+    publicAddressesValid: publicOrigin(env.NEXT_PUBLIC_APP_URL) &&
+      (blank(env.NEXT_PUBLIC_SITE_URL) || publicOrigin(env.NEXT_PUBLIC_SITE_URL)),
     gateway,
     gatewayComplete,
     gatewayMode,
@@ -136,7 +156,11 @@ export function envFacts(env: Record<string, string | undefined> = process.env, 
       .map((t) => t.trim())
       .filter((t) => /^[a-z0-9_]{2,80}$/.test(t)),
     tiktokAudited: (env.TIKTOK_AUDITED ?? "").trim() === "true",
-    monitoringProvider: !provider || provider === "demo" ? "demo" : provider === "identityiq" ? "identityiq" : "other",
+    reportMode: reportSource(env).mode,
+    reportAdapters: {
+      identityiq: Boolean(liveMonitoringAdapter("identityiq", env)),
+      smartcredit: Boolean(liveMonitoringAdapter("smartcredit", env)),
+    },
     diyAgreementApproved: (env.NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION ?? "").trim() === DIY_AGREEMENT_VERSION,
   };
 }

@@ -64,6 +64,8 @@ export interface ChargebackSummary {
 
 /** One charge: the payment for one mailed round. At most one per round, ever. */
 export interface BillingCharge {
+  /** Staff reporting can exclude simulated money without exposing gateway details. */
+  test?: boolean;
   id: string;
   /** The round this charge pays for. */
   roundNumber: number;

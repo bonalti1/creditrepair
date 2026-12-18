@@ -38,7 +38,7 @@ export async function GET(req: Request) {
     // The companies whose address is missing, as first seen for every client (migration 0022; none without it).
     const gapRows = await reader.from("furnisher_gaps").select("*");
     const gaps = gapRows.error ? [] : ((gapRows.data as Row[] | null) ?? []).map(gapFromRow);
-    return NextResponse.json({ mode: isLobConfigured() ? "lob" : "simulated", furnishers, gaps });
+    return NextResponse.json({ mode: isLobConfigured() ? "lob" : "blocked", furnishers, gaps });
   } catch (error) {
     await reportError(error, { where: "api/staff/mail", userId: allowed.member.userId });
     return NextResponse.json({ error: "Could not read the address book." }, { status: 500 });

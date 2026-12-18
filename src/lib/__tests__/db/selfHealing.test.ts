@@ -1,3 +1,4 @@
+import { confirmQueued, submittedLetter } from "./mailFixture";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { followupStates } from "../../autopilot/followups";
 import { workQueue } from "../../autopilot/queue";
@@ -12,6 +13,8 @@ import type { MailLetterParams, MailResult } from "../../integrations/lob";
 import { reasonsFor } from "../../letters/reasons";
 import { formatUsAddress, parseUsAddress } from "../../mail/address";
 import { resolveFurnisherAddress } from "../../mail/furnishers";
+import { furnisherGaps } from "../../mail/gaps";
+import { recordFurnisherGaps } from "../../mail/gapsServer";
 import { handleReturnedLetters } from "../../mail/returnsServer";
 import { furnisherFromRow } from "../../mail/server";
 import { VERIFICATION_COST_MILLS, type VerifiedAddress } from "../../mail/verify";
@@ -72,7 +75,7 @@ function fakeMail() {
   const calls: MailLetterParams[] = [];
   const mailLetter = async (params: MailLetterParams): Promise<MailResult> => {
     calls.push(params);
-    return { provider: "stub", externalId: `stub_${params.idempotencyKey}`, status: "queued", mailClass: params.mailClass ?? "first_class", trackingNumber: null, expectedDeliveryDate: null };
+    return submittedLetter(params);
   };
   return { mailLetter, calls };
 }
@@ -128,6 +131,7 @@ describe("address verification before mailing (a step added to the send, migrati
     const mail = fakeMail();
     const result = await send(A, { verifyAddress: verifier.verify, mailLetter: mail.mailLetter });
     expect(result.ok).toBe(true);
+    await confirmQueued(h, A);
     expect(mail.calls.length).toBeGreaterThan(0);
     for (const call of mail.calls) expect(call.from.addressLines).toEqual(["123 MAIN ST", "HOUSTON, TX 77002-1234"]);
     // Every address was checked once: the client's and one per letter.
@@ -245,11 +249,12 @@ describe("a returned letter: re-mailed once, never twice; billing never charges 
     expect(remails).toHaveLength(returned.length);
     for (const r of remails) {
       expect(r.round_id).toBe(returned[0]!.round_id);
-      expect(r).toMatchObject({ status: "queued", mail_status: "in_transit", target_address_lines: ["PO BOX 9999", "ATLANTA, GA 30374-9999"] });
+      expect(r).toMatchObject({ status: "queued", mail_status: "not_sent", target_address_lines: ["PO BOX 9999", "ATLANTA, GA 30374-9999"] });
     }
     // Idempotent: the same idempotency key is the re-mail's own id.
     expect(new Set(mail.calls.map((c) => c.idempotencyKey))).toEqual(new Set(remails.map((r) => r.id)));
 
+    await confirmQueued(h, A);
     const run2 = await handleReturnedLetters(h.service, later, { roundsEnabled: true, heldUserIds: new Set() }, { verifier: verifier.verify, mailLetter: mail.mailLetter });
     expect(run2.remailed).toHaveLength(0);
     expect(mail.calls).toHaveLength(returned.length);
@@ -313,7 +318,7 @@ describe("a returned letter: re-mailed once, never twice; billing never charges 
 });
 
 describe("one shared directory: a missing company is one queue item for every client waiting on it", () => {
-  /** A client whose round 1 asked the bureaus for verification (mov) on her accounts: round 2 goes to the creditors directly. */
+  /** A client whose round 1 asked the bureaus for verification (MOV). Direct disputes now require a separate decision. */
   async function waitingOnCreditors(name: string): Promise<string> {
     const id = await addClient(h, { name });
     await signAgreement(h, id, { signedDaysAgo: 80 });
@@ -345,7 +350,7 @@ describe("one shared directory: a missing company is one queue item for every cl
         .select("id")
         .single();
       if (error) throw new Error(error.message);
-      await h.service.from("letter_items").insert({ letter_id: (letter as { id: string }).id, item_id: item.id, escalation_stage: "mov" });
+      await h.service.from("letter_items").insert({ letter_id: (letter as { id: string }).id, item_id: item.id, escalation_stage: "mov", outcome: "verified", outcome_at: new Date(Date.now() - 45 * DAY).toISOString() });
     }
     return id;
   }
@@ -355,7 +360,22 @@ describe("one shared directory: a missing company is one queue item for every cl
     const now = new Date();
     const clients = clientsFromRows(await loadStaffRows(h.service)).filter((c) => ids.includes(c.id));
     expect(clients).toHaveLength(3);
-    for (const c of clients) expect(clientExceptions(c, now, { furnishers: [] }).filter((e) => e.kind === "furnisher_address_missing").length).toBeGreaterThan(0);
+    // MOV is insufficient for automatic escalation. Model a separately approved
+    // draft to exercise the address queue without authorizing live mailing.
+    const deliver: Deliver = async () => ({ ok: true, providerRef: null });
+    const automatic = await runAutopilot(h.service, now, { deliver, channels: ENV.channels });
+    expect(automatic.furnisherGaps?.open).toBe(0);
+    for (const c of clients) {
+      expect(c.rounds.some((r) => r.status === "ready")).toBe(false);
+      const item = c.report!.items.find((i) => i.category === "tradeline" && i.furnisher?.addressLines.length && i.data.accountType !== "collection")!;
+      const company = item.furnisher!;
+      c.rounds.push({
+        number: 2, status: "ready", mailedAt: null, respondedAt: null,
+        letters: [{ id: c.id + "_draft", recipient: { type: "furnisher", key: company.name, ...company },
+          templateKey: "furnisher_direct", category: "tradeline", stage: "furnisher_direct", items: [item], mailStatus: "not_sent" }],
+      });
+      expect(clientExceptions(c, now, { furnishers: [] }).filter((e) => e.kind === "furnisher_address_missing")).toHaveLength(1);
+    }
 
     const queue = workQueue(clients, now, { furnishers: [], autopilot: ENV }).filter((i) => i.exception.kind === "furnisher_address_missing");
     const companies = new Set(queue.map((i) => i.group!.company));
@@ -367,16 +387,53 @@ describe("one shared directory: a missing company is one queue item for every cl
       expect(item.action.href).toMatch(/direccion=/);
     }
 
-    const deliver: Deliver = async () => ({ ok: true, providerRef: null });
-    await runAutopilot(h.service, now, { deliver, channels: ENV.channels });
+    const approved = furnisherGaps(clients, []);
+    expect(await recordFurnisherGaps(h.service, approved, now)).toBe(companies.size);
     const gaps = await h.sql<{ normalized_name: string; waiting_clients: number; first_seen_at: string }>(`select normalized_name, waiting_clients, first_seen_at from public.furnisher_gaps order by normalized_name`);
     expect(gaps.length).toBe(companies.size);
     for (const gap of gaps) expect(gap.waiting_clients).toBe(3);
 
-    await runAutopilot(h.service, new Date(now.getTime() + 2 * 60 * 60 * 1000), { deliver, channels: ENV.channels });
+    expect(await recordFurnisherGaps(h.service, approved, new Date(now.getTime() + 2 * 60 * 60 * 1000))).toBe(0);
     const again = await h.sql<{ first_seen_at: string }>(`select first_seen_at from public.furnisher_gaps order by normalized_name`);
     expect(again.map((g) => String(g.first_seen_at))).toEqual(gaps.map((g) => String(g.first_seen_at)));
     const rewrite = await h.service.from("furnisher_gaps").update({ first_seen_at: new Date(0).toISOString() }).eq("normalized_name", gaps[0]!.normalized_name);
     expect(rewrite.error).not.toBeNull();
+  });
+});
+
+
+describe("mailing evidence and retry protection", () => {
+  it("holds missing and unsupported enclosures before contacting the mail provider", async () => {
+    const uid = await readyClient("Nora Ramos", ["121 Main St", "Houston, TX 77002"]);
+    const mail = fakeMail();
+    const deps = { verifyAddress: fakeVerifier([]).verify, mailLetter: mail.mailLetter };
+    await h.sql(`update public.identity_documents set storage_path = $2 where user_id = $1 and kind = 'proof_of_address'`, [uid, uid + "/address.pdf"]);
+    expect(await send(uid, deps)).toMatchObject({ ok: false, code: "mail_enclosures_missing" });
+    await h.sql(`delete from public.identity_documents where user_id = $1 and kind = 'proof_of_address'`, [uid]);
+    expect(await send(uid, deps)).toMatchObject({ ok: false, code: "mail_enclosures_missing" });
+    expect(mail.calls).toHaveLength(0);
+    expect(await h.sql(`select id from public.letters where user_id = $1`, [uid])).toHaveLength(0);
+  });
+
+  it("keeps a simulated response in draft and reuses the same id on a live retry", async () => {
+    const uid = await readyClient("Luna Ramos", ["122 Main St", "Houston, TX 77002"]);
+    const verifyAddress = fakeVerifier([]).verify;
+    const sentMessage = vi.fn();
+    const stub = vi.fn(async (params: MailLetterParams): Promise<MailResult> => ({
+      ...(await submittedLetter(params)), provider: "stub", externalId: "stub_1", status: "queued",
+    }));
+    expect(await send(uid, { verifyAddress, mailLetter: stub, sendWhatsApp: sentMessage })).toMatchObject({ ok: false, code: "mail_not_live" });
+    const id = stub.mock.calls[0]![0].idempotencyKey;
+    expect(await h.sql(`select id, status, mailed_at, mail_live from public.letters where user_id=$1`, [uid])).toEqual([
+      { id, status: "draft", mailed_at: null, mail_live: false },
+    ]);
+    const mail = fakeMail();
+    expect(await send(uid, { verifyAddress, mailLetter: mail.mailLetter, sendWhatsApp: sentMessage })).toMatchObject({ ok: true, awaitingMail: true });
+    expect(mail.calls[0]?.idempotencyKey).toBe(id);
+    expect(sentMessage).not.toHaveBeenCalled();
+    expect(await h.sql(`select id from public.outbound_messages where user_id=$1`, [uid])).toHaveLength(0);
+    expect(await h.sql(`select status, mailed_at from public.attack_rounds where user_id=$1`, [uid])).toEqual([{ status: "approved", mailed_at: null }]);
+    await confirmQueued(h, uid);
+    expect(await h.sql(`select status from public.attack_rounds where user_id=$1`, [uid])).toEqual([{ status: "mailed" }]);
   });
 });

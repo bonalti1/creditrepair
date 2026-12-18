@@ -1,10 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { workMayStart } from "../agreement/gate";
 import { loadAgreement } from "../agreement/server";
-import { buildAttackPlan } from "../domain/attack";
+import { confirmMail } from "../mail/completion";
+import { isTestMail, submittedToLob } from "../mail/evidence";
 import { nextRoundDue } from "./timing";
 import type { PlannedLetter, ReportItem, UserProfile } from "../domain/types";
-import { MailAddressError, mailLetter } from "../integrations/lob";
+import { isLobConfigured, MailAddressError, mailLetter } from "../integrations/lob";
 import { sendWhatsApp } from "../integrations/whatsapp";
 import { ENCLOSURE_LABELS, isAttachableImage, letterHtml, type EnclosurePage } from "../letters/enclosures";
 import { enclosureLabelFor, parseIdType } from "../aftercare/itin";
@@ -23,7 +24,7 @@ import { reportError } from "../observability/errors";
 import { documentHoldMessageEs, rejectedRequiredDocuments } from "../fulfillment/documents";
 import { documentReviewFromRow } from "../fulfillment/rows";
 import { REQUIRED_DOCUMENTS, type DocumentKind } from "../staff/types";
-import { attestedFlagsFromRows, historyFromRows, itemDetailsFromRows, itemFromRow, letterKey, nextRoundNumber } from "./plan";
+import { letterKey, planNextRound } from "./plan";
 
 // Mailing one round of a client's letters. One code path for every way a
 // round's letters are made:
@@ -116,7 +117,7 @@ export interface SentLetter {
 }
 
 export type SendRoundResult =
-  | { ok: true; roundNumber: number; letters: SentLetter[]; nextRoundDueAt: string; prepared?: boolean }
+  | { ok: true; roundNumber: number; letters: SentLetter[]; nextRoundDueAt: string; prepared?: boolean; awaitingMail?: boolean }
   | { ok: false; status: number; error: string; code?: string; reason?: string; mailed?: SentLetter[] };
 
 const refuse = (status: number, error: string, code?: string, extra: Partial<Extract<SendRoundResult, { ok: false }>> = {}): SendRoundResult => ({
@@ -150,8 +151,7 @@ export async function workGate(db: SupabaseClient, userId: string, now: Date): P
 
   // A charge that did not go through after every retry pauses the case: no
   // new round is sent until it is paid (src/lib/billing/dunning.ts). Read
-  // from the charge rows themselves; a database without migration 0011 has
-  // none, and nothing is held.
+  // from the charge rows themselves. An unavailable ledger cannot clear a hold.
   const { data: unpaid, error: unpaidError } = await db
     .from("charges")
     .select("id")
@@ -159,7 +159,8 @@ export async function workGate(db: SupabaseClient, userId: string, now: Date): P
     .eq("status", "failed")
     .is("next_attempt_at", null)
     .limit(1);
-  if (!unpaidError && unpaid && unpaid.length > 0) {
+  if (unpaidError) return refuse(503, "Could not verify the billing hold. Nothing was sent.", "billing_unavailable");
+  if (unpaid && unpaid.length > 0) {
     return refuse(
       409,
       "Un cobro de este cliente no pasó y su caso está en pausa. No se envía una ronda nueva hasta que el pago quede resuelto.",
@@ -174,8 +175,7 @@ export async function workGate(db: SupabaseClient, userId: string, now: Date): P
  * current upload a person reviewed and did not accept holds every round, the
  * same rule as the console's (staff/stage.ts missingDocuments) and the
  * autopilot's, here read from the database so no path mails around it. Null
- * when nothing is held. A database without migration 0041 has no reviews, and
- * nothing is held for one.
+ * when nothing is held. A failed review read cannot clear a hold.
  */
 export async function documentHold(db: SupabaseClient, userId: string): Promise<SendRoundResult | null> {
   const [docs, reviews] = await Promise.all([
@@ -186,7 +186,7 @@ export async function documentHold(db: SupabaseClient, userId: string): Promise<
     await reportError(new Error(docs.error.message), { where: "rounds/send:documents", userId });
     return refuse(500, "Could not check the client's documents. Nothing was sent.");
   }
-  if (reviews.error) return null;
+  if (reviews.error) return refuse(503, "Could not verify the document reviews. Nothing was sent.", "document_review_unavailable");
   const docRows = (docs.data as Row[] | null) ?? [];
   const documents = docRows.map((r) => String(r.kind) as DocumentKind);
   const documentUploadedAt: Partial<Record<DocumentKind, string>> = {};
@@ -212,9 +212,27 @@ async function linkItems(db: SupabaseClient, letterId: string, items: ReportItem
     return row ? [{ letter_id: letterId, item_id: String(row.id), escalation_stage: stage }] : [];
   });
   if (rowsToInsert.length === 0) return;
-  await db.from("letter_items").delete().eq("letter_id", letterId);
+  const { error: deleteError } = await db.from("letter_items").delete().eq("letter_id", letterId);
+  if (deleteError) throw new Error(`letter_items: ${deleteError.message}`);
   const { error } = await db.from("letter_items").insert(rowsToInsert);
   if (error) throw new Error(`letter_items: ${error.message}`);
+}
+
+/** Build a complete provider packet or hold it before any letter is submitted. */
+export async function mailEnclosures(db: SupabaseClient, userId: string, idType: unknown): Promise<EnclosurePage[] | null> {
+  const docs = await rows(db.from("identity_documents").select("kind, storage_path").eq("user_id", userId), "identity_documents");
+  if (!REQUIRED_DOCUMENTS.every((kind) => docs.some((doc) => doc.kind === kind))) return null;
+  const pages: EnclosurePage[] = [];
+  for (const doc of docs) {
+    const label = enclosureLabelFor(String(doc.kind), parseIdType(idType), ENCLOSURE_LABELS);
+    if (!label) return null;
+    const path = String(doc.storage_path);
+    if (!path.startsWith(userId + "/") || !isAttachableImage(path) || !/\.(jpe?g|png)$/i.test(path)) return null;
+    const { data, error } = await db.storage.from("identity-docs").createSignedUrl(path, 24 * 60 * 60);
+    if (error || !data?.signedUrl) return null;
+    pages.push({ label, url: data.signedUrl });
+  }
+  return pages;
 }
 
 /** Mails one round. `db` is the service-role client: the caller has already checked who may ask. */
@@ -237,7 +255,7 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
   if (docHeld) return docHeld;
 
   // 2. The round.
-  const roundRows = await rows(db.from("attack_rounds").select("id, round_number, status").eq("user_id", userId), "attack_rounds");
+  const roundRows = await rows(db.from("attack_rounds").select("id, round_number, status, results, mailed_at").eq("user_id", userId), "attack_rounds");
   let round = roundRows.find((r) => Number(r.round_number) === roundNumber) ?? null;
   if (round && round.status !== "draft") return refuse(409, `Round already ${String(round.status)}`, "already_sent");
   const only = options.onlyLetterIds ? new Set(options.onlyLetterIds) : null;
@@ -266,38 +284,18 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
   };
 
   const itemRowByFp = new Map(itemRows.map((r) => [String(r.fingerprint), r]));
-  const itemIdToFp = new Map(itemRows.map((r) => [String(r.id), String(r.fingerprint)]));
-  const items: ReportItem[] = itemRows.map(itemFromRow);
-
-  // The standard reason the client picked for each attested item
-  // (item_flags.reason_code, migration 0008); the letter prints its sentence
-  // after the item. The client's own words (item_flags.reason) are never printed.
-  const { flags, itemReasons } = attestedFlagsFromRows(flagRows, itemIdToFp);
-  // The report facts the client chose to add to an attested item's line (data
-  // checks, migration 0021): recomputed here from the client's own report and
-  // kept only where they fit the reason the client picked. Same as the preview.
-  const reportDate = pullRows[0]?.pulled_at ? String(pullRows[0].pulled_at) : null;
-  const itemDetails = reportDate ? itemDetailsFromRows(items, flagRows, itemIdToFp, reportDate) : {};
-  const attestedFps = new Set(flags.filter((f) => f.attested && f.attestedAt).map((f) => f.fingerprint));
-
-  // The team asks for a round by number; it must be the one that comes next.
-  // (The client's approval names the draft the builder made, as before.)
-  if (!round) {
-    if (sender.kind !== "staff" && via !== "prepare") return refuse(404, "Round not found", "round_not_found");
-    const hasPersonalInfo = items.some((i) => i.category === "personal_info" && attestedFps.has(i.fingerprint));
-    if (nextRoundNumber(roundRows as Array<{ round_number: unknown; status: unknown }>, hasPersonalInfo) !== roundNumber) {
-      return refuse(409, `Round ${roundNumber} is not this client's next round.`, "not_next_round");
-    }
+  if (!round && sender.kind !== "staff" && via !== "prepare") return refuse(404, "Round not found", "round_not_found");
+  const letterRows = await rows(db.from("letters").select("id, round_id, status, mail_provider, mail_live, mailed_at, mail_status").eq("user_id", userId), "letters");
+  if (letterRows.some(isTestMail)) {
+    return refuse(409, "A previous mailing cannot be verified. Reconcile the case before sending.", "mail_review_required");
   }
-
-  // Rebuild history and the plan here: the browser never supplies the plan it sends.
-  const letterRows = await rows(db.from("letters").select("id, round_id, status").eq("user_id", userId), "letters");
-  const letterItemRows =
-    letterRows.length > 0
-      ? await rows(db.from("letter_items").select("letter_id, item_id, escalation_stage").in("letter_id", letterRows.map((l) => String(l.id))), "letter_items")
-      : [];
-  const history = historyFromRows(letterRows, letterItemRows, itemIdToFp, round ? String(round.id) : null);
-  const plan = buildAttackPlan({ roundNumber, items, flags, history });
+  const letterItemRows = letterRows.length > 0
+    ? await rows(db.from("letter_items").select("letter_id, item_id, escalation_stage, outcome, outcome_at").in("letter_id", letterRows.map((l) => String(l.id))), "letter_items")
+    : [];
+  const reportDate = pullRows[0]?.pulled_at ? String(pullRows[0].pulled_at) : null;
+  const next = planNextRound({ itemRows, flagRows, roundRows, letterRows, letterItemRows, reportDate });
+  if (!next || next.roundNumber !== roundNumber) return refuse(409, "This is not the next round.", "not_next_round");
+  const { plan, items, itemReasons, itemDetails, attested: attestedFps } = next;
   if (plan.letters.length === 0) return refuse(422, "Nothing to send: no attested items for this round.", "nothing_to_send");
 
   // 4. Attestation invariant — checked again against raw plan contents.
@@ -333,6 +331,17 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
     else missing.push(resolved.message);
   }
   if (missing.length > 0) return refuse(409, missing.join(" "), "furnisher_address_missing");
+
+  if (via === "print" && (sender.kind !== "staff" || !sender.userId)) {
+    return refuse(409, "A staff member must confirm the office posting.", "posting_not_confirmed");
+  }
+  if (via === "mail" && !options.deps?.mailLetter && !isLobConfigured()) {
+    return refuse(503, "Live mail and tracking are not configured. Nothing was sent.", "mail_unavailable");
+  }
+  const enclosurePages = via === "mail" ? await mailEnclosures(db, userId, profileRow.id_type) : [];
+  if (!enclosurePages) {
+    return refuse(409, "Confirm the ID and proof of address. Every enclosure needs a readable JPEG or PNG. Nothing was sent.", "mail_enclosures_missing");
+  }
 
   // 5b. Every address checked against the post office's data (mail/verify.ts), the
   // return address and each recipient's, before any letter goes. A step added on
@@ -391,11 +400,11 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
     const { data: created, error } = await db
       .from("attack_rounds")
       .insert({ user_id: userId, round_number: roundNumber, status: "draft" })
-      .select("id, round_number, status")
+      .select("id, round_number, status, results, mailed_at")
       .single();
     if (error || !created) {
       // Two sends at once: the other one made it. Read it and go on only if it is still a draft.
-      const again = await rows(db.from("attack_rounds").select("id, round_number, status").eq("user_id", userId).eq("round_number", roundNumber), "attack_rounds");
+      const again = await rows(db.from("attack_rounds").select("id, round_number, status, results, mailed_at").eq("user_id", userId).eq("round_number", roundNumber), "attack_rounds");
       round = again[0] ?? null;
       if (!round) throw new Error(`attack_rounds: ${error?.message ?? "insert returned no row"}`);
       if (round.status !== "draft") return refuse(409, `Round already ${String(round.status)}`, "already_sent");
@@ -405,23 +414,7 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
   }
   const roundId = String(round.id);
 
-  // Enclosures: bureaus expect ID + proof of address with a mailed dispute.
-  // Each uploaded photo is attached as its own page, and only what is attached
-  // is listed under "Enclosures" in the letter. The print provider fetches the
-  // photos through links that expire after a day. A printed round lists the
-  // documents the team puts in the envelope.
-  const docs = await rows(db.from("identity_documents").select("kind, storage_path").eq("user_id", userId), "identity_documents");
-  const enclosurePages: EnclosurePage[] = [];
-  if (via === "mail" && !only) {
-    for (const doc of docs) {
-      // An ITIN client's number document is the IRS letter, never called a Social Security card (aftercare/itin.ts).
-      const label = enclosureLabelFor(String(doc.kind), parseIdType(profileRow.id_type), ENCLOSURE_LABELS);
-      const path = String(doc.storage_path);
-      if (!label || !isAttachableImage(path)) continue;
-      const { data: signed } = await db.storage.from("identity-docs").createSignedUrl(path, 24 * 60 * 60);
-      if (signed?.signedUrl) enclosurePages.push({ label, url: signed.signedUrl });
-    }
-  }
+  const docs = via === "mail" ? [] : await rows(db.from("identity_documents").select("kind").eq("user_id", userId), "identity_documents");
   const enclosures =
     via === "mail"
       ? enclosurePages.map((page) => page.label)
@@ -429,10 +422,29 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
 
   // A previous attempt may have stopped part-way. Its letters are reused, never duplicated.
   const priorLetters = await rows(
-    db.from("letters").select("id, target_type, target_key, template_key, status").eq("user_id", userId).eq("round_id", roundId),
+    db.from("letters").select("id, target_type, target_key, template_key, status, mail_live, lob_id, mail_provider").eq("user_id", userId).eq("round_id", roundId),
     "letters",
   );
   const priorByKey = new Map(priorLetters.map((l) => [letterKey(String(l.target_type), String(l.target_key), String(l.template_key)), l]));
+
+  // Never turn a partial provider batch into an office posting. A retry may
+  // skip only the same live submissions, never a simulated or failed letter.
+  const keys = new Set(plan.letters.map((l) => letterKey(l.target.type, l.target.key, l.templateKey)));
+  for (const [key, prior] of priorByKey) {
+    if (only && !only.has(String(prior.id))) continue;
+    if (!keys.has(key) || (prior.status !== "draft" && (
+      via !== "mail" || prior.mail_provider !== "lob" || prior.mail_live !== true || !prior.lob_id || prior.status === "failed"
+    ))) return refuse(409, "Review this partial mailing before continuing.", "mail_review_required");
+  }
+  if (only) {
+    const { data: request, error } = await db.from("mail_requests").select("id, letter_ids")
+      .eq("user_id", userId).eq("round_id", roundId).eq("status", "requested").maybeSingle();
+    if (error || !request || request.id !== options.mailRequestId || !only.size ||
+        request.letter_ids.length !== only.size || !request.letter_ids.every((id: string) => only.has(id)) ||
+        priorLetters.filter((l) => only.has(String(l.id))).length !== only.size) {
+      return refuse(409, "Review the requested letters before mailing.", "mail_request_mismatch");
+    }
+  }
 
   const mailedLetters: SentLetter[] = [];
   for (const planned of plan.letters) {
@@ -486,7 +498,7 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
       mail_class: mailClass,
     };
     const { data: letterRow, error: letterError } = prior
-      ? await db.from("letters").update(letterFields).eq("id", String(prior.id)).select("id").single()
+      ? await db.from("letters").update(letterFields).eq("id", String(prior.id)).eq("status", "draft").select("id").single()
       : await db.from("letters").insert(letterFields).select("id").single();
     if (letterError || !letterRow) {
       return refuse(500, letterError?.message ?? "Could not save letter", undefined, { mailed: mailedLetters });
@@ -494,15 +506,16 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
     const letterId = String((letterRow as Row).id);
     const font = pickFont(letterId);
 
-    // Credalti DIY: prepared, not mailed. The letter stays a draft the client prints; its items are linked now.
+    // Persist the attested items before the irreversible provider call. A
+    // failed write leaves a draft and cannot create an unlinked live letter.
+    await linkItems(db, letterId, letterItems, itemRowByFp, planned.stage);
     if (via === "prepare") {
       await db.from("letters").update({ font_family: font.family }).eq("id", letterId);
-      await linkItems(db, letterId, letterItems, itemRowByFp, planned.stage);
       mailedLetters.push({ id: letterId, target: planned.target.name, stage: planned.stage });
       continue;
     }
 
-    let sent: { provider: "lob" | "simulated" | "print"; externalId: string | null; trackingNumber: string | null; status: "queued" | "mailed" };
+    let sent: { provider: "lob" | "print"; externalId: string | null; trackingNumber: string | null; status: "queued" | "mailed" };
     if (via === "print") {
       sent = { provider: "print", externalId: null, trackingNumber: null, status: "mailed" };
     } else {
@@ -519,8 +532,8 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
           description: `Round ${roundNumber} letter ${letterId}`,
           metadata: { letter_id: letterId, round: String(roundNumber) },
         });
-        // Without a Lob key nothing reached a post office: "simulated".
-        sent = { provider: result.provider === "lob" ? "lob" : "simulated", externalId: result.externalId, trackingNumber: result.trackingNumber, status: "queued" };
+        if (!submittedToLob(result)) return refuse(503, "No live submission confirmed. The batch is on hold.", "mail_not_live", { mailed: mailedLetters });
+        sent = { provider: "lob", externalId: result.externalId, trackingNumber: result.trackingNumber, status: "queued" };
       } catch (error) {
         if (error instanceof MailAddressError) {
           // An address that cannot be read is not a mail-service failure: it is
@@ -542,17 +555,17 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
         font_family: font.family,
         lob_id: sent.externalId,
         status: sent.status,
-        mailed_at: now.toISOString(),
+        mailed_at: sent.provider === "print" ? now.toISOString() : null,
+        mail_live: sent.provider === "lob",
         // Tracking (migration 0013).
         mail_provider: sent.provider,
-        mail_status: "in_transit",
+        mail_status: sent.provider === "print" ? "in_transit" : "not_sent",
         tracking_number: sent.trackingNumber,
         mail_updated_at: now.toISOString(),
       })
-      .eq("id", letterId);
+      .eq("id", letterId).eq("status", "draft");
     if (updateError) throw new Error(`letters: ${updateError.message}`);
 
-    await linkItems(db, letterId, letterItems, itemRowByFp, planned.stage);
     mailedLetters.push({ id: letterId, target: planned.target.name, stage: planned.stage });
   }
 
@@ -562,33 +575,16 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
     return { ok: true, roundNumber, letters: mailedLetters, nextRoundDueAt: "", prepared: true };
   }
 
-  // "Mail them for me": the request is mailed once its letters went out. The round is mailed only when
-  // no letter of it is left for the client to mail; then it counts as the client's if any letter was theirs.
-  if (only) {
-    if (options.mailRequestId) {
-      const { error: requestError } = await db
-        .from("mail_requests")
-        .update({ status: "mailed", mailed_at: now.toISOString() })
-        .eq("id", options.mailRequestId)
-        .eq("status", "requested");
-      if (requestError) throw new Error(`mail_requests: ${requestError.message}`);
-    }
-    const left = await rows(db.from("letters").select("id, status, mail_provider").eq("user_id", userId).eq("round_id", roundId), "letters");
-    if (profileRow.phone_e164) {
-      await whatsapp(String(profileRow.phone_e164), { kind: "letters_mailed", roundNumber, letterCount: mailedLetters.length, by: "credalti" }, profileRow.locale === "es" ? "es" : "en", "diy").catch(() => undefined);
-    }
-    await db.from("events").insert({ user_id: userId, kind: "diy_mailing_sent", payload: { roundNumber, letterCount: mailedLetters.length, mailRequestId: options.mailRequestId ?? null } });
-    if (left.some((l) => l.status === "draft")) {
-      return { ok: true, roundNumber, letters: mailedLetters, nextRoundDueAt: "" };
-    }
-    const byClient = left.some((l) => l.mail_provider === "client");
-    const due = new Date(nextRoundDue({ mailedAt: now.toISOString() }, mailedLetters.map(() => ({ mailedAt: now.toISOString() })))!.dueAt);
-    const { error: doneError } = await db
-      .from("attack_rounds")
-      .update({ status: "mailed", approved_at: now.toISOString(), mailed_at: now.toISOString(), next_round_due_at: due.toISOString(), mail_via: byClient ? "client" : "mail", sent_by: sender.userId ?? null, sent_by_name: sender.name ?? null })
-      .eq("id", roundId);
-    if (doneError) throw new Error(`attack_rounds: ${doneError.message}`);
-    return { ok: true, roundNumber, letters: mailedLetters, nextRoundDueAt: due.toISOString() };
+  if (via === "mail") {
+    if (!mailedLetters.length) return refuse(409, "There were no matching letters to send.", "nothing_to_send");
+    const { error } = await db.from("attack_rounds").update({
+      status: "approved", approved_at: now.toISOString(), mail_via: "mail",
+      sent_by: sender.userId ?? null, sent_by_name: sender.name ?? null,
+    }).eq("id", roundId).eq("status", "draft");
+    if (error) throw new Error(`attack_rounds: ${error.message}`);
+    // A tracking event may have arrived while the last letter was being submitted.
+    await confirmMail(db, roundId);
+    return { ok: true, roundNumber, letters: mailedLetters, nextRoundDueAt: "", awaitingMail: true };
   }
 
   // No delivery is known yet: the estimate (mailing + transit + 30 days + the answer's buffer). The

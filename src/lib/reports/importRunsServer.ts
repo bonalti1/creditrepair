@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateClientAudit } from "../audits/server";
 import type { AuditLocale } from "../audits/leadAudit";
-import { monitoringAdapter } from "../monitoring";
+import { liveMonitoringAdapter } from "../monitoring";
+import { fetchClientReport } from "../monitoring/refresh";
 import { providerImportGate, waitingPartnerMessage, type ImportProvider, type ImportSource } from "../monitoring/providers";
 import type { StaffMember } from "../staff/access";
 import { importStaffReport, memberCanSee } from "../staff/actions";
@@ -119,26 +120,26 @@ export async function providerImport(
   now: Date,
 ): Promise<ImportOutcome> {
   if ((await memberCanSee(reader, input.clientId, "case")) !== "client") return { ok: false, status: 404, code: "not_visible" };
-  const adapter = monitoringAdapter(input.provider);
-  const gate = providerImportGate(input.provider, { demo: false, adapterReady: Boolean(adapter) && adapter!.importReady !== false });
+  const adapter = liveMonitoringAdapter(input.provider);
+  const gate = providerImportGate(input.provider, { demo: false, adapterReady: Boolean(adapter) });
   if (!gate.ready || !adapter) {
     const message = waitingPartnerMessage(input.provider, "en");
     const run = await recordRun(db, member, { clientId: input.clientId, provider: input.provider, status: "waiting_partner", reason: message, itemCount: null, added: null, removed: null, changed: null, pullId: null, autoAudit: input.autoAudit }, now);
     return { ok: true, run, message: waitingPartnerMessage(input.provider, input.locale) };
   }
   // A provider with report access built: its report goes through the same import as any other.
-  const { data: sub } = await db.from("monitoring_subscriptions").select("external_id").eq("user_id", input.clientId).order("updated_at", { ascending: false }).limit(1).maybeSingle();
-  const externalId = str((sub as Row | null)?.external_id);
   const fail = async (reason: string) => {
     const run = await recordRun(db, member, { clientId: input.clientId, provider: input.provider, status: "failed", reason, itemCount: null, added: null, removed: null, changed: null, pullId: null, autoAudit: input.autoAudit }, now);
     return { ok: true as const, run, message: reason };
   };
-  if (!externalId) return fail("The client's provider account isn't linked yet.");
   let source: string;
   try {
-    source = JSON.stringify(await adapter.fetchReport(externalId));
-  } catch (error) {
-    return fail(`The provider didn't answer: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+    const { raw } = await fetchClientReport(db, input.clientId, adapter);
+    source = JSON.stringify(raw);
+  } catch {
+    return fail(input.locale === "es"
+      ? "No se pudo verificar el reporte. Revisa el contrato y la cuenta del proveedor antes de volver a intentarlo."
+      : "Could not verify the report. Review the agreement and the provider account before retrying.");
   }
   const result = await importStaffReport(db, reader, member, { clientId: input.clientId, readerKey: "credalti_json", source }, now);
   if (!result.ok) return fail(result.message.slice(0, 300));

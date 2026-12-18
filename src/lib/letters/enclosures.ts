@@ -5,9 +5,9 @@ import { escapeHtml } from "./html";
 // both; each becomes its own page behind the letter.
 //
 // A letter only lists an enclosure that is physically attached. Photos can be
-// attached (the print provider renders an image on a page). An uploaded PDF
-// cannot be placed inside the HTML letter, so it is left out and not listed;
-// the upload screen asks for photos for that reason.
+// attached (the print provider renders an image on a page). Live mailing
+// requires a JPEG or PNG for each enclosure. A PDF or unsupported format
+// holds the entire batch until a suitable image is available.
 
 export const ENCLOSURE_LABELS: Record<string, string> = {
   government_id: "Copy of government-issued photo ID",

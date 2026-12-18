@@ -87,15 +87,15 @@ describe("print view: the batch", () => {
     expect(arturo.rounds).toEqual([]);
   });
 
-  it("the three rounds that are ready to send are a batch of thirteen letters", () => {
+  it("the three rounds that are ready to send are a batch of nine letters without unrequested secondary letters", () => {
     expect(ready).toHaveLength(3);
     expect(batch.skipped).toEqual([]);
     expect(batch.rounds.map((r) => [r.client.id, r.round.number, r.letters.length])).toEqual([
       ["c07", 1, 2],
       ["c08", 1, 3],
-      ["c14", 2, 8],
+      ["c14", 2, 4],
     ]);
-    expect(batch.counts).toEqual({ rounds: 3, clients: 3, letters: 13, slips: 13, pagesAtLeast: 27 });
+    expect(batch.counts).toEqual({ rounds: 3, clients: 3, letters: 9, slips: 9, pagesAtLeast: 19 });
     expect(batch.toMark).toEqual(ready);
     expect(batch.rounds.every((r) => !r.alreadySent)).toBe(true);
   });
@@ -103,7 +103,7 @@ describe("print view: the batch", () => {
   it("prints every letter of each round, in the round's order, and no other letter", () => {
     const expected = batch.rounds.flatMap((r) => r.round.letters.map((l) => l.id));
     expect(batch.letters.map((l) => l.id)).toEqual(expected);
-    expect(new Set(batch.letters.map((l) => l.id)).size).toBe(13);
+    expect(new Set(batch.letters.map((l) => l.id)).size).toBe(9);
     // Grouped by client, in the order requested.
     expect([...new Set(batch.letters.map((l) => l.clientId))]).toEqual(["c07", "c08", "c14"]);
     const reversed = buildPrintBatch(clients, [...ready].reverse(), later);
@@ -202,7 +202,7 @@ describe("print view: the batch", () => {
     // The printed letters keep the date they were marked as mailed.
     expect(after.letters[0]!.text).toContain("December 5, 2026");
     const page = readFileSync("src/app/equipo/imprimir/page.tsx", "utf8");
-    expect(page).toContain("data.markRoundsSent(toMark, { via: \"print\" })");
+    expect(page).toContain("data.markRoundsSent(toMark, { via: \"print\", posted: true })");
     expect(page).toContain("window.print()");
   });
 

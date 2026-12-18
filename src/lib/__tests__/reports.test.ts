@@ -407,7 +407,7 @@ describe("report import: a new report over an old one", () => {
     const before = mailedClient(12);
     const preview = importPreview(before, reimport(0), AT);
     expect(preview.effects).toContain(
-      "La ronda 1 sigue abierta: los burós tienen hasta el 23 de diciembre para responder. Queda anotado en la ronda que 1 punto ya no aparece.",
+      "La ronda 1 sigue abierta. Vuelve a revisar el reporte el 2 de enero. Queda anotado en la ronda que 1 punto ya no aparece.",
     );
     expect(preview.after).toMatchObject({ stageBefore: "waiting_on_bureaus", stageAfter: "waiting_on_bureaus" });
 
@@ -426,18 +426,20 @@ describe("report import: a new report over an old one", () => {
   });
 
   it(`after the ${RESPONSE_WINDOW_DAYS}-day window: the report closes the round, and the stage, notices and next step follow`, () => {
-    const before = mailedClient(35, 40);
-    expect(clientStage(before, NOW)).toBe("waiting_on_bureaus");
+    const early = mailedClient(35, 40);
+    expect(clientStage(early, NOW)).toBe("waiting_on_bureaus");
     // Past the 30 days but before the round's re-pull date (rounds/timing.ts): nothing is late yet.
-    expect(clientExceptions(before, NOW).map((e) => e.kind)).toEqual([]);
-    expect(nextStep(before, NOW)).toMatchObject({ actor: "system", text: "Re-importar el reporte el 10 de diciembre" });
+    expect(clientExceptions(early, NOW).map((e) => e.kind)).toEqual([]);
+    expect(nextStep(early, NOW)).toMatchObject({ actor: "system", text: "Re-importar el reporte el 10 de diciembre" });
     // Past the re-pull date with no new report: the client is asked to check their monitoring.
     expect(clientExceptions(mailedClient(41, 46), NOW).map((e) => e.kind)).toEqual(["response_overdue"]);
     expect(nextStep(mailedClient(41, 46), NOW)).toMatchObject({ actor: "client" });
 
+    expect(mergeReport(early, reimport(0), META).rounds[0]!.status).toBe("mailed");
+    const before = mailedClient(40, 44);
     const preview = importPreview(before, reimport(0), AT);
     expect(preview.effects).toContain(
-      "Trae las respuestas a la ronda 1: la ronda queda «Con respuesta». 1 punto de esa ronda ya no aparece en el reporte.",
+      "El reporte cierra la revisión de la ronda 1. Revisa las respuestas por separado. 1 punto de esa ronda ya no aparece en el reporte.",
     );
     expect(preview.after).toMatchObject({ stageBefore: "waiting_on_bureaus", stageAfter: "results_in" });
 
@@ -446,15 +448,15 @@ describe("report import: a new report over an old one", () => {
     expect(after.rounds[0]!.results).toHaveLength(1);
     expect(clientStage(after, NOW)).toBe("results_in");
     expect(clientExceptions(after, NOW)).toEqual([]);
-    expect(nextStep(after, NOW)).toMatchObject({ actor: "system", text: "Preparar las cartas de la ronda 2 el 10 de diciembre" });
+    expect(nextStep(after, NOW)).toMatchObject({ actor: "staff", text: "Revisar el reporte y confirmar las respuestas antes de otra carta" });
     expect(after.reportImports![0]!.closedRound).toBe(1);
 
     const lines = clientTimeline(after, NOW).map((e) => e.text);
     expect(lines).toContain(
-      "Ana importó el reporte nuevo, con las respuestas a la ronda 1 (7 puntos): 1 punto ya no aparece, 1 punto cambió",
+      "Ana importó el reporte nuevo para revisar la ronda 1 (7 puntos): 1 punto ya no aparece, 1 punto cambió",
     );
     // Told once: not also as the system's line for the same report.
-    expect(lines).not.toContain("Se importó el reporte nuevo, con las respuestas a la ronda 1");
+    expect(lines).not.toContain("Se importó el reporte nuevo para revisar la ronda 1");
   });
 
   it("does not record the same result twice when a later report is imported", () => {

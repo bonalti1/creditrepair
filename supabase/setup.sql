@@ -13022,3 +13022,343 @@ $$;
 create trigger report_imports_guard
   before update or delete on public.report_imports
   for each row execute function public.report_imports_guard();
+
+-- ===== 0052_mail_evidence.sql =====
+-- A provider submission is not proof of mailing. Only the new live send
+-- path sets this bit. Never infer it from old provider ids (test keys also
+-- issued ids). Reconcile historical Lob records individually before billing.
+alter table public.letters add column mail_live boolean not null default false;
+alter table public.letters add constraint letters_live_lob_only check (
+  not mail_live or (mail_provider is not distinct from 'lob' and lob_id is not null and lob_id ~ '^ltr_.+')
+);
+
+-- The authenticated webhook records the event before promoting a live letter
+-- to mailed. Staff may also explicitly confirm an office posting.
+create function public.letter_posted(l public.letters, r public.attack_rounds)
+returns boolean language sql stable set search_path = '' as $$
+  select coalesce(l.round_id = r.id and l.user_id = r.user_id
+    and l.status in ('mailed', 'delivered') and l.mailed_at <= now()
+    and (
+      (l.mail_provider = 'print' and r.mail_via = 'print' and r.sent_by is not null)
+      or (l.mail_provider = 'lob' and l.mail_live and exists (
+        select 1 from public.mail_events e where e.letter_id = l.id and e.user_id = l.user_id
+          and e.provider = 'lob' and e.occurred_at <= now()
+          and e.kind in ('mailed', 'in_transit', 'in_local_area', 'processed_for_delivery',
+                         'pickup_available', 're_routed', 'delivered', 'returned_to_sender')
+      ))
+    ), false)
+$$;
+
+create function public.round_posted(r public.attack_rounds)
+returns boolean language sql stable set search_path = '' as $$
+  select r.mail_via is distinct from 'client'
+    and exists (select 1 from public.letters l where l.round_id = r.id and l.remail_of is null)
+    and not exists (select 1 from public.letters l where l.round_id = r.id
+      and l.remail_of is null and not public.letter_posted(l, r))
+    and exists (select 1 from public.letters l where l.round_id = r.id
+      and public.letter_posted(l, r) and l.mail_status not in ('returned','undeliverable'))
+$$;
+
+create function public.request_posted(m public.mail_requests)
+returns boolean language sql stable set search_path = '' as $$
+  select m.letter_count > 0 and not exists (
+    select 1 from unnest(m.letter_ids) x where not exists (
+      select 1 from public.letters l join public.attack_rounds r on r.id = l.round_id
+      where l.id = x and l.round_id = m.round_id and l.user_id = m.user_id
+        and l.mail_provider = 'lob' and public.letter_posted(l, r)
+    )
+  )
+$$;
+
+create function public.mail_requests_verified()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.status = 'mailed' and old.status = 'requested' and not public.request_posted(new) then
+    raise exception 'mail_requests: every letter needs confirmed live mailing evidence';
+  end if;
+  return new;
+end;
+$$;
+create trigger mail_requests_verified before update on public.mail_requests
+  for each row execute function public.mail_requests_verified();
+
+-- Also apply to unplanned legacy charges, results (no round_id) and DIY
+-- requests. The other triggers still enforce pricing, timing and the contract.
+create function public.charges_verified_posting()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.unit = 'diy_period' then return new; end if;
+  if new.unit = 'mailing' then
+    if exists (select 1 from public.mail_requests m where m.id = new.mail_request_id
+       and m.user_id = new.user_id and public.request_posted(m)) then return new; end if;
+  elsif new.unit = 'results' then
+    if not exists (
+      select 1 from unnest(new.result_item_ids) x where not exists (
+        select 1 from public.letter_items i join public.letters l on l.id = i.letter_id
+          join public.attack_rounds r on r.id = l.round_id
+          join public.service_agreements a on a.id = new.agreement_id
+        where i.item_id = x and r.user_id = new.user_id and r.status in ('mailed','complete')
+          and r.mailed_at > a.cancellation_deadline and r.mailed_at < new.work_date
+          and public.letter_posted(l, r) and public.round_posted(r)
+      )
+    ) then return new; end if;
+  elsif exists (select 1 from public.attack_rounds r where r.id = new.round_id
+     and r.user_id = new.user_id and public.round_posted(r)) then
+    return new;
+  end if;
+  raise exception 'charges: confirmed live mailing or a recorded staff posting is required';
+end;
+$$;
+create trigger charges_verified_posting before insert on public.charges
+  for each row execute function public.charges_verified_posting();
+
+-- Preserve the audit trail. Suppress queued notices about old simulated work.
+update public.outbound_messages o set status = 'cancelled', note = 'simulated_mail'
+  where o.status = 'queued' and exists (
+    select 1 from public.letters l join public.attack_rounds r on r.id = l.round_id
+    where l.user_id = o.user_id and l.mail_provider = 'simulated'
+      and o.dedupe_key in (
+        'status:' || o.user_id || ':letters_mailed:r' || r.round_number,
+        'status:' || o.user_id || ':letter_remailed:' || l.remail_of,
+        'status:' || o.user_id || ':payment_method_needed:r' || r.round_number
+      )
+  );
+
+revoke all on function public.mail_requests_verified() from public;
+revoke all on function public.charges_verified_posting() from public;
+
+-- ===== 0053_apply_report.sql =====
+-- Store the checked report, its canonical items and the corresponding evidence
+-- as a unit. Existing rows predate this guarantee. Do not backfill from guesses.
+alter table public.report_pulls add column reconciled boolean not null default false;
+
+-- Only the service role calls this after validation. A second import must
+-- recompute its diff if the report it compared against has changed.
+create function public.apply_report_snapshot(p_user uuid, p_previous uuid, p_snapshot text)
+returns uuid language plpgsql security invoker set search_path = '' as $$
+declare
+  body jsonb := p_snapshot::jsonb;
+  incoming timestamptz := (body->>'pulledAt')::timestamptz;
+  latest public.report_pulls%rowtype;
+  pull uuid;
+  expected integer;
+  affected integer;
+begin
+  if p_user is null or incoming is null or incoming > clock_timestamp()
+    or not coalesce(jsonb_typeof(body->'items') = 'array' and jsonb_array_length(body->'items') > 0, false) then
+    raise exception 'invalid_report';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_user::text, 53));
+  select * into latest from public.report_pulls where user_id = p_user order by pulled_at desc limit 1;
+  if latest.id is distinct from p_previous or latest.pulled_at >= incoming or latest.reconciled is false then
+    raise exception 'report_baseline_changed';
+  end if;
+
+  insert into public.report_pulls (user_id, source, pulled_at, raw, import_summary, reconciled)
+    values (p_user, body->>'source', incoming, body->'raw', body->'summary', true)
+    returning id into pull;
+
+  insert into public.report_items (user_id, fingerprint, bureau, category, name, furnisher, data,
+                                   negative, status, first_seen_pull, last_seen_pull)
+    select p_user, x.fingerprint, x.bureau, x.category, x.name, x.furnisher, x.data,
+           x.negative, 'active', pull, pull
+    from jsonb_to_recordset(body->'items') as x(fingerprint text, bureau text, category text,
+      name text, furnisher jsonb, data jsonb, negative boolean)
+    on conflict (user_id, fingerprint) do update
+    set bureau = excluded.bureau, category = excluded.category, name = excluded.name,
+        furnisher = excluded.furnisher, data = excluded.data, negative = excluded.negative,
+        status = 'active', last_seen_pull = pull;
+
+  update public.report_items i set status = 'deleted', deleted_detected_at = now()
+    where i.user_id = p_user and i.last_seen_pull is distinct from pull
+      and i.fingerprint in (select jsonb_array_elements_text(body->'deleted'));
+
+  -- Reject a partial or contradictory change list instead of dropping proof.
+  expected := jsonb_array_length(body->'deleted') + jsonb_array_length(body->'changed');
+  insert into public.item_results (user_id, item_id, outcome, proof_pull_id)
+    select p_user, i.id, changes.outcome, pull
+    from (
+      select jsonb_array_elements_text(body->'deleted') as fp, 'deleted'::text as outcome
+      union all
+      select jsonb_array_elements_text(body->'changed'), 'updated'
+    ) changes join public.report_items i on i.user_id = p_user and i.fingerprint = changes.fp
+    where (changes.outcome = 'deleted' and i.status = 'deleted')
+       or (changes.outcome = 'updated' and i.last_seen_pull = pull);
+  get diagnostics affected = row_count;
+  if affected is distinct from expected then raise exception 'report_items_inconsistent'; end if;
+
+  insert into public.events(user_id, kind, payload)
+    values (p_user, 'report_imported', jsonb_build_object('pullId', pull, 'summary', body->'changes'));
+  return pull;
+end;
+$$;
+revoke execute on function public.apply_report_snapshot(uuid,uuid,text) from public, anon, authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.apply_report_snapshot(uuid,uuid,text) to service_role;
+  end if;
+end;
+$$;
+
+-- ===== 0054_partner_progress.sql =====
+-- Keep estimates, late scans and returned letters aligned with rounds/timing.ts.
+-- The partner projection retains the consent, terms and disclosure checks
+-- from 0028. Test mail must not show up as work or inflate either count.
+create function public.round_response_window_end(p_round uuid, p_mailed_at timestamptz)
+returns timestamptz
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select case when p_mailed_at is null then null else
+    coalesce(max(case
+      when lt.mail_class in ('certified', 'certified_return_receipt') and lt.delivered_at is not null
+        then greatest(lt.delivered_at, coalesce(lt.mailed_at, p_mailed_at))
+      else greatest(coalesce(lt.mailed_at, p_mailed_at) + interval '5 days', lt.delivered_at)
+    end), p_mailed_at + interval '5 days') + interval '30 days'
+    end
+  from public.letters lt
+  where lt.round_id = p_round
+    and lt.status in ('mailed', 'delivered')
+    and lt.mail_status not in ('returned', 'undeliverable')
+    and lt.mail_provider is distinct from 'simulated'
+    and (lt.mail_provider is distinct from 'lob' or (lt.mail_live and lt.mailed_at is not null));
+$$;
+
+revoke all on function public.round_response_window_end(uuid, timestamptz) from public, anon;
+grant execute on function public.round_response_window_end(uuid, timestamptz) to authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.round_response_window_end(uuid, timestamptz) to service_role;
+  end if;
+end;
+$$;
+
+create or replace function public.round_next_due(p_round uuid, p_mailed_at timestamptz)
+returns timestamptz
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with w as (select public.round_response_window_end(p_round, p_mailed_at) as window_end)
+  select greatest(w.window_end, least(w.window_end + interval '5 days', p_mailed_at + interval '45 days'))
+  from w;
+$$;
+
+update public.attack_rounds r
+   set next_round_due_at = public.round_next_due(r.id, r.mailed_at)
+ where r.status = 'mailed' and r.mailed_at is not null
+   and r.next_round_due_at is distinct from public.round_next_due(r.id, r.mailed_at);
+
+create or replace function public.partner_progress_rows(p_partner uuid, p_client uuid)
+returns table (
+  client_id uuid,
+  display_name text,
+  level text,
+  how text,
+  shared_at timestamptz,
+  goal text,
+  agreement_signed_at timestamptz,
+  work_starts_at timestamptz,
+  service_ended_at timestamptz,
+  documents_complete_at timestamptz,
+  review_finished_at timestamptz,
+  rounds jsonb,
+  disputing_count integer,
+  no_longer_reported_count integer
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with latest as (
+    select distinct on (c.user_id) c.user_id, c.level, c.how, c.seq
+    from public.partner_share_consents c
+    where c.partner_id = p_partner and (p_client is null or c.user_id = p_client)
+      and (auth.uid() is null or (p_partner = public.partner_id() and public.partner_terms_ok()))
+    order by c.user_id, c.seq desc
+  ),
+  sharing as (
+    select l.*,
+      (select min(c2.created_at) from public.partner_share_consents c2
+        where c2.user_id = l.user_id and c2.partner_id = p_partner
+          and c2.seq > coalesce((select max(c3.seq) from public.partner_share_consents c3
+                                 where c3.user_id = l.user_id and c3.partner_id = p_partner and c3.level = 'none'), 0)
+      ) as since
+    from latest l
+    join public.partners p on p.id = p_partner and p.status = 'approved'
+    where l.level <> 'none'
+  ),
+  visible_rounds as (
+    select r.id, r.user_id, r.round_number, r.mailed_at
+    from public.attack_rounds r
+    join sharing s on s.user_id = r.user_id
+    where r.status in ('mailed', 'complete') and r.mailed_at is not null
+      and not exists (
+        select 1 from public.letters l
+        where l.round_id = r.id and l.remail_of is null and l.status <> 'draft'
+          and (l.mail_provider = 'simulated'
+            or (l.mail_provider = 'lob' and (not l.mail_live or l.status not in ('mailed','delivered') or l.mailed_at is null)))
+      )
+  )
+  select
+    s.user_id,
+    btrim(pr.full_name),
+    s.level,
+    s.how,
+    s.since,
+    case when pr.goal in ('mortgage', 'auto', 'card', 'general') then pr.goal else null end,
+    a.signed_at,
+    case when a.signed_at is not null and a.cancelled_at is null then a.cancellation_deadline else null end,
+    coalesce(a.cancelled_at, a.service_end_requested_at),
+    (select max(d.first_at) from (
+        select min(i.uploaded_at) as first_at from public.identity_documents i
+        where i.user_id = s.user_id and i.kind in ('government_id', 'proof_of_address') group by i.kind
+      ) d having count(*) = 2),
+    (select case when count(*) > 0 and count(f.item_id) = count(*) then max(coalesce(f.attested_at, f.created_at)) else null end
+       from public.report_items ri
+       left join lateral (
+         select fl.item_id, fl.attested_at, fl.created_at from public.item_flags fl
+         where fl.item_id = ri.id order by fl.created_at desc limit 1
+       ) f on true
+       where ri.user_id = s.user_id and ri.status = 'active'),
+    coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'number', r.round_number,
+        'mailed_at', r.mailed_at,
+        'answer_due_at', public.round_response_window_end(r.id, r.mailed_at),
+        'next_round_at', public.round_next_due(r.id, r.mailed_at)
+      ) order by r.round_number)
+      from visible_rounds r where r.user_id = s.user_id
+    ), '[]'::jsonb),
+    case when s.level = 'summary' then (
+      select count(distinct li.item_id)::integer
+      from public.letter_items li
+      join public.letters lt on lt.id = li.letter_id
+      where lt.status in ('mailed', 'delivered') and lt.round_id = (
+        select r.id from visible_rounds r where r.user_id = s.user_id
+        order by r.round_number desc limit 1
+      )
+    ) else null end,
+    case when s.level = 'summary' then (
+      select count(distinct li.item_id)::integer
+      from public.letter_items li
+      join public.letters lt on lt.id = li.letter_id
+      join visible_rounds r on r.id = lt.round_id
+      join public.report_items ri on ri.id = li.item_id
+      where lt.status in ('mailed', 'delivered') and lt.user_id = s.user_id and ri.status = 'deleted'
+    ) else null end
+  from sharing s
+  join public.profiles pr on pr.id = s.user_id
+  left join lateral (
+    select sa.signed_at, sa.cancellation_deadline, sa.cancelled_at, sa.service_end_requested_at
+    from public.service_agreements sa where sa.user_id = s.user_id
+    order by sa.created_at desc limit 1
+  ) a on true
+  order by s.since desc;
+$$;

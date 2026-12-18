@@ -3,9 +3,8 @@ import { BRAND } from "@/lib/brand";
 import { agreementReadiness } from "@/lib/agreement/readiness";
 import { billingReadiness } from "@/lib/billing/readiness";
 import { MONITORING_OFFER } from "@/lib/monitoring/offer";
-import { ORIGINAL_TEMPLATE_KEYS } from "@/lib/letters/templates";
-import { listLetterVersions } from "@/lib/letters/versions/server";
-import { lettersMayBeMailed, unapprovedLettersAllowed, type LetterVersion } from "@/lib/letters/versions/versions";
+import { loadLaunchFacts } from "@/lib/launch/server";
+import { launchReport } from "@/lib/launch/status";
 import { hasSharedSecret } from "@/lib/security/signatures";
 import { getAdminClient } from "@/lib/supabase/admin";
 
@@ -14,7 +13,7 @@ import { getAdminClient } from "@/lib/supabase/admin";
 // whether the database has every table the app needs. It never returns a key,
 // only "set" or "missing".
 
-const set = (name: string) => Boolean(process.env[name]);
+const set = (name: string) => Boolean(process.env[name]?.trim());
 
 const TABLES = [
   "profiles", "monitoring_subscriptions", "report_pulls", "report_items", "item_flags",
@@ -42,11 +41,20 @@ export async function GET(req: Request) {
   // "Base de datos": with these three set the app runs on the database; without the first two it is the demo (src/lib/supabase/config.ts).
   add("Database and login (Supabase)", supabaseEnv, "required", supabaseEnv ? "Keys are set: the app runs on the database." : "Set the three Supabase variables (docs/DATABASE.md). Until then the app is the demo.");
 
-  if (supabaseEnv) {
-    const db = getAdminClient()!;
-    const missing: string[] = [];
+  // Use the same readiness decisions as /equipo/lanzamiento. Only checklist
+  // keys and aggregate diagnostics may leave this endpoint, never staff notes.
+  const db = supabaseEnv ? getAdminClient() : null;
+  const facts = await loadLaunchFacts(db, new Date());
+  const report = launchReport(facts);
+  const outstanding = report.items.filter((item) => item.needed === "required" && item.state !== "ready").map((item) => item.key);
+  add("Launch checklist", report.summary.live, "required", report.summary.live
+    ? "All required checks recorded."
+    : `Review the following items in /equipo/lanzamiento — ${outstanding.join(", ")}.`);
+
+  if (db) {
+    const missing = [...(facts.db?.missingMigrations ?? [])];
     for (const table of TABLES) {
-      const { error } = await db.from(table).select("*", { head: true, count: "exact" }).limit(1);
+      const { error } = await db.from(table).select("*", { head: true }).limit(1);
       if (error) missing.push(table);
     }
     const { error: columnError } = await db.from("profiles").select("referred_by, state, assisted").limit(1);
@@ -61,42 +69,24 @@ export async function GET(req: Request) {
       "required",
       missing.length === 0 ? "All tables present." : `Missing: ${missing.join(", ")}. Apply the migrations in supabase/migrations in order.`,
     );
-    // Someone has to be able to open the console: at least one active administrator (docs/DATABASE.md, "Make yourself admin").
-    const { count: admins } = await db.from("staff_members").select("user_id", { head: true, count: "exact" }).eq("role", "admin").eq("active", true);
-    add(
-      "Database: first administrator",
-      (admins ?? 0) > 0,
-      "required",
-      (admins ?? 0) > 0 ? `${admins} active administrator(s).` : "No active administrator yet: run the snippet in docs/DATABASE.md after your first sign-in.",
-    );
-    const { data: bucket } = await db.storage.getBucket("identity-docs");
-    add("ID photo storage", Boolean(bucket) && bucket?.public === false, "required", bucket ? (bucket.public ? "Bucket identity-docs must be private." : "Private bucket present.") : "Bucket identity-docs is missing (migration 0003).");
-    // Only attorney-approved letter text is mailed (docs/LETTERS-EDITOR.md): the letters the rounds use must be approved in /equipo/cartas.
-    let approvedLetters: LetterVersion[] = [];
-    try {
-      approvedLetters = await listLetterVersions(db, { approvedOnly: true });
-    } catch {
-      // The table is missing: reported under "Database tables"; nothing counts as approved.
-    }
-    const letters = lettersMayBeMailed(ORIGINAL_TEMPLATE_KEYS, approvedLetters, {});
-    const allowUnapproved = unapprovedLettersAllowed();
-    add(
-      "Letters approved by the attorney",
-      letters.ok && !allowUnapproved,
-      "required",
-      allowUnapproved
-        ? "LETTERS_ALLOW_UNAPPROVED=1 is set: unapproved letters are mailed. Remove it before serving clients."
-        : letters.ok
-          ? `All ${ORIGINAL_TEMPLATE_KEYS.length} letters the rounds use have an approved version.`
-          : `Not yet approved in /equipo/cartas: ${letters.unapproved.join(", ")}. A round that uses one is not mailed.`,
-    );
+    const admins = facts.db?.admins ?? 0;
+    add("Database: first administrator", admins > 0, "required",
+      admins > 0 ? `${admins} active administrator(s).` : "Confirm the first administrator in docs/DATABASE.md.");
+    const privateBucket = facts.db?.bucketPrivate === true;
+    add("ID photo storage", privateBucket, "required", privateBucket ? "Private bucket present." : "Verify that identity-docs exists and is private.");
+    const approved = facts.db?.lettersUnapproved === 0 && !facts.env.lettersAllowUnapproved;
+    add("Letters approved by the attorney", approved, "required", approved
+      ? "All round templates have an approved version."
+      : "Review approvals in /equipo/cartas and remove LETTERS_ALLOW_UNAPPROVED.");
   }
 
   add(`${BRAND.assistant} (Anthropic)`, set("ANTHROPIC_API_KEY"), "required", set("ANTHROPIC_API_KEY") ? "Key is set." : `Without it ${BRAND.assistant} answers with a fixed fallback and letters are not reworded.`);
-  add("Mail (Lob)", set("LOB_API_KEY"), "required", set("LOB_API_KEY") ? "Key is set." : "Without it letters are recorded but NOT mailed.");
+  add("Mail (Lob)", facts.env.lobLiveConfigured, "required", facts.env.lobLiveConfigured
+    ? "Live key and webhook secret configured. Verify delivery through the controlled mail test."
+    : "Live sending requires a live LOB_API_KEY and LOB_WEBHOOK_SECRET.");
   add(
     "Mail tracking (Lob webhook)",
-    !set("LOB_API_KEY") || set("LOB_WEBHOOK_SECRET"),
+    set("LOB_WEBHOOK_SECRET"),
     "required",
     set("LOB_WEBHOOK_SECRET")
       ? "Secret is set: /api/webhooks/lob accepts signed deliveries."
@@ -122,11 +112,14 @@ export async function GET(req: Request) {
   );
   const email = set("EMAIL_API_KEY") && set("EMAIL_FROM") && set("UNSUBSCRIBE_SECRET") && set("NEXT_PUBLIC_COMPANY_ADDRESS") && set("NEXT_PUBLIC_APP_URL");
   add("Automatic messages: email", email, "recommended", email ? "Email is configured, with the unsubscribe link and the postal address." : "EMAIL_API_KEY, EMAIL_FROM, UNSUBSCRIBE_SECRET, NEXT_PUBLIC_COMPANY_ADDRESS and NEXT_PUBLIC_APP_URL are all needed for automatic email.");
-  add("App address", set("NEXT_PUBLIC_APP_URL"), "required", "NEXT_PUBLIC_APP_URL is used for the links in WhatsApp messages.");
+  add("App address", facts.env.publicAddressesValid, "required", "Check the app and site HTTPS addresses used in customer links.");
   add("Sales number on the ad page", set("NEXT_PUBLIC_WHATSAPP_NUMBER"), "required", "NEXT_PUBLIC_WHATSAPP_NUMBER sends the ad page's button to WhatsApp.");
   add("Monitoring signup link", Boolean(MONITORING_OFFER.signupUrl), "required", MONITORING_OFFER.signupUrl ? `Set. Price shown: ${MONITORING_OFFER.priceLabel}.` : "NEXT_PUBLIC_MONITORING_SIGNUP_URL is not set; customers cannot subscribe from the app.");
-  const provider = process.env.MONITORING_PROVIDER || "demo";
-  add("Report source", provider !== "demo", "required", provider === "demo" ? "MONITORING_PROVIDER is demo: everyone sees the sample report." : `Provider: ${provider}.`);
+  const mode = facts.env.reportMode;
+  add("Report source", mode !== "unavailable", "required",
+    mode === "manual" ? "Staff review and upload reports. Automatic pulls are off."
+      : mode === "live" ? "A live report adapter is configured."
+      : "Use MONITORING_PROVIDER=manual until a verified report adapter is implemented and configured.");
   // No client can sign, so no work can start, until the agreement is ready (docs/AGREEMENT.md).
   const agreement = agreementReadiness();
   add(
@@ -166,5 +159,5 @@ export async function GET(req: Request) {
   add("HighLevel stages", set("HIGHLEVEL_INBOUND_WEBHOOK_URL") || set("SALES_WEBHOOK_URL"), "recommended", "HIGHLEVEL_INBOUND_WEBHOOK_URL receives stage changes from /api/cron/highlevel.");
 
   const blocking = checks.filter((c) => !c.ok && c.needed === "required").map((c) => c.name);
-  return NextResponse.json({ ok: true, readyForCustomers: blocking.length === 0, blocking, checks });
+  return NextResponse.json({ ok: true, readyForCustomers: blocking.length === 0, blocking, checks }, { headers: { "cache-control": "no-store" } });
 }

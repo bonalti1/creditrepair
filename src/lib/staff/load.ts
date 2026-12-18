@@ -81,7 +81,7 @@ export async function loadStaffRows(db: SupabaseClient, options: { clientId?: st
     rows(sel("report_items", "*"), "report_items"),
     rows(sel("item_flags", "*"), "item_flags"),
     rows(sel("attack_rounds", "*"), "attack_rounds"),
-    rows(sel("letters", "id, user_id, round_id, target_type, target_key, target_name, target_address_lines, template_key, escalation_stage, status, lob_id, mailed_at, created_at, mail_class, mail_provider, mail_status, tracking_number, delivered_at, returned_at, return_reason"), "letters"),
+    rows(sel("letters", "id, user_id, round_id, target_type, target_key, target_name, target_address_lines, template_key, escalation_stage, status, lob_id, mailed_at, created_at, mail_class, mail_provider, mail_live, mail_status, tracking_number, delivered_at, returned_at, return_reason"), "letters"),
     rows(sel("mail_events", "*"), "mail_events"),
     rows(sel("payment_methods", "*"), "payment_methods"),
     rows(sel("charges", "*"), "charges"),

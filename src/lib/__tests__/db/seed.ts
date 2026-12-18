@@ -90,6 +90,8 @@ export async function addDocuments(h: Harness, clientId: string): Promise<void> 
 /** The app's sample report, dated `daysAgo` days ago, in the app's own JSON format (what staff paste). */
 export function sampleReport(daysAgo = 2, edit?: (raw: RawReport) => void): RawReport {
   const raw = structuredClone(DEMO_RAW_REPORT);
+  // In the isolated database, model a reviewed upload with synthetic data.
+  raw.source = "upload";
   raw.pulledAt = ago(daysAgo);
   edit?.(raw);
   return raw;

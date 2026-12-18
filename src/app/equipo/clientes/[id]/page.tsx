@@ -105,7 +105,7 @@ const ROUND_STATUS: Record<RoundStatus, { label: { es: string; en: string }; ton
   draft: { label: { es: "En preparación", en: "Being prepared" }, tone: "bg-slate-100 text-slate-600" },
   ready: { label: { es: "Lista para enviar", en: "Ready to send" }, tone: "bg-blue-50 text-blue-700" },
   mailed: { label: { es: "Enviada", en: "Mailed" }, tone: "bg-green-50 text-green-700" },
-  responded: { label: { es: "Con respuesta", en: "Answered" }, tone: "bg-green-50 text-green-700" },
+  responded: { label: { es: "Reporte recibido", en: "Report received" }, tone: "bg-green-50 text-green-700" },
 };
 
 const MAIL_STATUS: Record<MailStatus, { label: { es: string; en: string }; tone: string }> = {

@@ -1,3 +1,4 @@
+import { recordPosting } from "./mailFixture";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDemoGateway } from "../../billing/gateway";
 import { PLAN_TEXT_VERSION, planTermsHash, snapshotPlan, type PlanTerms, type PlanVersion } from "../../billing/plans";
@@ -98,6 +99,7 @@ async function mailRound(uid: string, n: number, daysAgo: number, status = "mail
      values ($1, $2, 'bureau', 'equifax', 'Equifax', 'initial_dispute', 'initial', 'x', $3, $4)`,
     [uid, round!.id, status === "mailed" ? "mailed" : "draft", status === "mailed" ? mailed : null],
   );
+  await recordPosting(h, round!.id);
   return round!.id;
 }
 
@@ -219,6 +221,22 @@ describe("a signature under a plan carries exactly that plan version", () => {
 // ── Per round ───────────────────────────────────────────────────────────
 
 describe("per round: one charge per mailed round, the first work fee only with the first", () => {
+  it("never charges a legacy simulation, an unconfirmed Lob id or an unposted batch", async () => {
+    const { id } = await client({});
+    const roundId = await mailRound(id, 1, 100, "approved");
+    await h.sql(`update public.attack_rounds set status='mailed', mailed_at=approved_at where id=$1`, [roundId]);
+    const request = { round_id: roundId, amount_cents: 8900, unit: "round" };
+    for (const [provider, live, status] of [["simulated", false, "queued"], ["lob", false, "mailed"], ["lob", true, "mailed"]]) {
+      await h.sql(`update public.letters set status=$2, mailed_at=now()-interval '100 days',
+        mail_status='in_transit', lob_id='ltr_'||id::text, mail_provider=$3, mail_live=$4 where round_id=$1`, [roundId, status, provider, live]);
+      const loaded = await loadBilling(h.service, id);
+      expect(loaded.context.rounds[0]?.mailed).toBe(false);
+      expect((await charge(id, request)).error).toMatch(/confirmed live mailing/);
+    }
+    await recordPosting(h, roundId);
+    expect((await charge(id, request)).error).toBeNull();
+  });
+
   it("refuses a charge before the work, for a round mailed inside the window, a wrong amount, and a second charge for the round", async () => {
     const { id } = await client({ firstWorkFeeCents: 4900 });
     const notMailed = await mailRound(id, 1, 100, "approved");

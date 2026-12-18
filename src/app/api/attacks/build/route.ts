@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { loadMonitoringState, monitoringMessageEs } from "@/lib/monitoring/subscription";
 import { z } from "zod";
-import { buildAttackPlan, type ItemHistory } from "@/lib/domain/attack";
-import type { EscalationStage, ItemFlag, ReportItem } from "@/lib/domain/types";
+import { planNextRound } from "@/lib/rounds/plan";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { resolveActingUser } from "@/lib/supabase/server";
 
@@ -35,50 +34,27 @@ export async function POST(req: Request) {
     );
   }
 
-  const [{ data: itemRows }, { data: flagRows }, { data: roundRows }] = await Promise.all([
+  // Draft, console and mailing all use the same evidence and planner.
+  const [items, flags, rounds, letters] = await Promise.all([
     db.from("report_items").select("*").eq("user_id", userId).eq("status", "active"),
-    db.from("item_flags").select("*").eq("user_id", userId).eq("attested", true),
-    db.from("attack_rounds").select("round_number, status").eq("user_id", userId).order("round_number"),
+    db.from("item_flags").select("*").eq("user_id", userId),
+    db.from("attack_rounds").select("id, round_number, status, results").eq("user_id", userId),
+    db.from("letters").select("id, round_id, status, mail_provider, mail_live, mail_status, mailed_at").eq("user_id", userId),
   ]);
-
-  const items: ReportItem[] = (itemRows ?? []).map((r) => ({
-    fingerprint: r.fingerprint,
-    bureau: r.bureau,
-    category: r.category,
-    name: r.name,
-    furnisher: r.furnisher,
-    data: r.data,
-    negative: r.negative,
-  }));
-
-  const itemIdToFp = new Map((itemRows ?? []).map((r) => [r.id as string, r.fingerprint as string]));
-  const flags: ItemFlag[] = (flagRows ?? []).flatMap((f) => {
-    const fp = itemIdToFp.get(f.item_id);
-    return fp ? [{ fingerprint: fp, reason: f.reason, attested: f.attested, attestedAt: f.attested_at }] : [];
-  });
-
-  // History: highest escalation stage already mailed per fingerprint.
-  const history: ItemHistory = {};
-  const { data: mailedLetterItems } = await db
-    .from("letter_items")
-    .select("escalation_stage, item_id, letters!inner(user_id, status)")
-    .eq("letters.user_id", userId)
-    .in("letters.status", ["queued", "mailed", "delivered"]);
-  const rank: Record<EscalationStage, number> = { dispute: 1, mov: 2, furnisher_direct: 3 };
-  for (const li of mailedLetterItems ?? []) {
-    const fp = itemIdToFp.get(li.item_id);
-    const stage = li.escalation_stage as EscalationStage;
-    if (!fp || !(stage in rank)) continue;
-    if (!history[fp] || rank[stage] > rank[history[fp]!]) history[fp] = stage;
+  if (items.error || flags.error || rounds.error || letters.error) {
+    return NextResponse.json({ error: "Could not check the case history" }, { status: 500 });
   }
-
-  const completedRounds = (roundRows ?? []).filter((r) => r.status !== "draft").length;
-  const roundNumber = completedRounds + 1;
-  const plan = buildAttackPlan({ roundNumber, items, flags, history });
-
-  await db
-    .from("attack_rounds")
-    .upsert({ user_id: userId, round_number: roundNumber, status: "draft" }, { onConflict: "user_id,round_number" });
-
-  return NextResponse.json({ plan });
+  const ids = letters.data.map((l) => l.id);
+  const links = ids.length ? await db.from("letter_items").select("letter_id, item_id, escalation_stage, outcome, outcome_at").in("letter_id", ids) : { data: [], error: null };
+  if (links.error) return NextResponse.json({ error: "Could not check letter outcomes" }, { status: 500 });
+  const next = planNextRound({
+    itemRows: items.data, flagRows: flags.data, roundRows: rounds.data, letterRows: letters.data, letterItemRows: links.data,
+  });
+  if (!next?.plan.letters.length) return NextResponse.json({ error: "No eligible letters for a new round" }, { status: 409 });
+  const { error } = await db.from("attack_rounds").upsert(
+    { user_id: userId, round_number: next.roundNumber, status: "draft" },
+    { onConflict: "user_id,round_number", ignoreDuplicates: true },
+  );
+  if (error) return NextResponse.json({ error: "Could not save the draft" }, { status: 500 });
+  return NextResponse.json({ plan: next.plan });
 }

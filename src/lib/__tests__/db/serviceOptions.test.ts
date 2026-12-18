@@ -1,3 +1,4 @@
+import { confirmQueued, recordPosting } from "./mailFixture";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDemoGateway } from "../../billing/gateway";
 import { PLAN_TEXT_VERSION, snapshotPlan, type PlanTerms, type PlanVersion } from "../../billing/plans";
@@ -115,6 +116,7 @@ async function round(uid: string, num: number, daysAgo: number, options: { via?:
      values ($1, $2, 'bureau', 'equifax', 'Equifax', 'initial_dispute', 'initial', 'x', $3, $4, $5)`,
     [uid, r!.id, status === "mailed" ? "mailed" : "draft", status === "mailed" ? mailed : null, status === "mailed" ? (options.via === "client" ? "client" : "lob") : null],
   );
+  await recordPosting(h, r!.id);
   return r!.id;
 }
 
@@ -257,7 +259,13 @@ describe("Credalti DIY: a subscription from the start (after the window), and ma
     // A request is "mailed" only when every letter went out through us.
     expect((await h.service.from("mail_requests").update({ status: "mailed", mailed_at: new Date().toISOString() }).eq("id", reqId)).error?.message).toMatch(/mailed every one/);
     await h.sql(`update public.letters set status = 'queued', mail_provider = 'lob', mail_status = 'in_transit', mailed_at = now() where id = any($1::uuid[])`, [letterIds]);
-    expect((await h.service.from("mail_requests").update({ status: "mailed", mailed_at: new Date(Date.now() - 1000).toISOString() }).eq("id", reqId)).error).toBeNull();
+    expect((await h.service.from("mail_requests").update({ status: "mailed", mailed_at: new Date().toISOString() }).eq("id", reqId)).error?.message).toMatch(/confirmed live mailing/);
+    await h.sql(`update public.attack_rounds set status='approved', approved_at=now(), mail_via='mail' where id=$1`, [roundId]);
+    await h.sql(`update public.letters set mail_live=true, lob_id='ltr_'||id::text, mail_status='not_sent', mailed_at=null where round_id=$1`, [roundId]);
+    await confirmQueued(h, uid);
+    expect(await h.sql(`select status from public.mail_requests where id=$1`, [reqId])).toEqual([{ status: "mailed" }]);
+    expect(await h.sql(`select status from public.attack_rounds where id=$1`, [roundId])).toEqual([{ status: "mailed" }]);
+    expect((await loadBilling(h.service, uid)).context.mailings?.[0]).toMatchObject({ status: "mailed", totalCents: 1200 });
     expect((await charge(uid, { unit: "mailing", round_id: roundId, mail_request_id: reqId, amount_cents: 1000 })).error).toMatch(/expected 1200/);
     expect((await charge(uid, { unit: "mailing", round_id: roundId, mail_request_id: reqId, amount_cents: 1200 })).error).toBeNull();
     expect((await charge(uid, { unit: "mailing", round_id: roundId, mail_request_id: reqId, amount_cents: 1200 })).error).toMatch(/charges_one_per_mailing|duplicate/);

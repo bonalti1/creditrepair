@@ -82,7 +82,7 @@ const CASES: Record<CaseState, CaseFacts> = {
   }),
   answers_in: facts({ rounds: [round({ answers: [{ from: "Experian", receivedAt: ago(1) }] })] }),
   // The letters carry the round's own mailing date (rounds/timing.ts counts each letter from its own).
-  window_over: facts({ rounds: [round({ mailedAt: ago(33), preparedAt: ago(35), letters: round().letters.map((l) => ({ ...l, mailedAt: ago(33) })) })] }),
+  window_over: facts({ rounds: [round({ mailedAt: ago(36), preparedAt: ago(38), letters: round().letters.map((l) => ({ ...l, mailedAt: ago(36) })) })] }),
   next_round_due: facts({ rounds: [round({ mailedAt: ago(45), preparedAt: ago(47), letters: round().letters.map((l) => ({ ...l, mailedAt: ago(45) })) })] }),
 };
 
@@ -127,7 +127,7 @@ describe("caseStatusSentence", () => {
   });
 
   it("gives the next round's date once the 30 days are over", () => {
-    expect(caseStatusSentence(CASES.window_over, "es", NOW)).toContain("alrededor del 29 de noviembre");
+    expect(caseStatusSentence(CASES.window_over, "es", NOW)).toContain("alrededor del 26 de noviembre");
   });
 
   it("says when the team may start inside the cancellation window", () => {
@@ -216,7 +216,23 @@ describe("caseNext", () => {
   it("gives the bureaus' deadline and the next round's date after a mailing", () => {
     const next = caseNext(CASES.mailed, "es", NOW);
     expect(next.map((n) => n.key)).toEqual(["answer-window", "next-round"]);
-    expect(next[1]!.title).toBe("Tu siguiente ronda se prepara alrededor del 20 de diciembre");
+    expect(next[1]!.title).toBe("Revisión de tu reporte alrededor del 20 de diciembre");
+  });
+
+  it("does not claim full delivery on a partial scan or first-class estimate", () => {
+    const [scanned, pending] = round().letters;
+    const delivered = { ...scanned!, status: "delivered" as const, deliveredAt: ago(8) };
+    const partial = facts({ rounds: [round({ letters: [delivered, pending!] })] });
+    expect(caseState(partial, NOW)).toBe("mailed");
+    const mixed = facts({ rounds: [round({ letters: [delivered, { ...delivered, recipient: "Experian", mailClass: "first_class" }] })] });
+    expect(caseState(mixed, NOW)).toBe("mailed");
+    expect(caseNext(mixed, "en", NOW)[0]?.at).toBe(ago(-23));
+    for (const locale of ["en", "es"] as const) {
+      const events = caseEvents(mixed, locale, NOW).filter((e) => e.kind === "letters_delivered");
+      expect(events).toHaveLength(2);
+      expect(events.find((e) => e.tone === "info")?.title).toMatch(/Estimated|estimada/);
+      expect(events.find((e) => e.tone === "done")?.detail).not.toContain("Experian");
+    }
   });
 
   it("counts the 30 days from a certified delivery when there is one", () => {

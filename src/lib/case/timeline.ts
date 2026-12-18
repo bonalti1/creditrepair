@@ -178,21 +178,16 @@ export function latestMailedRound(facts: CaseFacts): CaseRoundFact | null {
   return [...facts.rounds].filter((r) => valid(r.mailedAt)).sort((a, b) => b.number - a.number)[0] ?? null;
 }
 
-/**
- * When the bureaus' 30 days start for a round: the latest certified delivery
- * scan, else the mailing date (the same rule as mail/clientView.ts).
- */
+/** The same last known or estimated receipt used to schedule a recheck. */
 export function responseWindowStart(round: CaseRoundFact): string {
-  let start = time(round.mailedAt);
-  for (const l of round.letters) {
-    if (isCertified(l.mailClass) && l.status === "delivered" && time(l.deliveredAt) > start) start = time(l.deliveredAt);
-  }
-  return new Date(start).toISOString();
+  return nextRoundDueForCaseRound(round)!.receivedAt;
 }
 
+/** A single scan cannot confirm delivery of an entire round. */
 function lastDelivery(round: CaseRoundFact): string | null {
-  const days = round.letters.filter((l) => l.status === "delivered" && valid(l.deliveredAt)).map((l) => time(l.deliveredAt));
-  return days.length ? new Date(Math.max(...days)).toISOString() : null;
+  if (!round.letters.length || !round.letters.every((l) =>
+    isCertified(l.mailClass) && l.status === "delivered" && valid(l.deliveredAt))) return null;
+  return nextRoundDueForCaseRound(round)?.receivedAt ?? null;
 }
 
 function returnedLetters(round: CaseRoundFact): CaseLetterFact[] {
@@ -212,7 +207,7 @@ export function caseState(facts: CaseFacts, now: Date): CaseState {
     if (returnedLetters(mailed).length > 0) return "letter_returned";
     if (mailed.answers.length > 0) return "answers_in";
     if (now.getTime() >= time(nextRoundAt(mailed))) return "next_round_due";
-    const due = time(addDays(responseWindowStart(mailed), CASE_RESPONSE_DAYS));
+    const due = time(nextRoundDueForCaseRound(mailed)?.windowEndsAt);
     if (now.getTime() >= due) return "window_over";
     return lastDelivery(mailed) ? "delivered" : "mailed";
   }
@@ -253,8 +248,8 @@ const STATUS = {
     answers_in: (round: number, from: string | null) =>
       from ? `Llegó la respuesta de ${from} a tu ronda ${round}. Tu equipo la está leyendo.` : `Llegaron respuestas a tu ronda ${round}. Tu equipo las está leyendo.`,
     window_over: (round: number, d: string) =>
-      `Ya pasaron unos ${CASE_RESPONSE_DAYS} días desde tu ronda ${round}. Tu siguiente ronda se prepara alrededor del ${d}.`,
-    next_round_due: (round: number) => `Tu equipo prepara tu ronda ${round}. Te avisamos cuando salgan las cartas.`,
+      `Pasó la fecha estimada de respuesta de la ronda ${round}. Revisaremos tu reporte alrededor del ${d}.`,
+    next_round_due: (round: number) => `Tu equipo debe revisar el reporte antes de decidir si hace falta una ronda ${round}.`,
   },
   en: {
     no_agreement: () => "You have not signed your agreement yet. It is the first step.",
@@ -278,8 +273,8 @@ const STATUS = {
     answers_in: (round: number, from: string | null) =>
       from ? `${from}'s answer to your round ${round} came in. Your team is reading it.` : `Answers to your round ${round} came in. Your team is going over them.`,
     window_over: (round: number, d: string) =>
-      `About ${CASE_RESPONSE_DAYS} days have passed since round ${round}. Your next round is prepared around ${d}.`,
-    next_round_due: (round: number) => `Your team is preparing round ${round}. We will tell you when the letters go out.`,
+      `The estimated response date for round ${round} has passed. We plan to check your report around ${d}.`,
+    next_round_due: (round: number) => `Your team needs to review the report before deciding whether to prepare round ${round}.`,
   },
 } as const;
 
@@ -494,7 +489,7 @@ export function caseEvents(facts: CaseFacts, locale: L, now: Date = new Date()):
     const byDay = new Map<string, CaseLetterFact[]>();
     for (const l of round.letters) {
       if (l.status !== "delivered" || !valid(l.deliveredAt)) continue;
-      const key = caseDay(l.deliveredAt, locale);
+      const key = l.deliveredAt.slice(0, 4) + caseDay(l.deliveredAt, locale) + isCertified(l.mailClass);
       byDay.set(key, [...(byDay.get(key) ?? []), l]);
     }
     for (const letters of byDay.values()) {
@@ -504,14 +499,17 @@ export function caseEvents(facts: CaseFacts, locale: L, now: Date = new Date()):
       out.push({
         kind: "letters_delivered",
         at,
-        title: es
+        title: estimate
+          ? es ? `Entrega estimada de ${count(letters.length, "carta", "cartas")} de la ronda ${round.number}`
+            : `Estimated delivery of ${count(letters.length, "letter", "letters")} from round ${round.number}`
+          : es
           ? `${letters.length === 1 ? "Llegó 1 carta" : `Llegaron ${letters.length} cartas`} de tu ronda ${round.number}`
           : `${letters.length === 1 ? "1 letter" : `${letters.length} letters`} from round ${round.number} arrived`,
         detail: es
           ? `A ${names}.${estimate ? " Es la fecha que calcula el correo." : " El correo lo confirmó."}`
           : `To ${names}.${estimate ? " This is the post office's estimate." : " The post office confirmed it."}`,
-        icon: "check",
-        tone: "done",
+        icon: estimate ? "clock" : "check",
+        tone: estimate ? "info" : "done",
       });
     }
     for (const l of returnedLetters(round)) {
@@ -640,22 +638,22 @@ export function caseNext(facts: CaseFacts, locale: L, now: Date = new Date()): C
     case "letter_returned":
     case "answers_in":
     case "window_over": {
-      const due = addDays(responseWindowStart(mailed!), CASE_RESPONSE_DAYS);
+      const due = nextRoundDueForCaseRound(mailed!)!.windowEndsAt;
       const nextRound = nextRoundAt(mailed!);
       const lines: CaseNext[] = [];
       if (time(due) > now.getTime()) {
-        lines.push({ key: "answer-window", at: due, title: es ? "Fin del plazo de los burós para responder" : "End of the bureaus' time to answer", detail: es ? "Son unos 30 días. La ley les da ese tiempo." : "About 30 days. The law gives them that time." });
+        lines.push({ key: "answer-window", at: due, title: es ? "Fecha estimada de respuesta" : "Estimated response date", detail: es ? "Unos 30 días desde la entrega real o estimada." : "About 30 days from confirmed or estimated delivery." });
       }
       lines.push({
         key: "next-round",
         at: nextRound,
-        title: es ? `Tu siguiente ronda se prepara alrededor del ${caseDay(nextRound, "es")}` : `Your next round is prepared around ${caseDay(nextRound, "en")}`,
-        detail: es ? "Antes, tu equipo vuelve a mirar tu reporte." : "Before that, your team looks at your report again.",
+        title: es ? `Revisión de tu reporte alrededor del ${caseDay(nextRound, "es")}` : `Report review around ${caseDay(nextRound, "en")}`,
+        detail: es ? "Tu equipo revisa qué cambió y si falta algo." : "Your team checks what changed and what still needs attention.",
       });
       return lines;
     }
     case "next_round_due":
-      return [{ key: "mail", at: null, title: es ? `Tu equipo prepara tu ronda ${mailed!.number + 1}` : `Your team prepares round ${mailed!.number + 1}` }];
+      return [{ key: "mail", at: null, title: es ? `Tu equipo revisa si hace falta una ronda ${mailed!.number + 1}` : `Your team checks whether round ${mailed!.number + 1} is needed` }];
   }
 }
 

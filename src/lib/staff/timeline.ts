@@ -44,7 +44,7 @@ function importLine(record: ReportImport, locale: StaffLocale): string {
     ].filter(Boolean);
     const what =
       record.closedRound !== null
-        ? `imported the new report, with the answers to round ${record.closedRound}`
+        ? `imported the new report to review round ${record.closedRound}`
         : `imported a report dated ${longDay(record.reportDate, "en")}`;
     return `${who} ${what} (${count(record.itemCount, "item", "items")})${changes.length > 0 ? `: ${changes.join(", ")}` : ""}`;
   }
@@ -55,7 +55,7 @@ function importLine(record: ReportImport, locale: StaffLocale): string {
   ].filter(Boolean);
   const what =
     record.closedRound !== null
-      ? `importó el reporte nuevo, con las respuestas a la ronda ${record.closedRound}`
+      ? `importó el reporte nuevo para revisar la ronda ${record.closedRound}`
       : `importó un reporte con fecha del ${longDay(record.reportDate, "es")}`;
   return `${who} ${what} (${count(record.itemCount, "punto", "puntos")})${changes.length > 0 ? `: ${changes.join(", ")}` : ""}`;
 }
@@ -148,7 +148,7 @@ export function clientTimeline(client: StaffClient, now: Date, locale: StaffLoca
     if (!closedByStaff.has(round.number)) {
       add(
         round.respondedAt,
-        L(`Se importó el reporte nuevo, con las respuestas a la ronda ${round.number}`, `The new report was imported, with the answers to round ${round.number}`),
+        L(`Se importó el reporte nuevo para revisar la ronda ${round.number}`, `The new report was imported to review round ${round.number}`),
         "team",
       );
     }

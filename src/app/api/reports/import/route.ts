@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseReport } from "@/lib/domain/parser";
-import { importReportForUser } from "@/lib/domain/importReport";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { resolveActingUser } from "@/lib/supabase/server";
 
-// Manual import: accepts a provider-agnostic normalized payload directly.
-// Normal traffic should use /api/reports/pull (adapter-driven); this route
-// exists for testing and for partners that push reports to us.
+// Preview only. A supplied JSON body has no verified partner provenance.
+// Persistent uploads go through the reviewed staff import and its case permissions.
 
 const bodySchema = z.object({
   userId: z.string().uuid().optional(),
@@ -23,22 +21,12 @@ export async function POST(req: Request) {
   const acting = await resolveActingUser(req, parsedBody.data.userId);
   if (!acting) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
 
-  const { report } = parsedBody.data;
-  try {
-    parseReport(report);
-  } catch (e) {
-    return NextResponse.json({ error: `Unparseable report: ${(e as Error).message}` }, { status: 422 });
+  if (getAdminClient()) {
+    return NextResponse.json({ persisted: false, error: "staff_review_required" }, { status: 403 });
   }
-
-  const db = getAdminClient();
-  if (!db) {
-    return NextResponse.json({ persisted: false, items: parseReport(report).items });
-  }
-
   try {
-    const result = await importReportForUser(db, acting.userId, report);
-    return NextResponse.json({ persisted: true, ...result });
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
+    return NextResponse.json({ persisted: false, items: parseReport(parsedBody.data.report).items });
+  } catch {
+    return NextResponse.json({ error: "invalid_report" }, { status: 422 });
   }
 }

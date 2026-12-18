@@ -1,3 +1,4 @@
+import { confirmQueued, submittedLetter } from "./mailFixture";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { localHour } from "../../autopilot/clock";
@@ -38,7 +39,7 @@ const deliver: Deliver = async (_client, message) => {
   delivered.push(message.dedupeKey);
   return { ok: true, providerRef: `test-${delivered.length}` };
 };
-const deps: AutopilotDeps = { deliver, channels: { whatsapp: true, email: false, approvedTemplates: "all", simulated: false } };
+const deps: AutopilotDeps = { deliver, sendDeps: { mailLetter: submittedLetter }, channels: { whatsapp: true, email: false, approvedTemplates: "all", simulated: false } };
 
 /** The first moment at `hour` o'clock in Texas, at or after `after`. */
 function texasAt(hour: number, after: number): Date {
@@ -132,6 +133,14 @@ describe("autopilot on the database", () => {
     expect(summary.waiting.quiet_hours).toBeGreaterThan(0);
     // A's window (from T1) is over: mailed by the system, every gate checked in send.ts.
     expect(summary.roundsSent).toEqual([{ userId: A, roundNumber: 1, letters: expect.any(Number) }]);
+    expect(await roundStatus(A)).toMatchObject({ status: "approved" });
+    expect((await outbound(A)).some((m) => m.topic === "letters_mailed")).toBe(false);
+    vi.setSystemTime(NIGHT);
+    try {
+      await confirmQueued(h, A);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(await roundStatus(A)).toMatchObject({ status: "mailed", sent_by_name: "sistema", mail_via: "mail" });
     // D was first seen now: it waits out its review window.
     expect(summary.roundsInWindow).toBe(1);
@@ -179,6 +188,14 @@ describe("autopilot on the database", () => {
     expect((await releaseHold(h.service, D, { userId: marta.userId, handle: "marta" })).ok).toBe(true);
     const released = await runAutopilot(h.service, LATER, deps);
     expect(released.roundsSent.map((r) => r.userId)).toEqual([D]);
+    expect(await roundStatus(D)).toMatchObject({ status: "approved" });
+    expect((await outbound(D)).some((m) => m.topic === "letters_mailed")).toBe(false);
+    vi.setSystemTime(LATER);
+    try {
+      await confirmQueued(h, D);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(await roundStatus(D)).toMatchObject({ status: "mailed", sent_by_name: "sistema" });
     const event = await h.sql<{ kind: string }>(`select kind from public.events where user_id = $1 and kind = 'round_sent_automatically'`, [D]);
     expect(event).toHaveLength(1);

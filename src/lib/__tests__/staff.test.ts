@@ -338,8 +338,9 @@ describe("staff: clientExceptions", () => {
     expect(kinds(waiting(31, 35))).toEqual([]);
     expect(kinds(waiting(40, 44))).toEqual([]);
     expect(kinds(waiting(41, 45))).toEqual(["response_overdue"]);
-    // A report pulled after the window closed already shows the answers.
-    expect(kinds(waiting(41, 2))).toEqual([]);
+    // A report on or after the scheduled recheck satisfies the reminder.
+    expect(kinds(waiting(41, 1))).toEqual([]);
+    expect(kinds(waiting(41, 2))).toEqual(["response_overdue"]);
     // One pulled while the bureaus were still working does not.
     expect(kinds(waiting(41, 15))).toEqual(["response_overdue"]);
     // Very late: still one exception, not a second one for the old report.
@@ -416,17 +417,10 @@ describe("staff: nextAutomaticStep", () => {
     expect(nextStep(waiting(41), NOW).actor).toBe("client");
   });
 
-  it(`prepares the next round on its next-round date: ${ESTIMATED_CYCLE_DAYS} days after mailing with no delivery scan`, () => {
-    expect(ESTIMATED_CYCLE_DAYS).toBe(40);
-    const answered = (mailedAt: string, extra: StaffRound[] = []) =>
-      client({ rounds: [{ ...round(1, "responded"), mailedAt }, ...extra] });
-    // Mailed 3 November: 40 days later is 13 December.
-    const step = nextAutomaticStep(answered("2026-11-03T18:00:00.000Z"), NOW)!;
-    expect(step.text).toBe("Preparar las cartas de la ronda 2 el 13 de diciembre");
-    expect(step.at).toBe("2026-12-13T18:00:00.000Z");
-    // Already past the 40 days: it happens today.
-    expect(nextAutomaticStep(answered(ago(45)), NOW)!.text).toBe("Preparar las cartas de la ronda 2 hoy");
-    expect(nextAutomaticStep(answered(ago(45), [round(2, "draft")]), NOW)!.text).toBe("Preparar las cartas de la ronda 2 hoy");
+  it("routes a new report to staff for review instead of automatically preparing more letters", () => {
+    const c = client({ rounds: [round(1, "responded", 45)] });
+    expect(nextAutomaticStep(c, NOW)).toBeNull();
+    expect(nextStep(c, NOW, "en")).toMatchObject({ actor: "staff", text: "Check the report and confirm any replies before sending another letter" });
   });
 
   it("prepares round 1 as soon as the review is finished", () => {

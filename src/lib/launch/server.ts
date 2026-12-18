@@ -55,7 +55,9 @@ export async function loadDbFacts(db: SupabaseClient): Promise<DbFacts> {
   const checks = await Promise.all(
     Object.entries(MIGRATION_SENTINELS).map(async ([migration, sentinel]) => ({
       migration,
-      applied: sentinel === null ? null : await ok(db.from(sentinel.table).select(sentinel.column ?? "*", { head: true, count: "exact" }).limit(1)),
+      applied: sentinel === null ? null : "rpc" in sentinel
+        ? await ok(db.rpc(sentinel.rpc, sentinel.args))
+        : await ok(db.from(sentinel.table).select(sentinel.column ?? "*", { head: true, count: "exact" }).limit(1)),
     })),
   );
   const applied = checks.filter((c) => c.applied === true).map((c) => c.migration).sort();

@@ -1,3 +1,4 @@
+import { nextRoundDue } from "../rounds/timing";
 import type { LetterTargetType } from "../domain/types";
 import { defaultMailClass, isCertified, MAIL_CLASS_LABEL } from "./classes";
 import type { MailClass, MailStatus } from "./types";
@@ -72,20 +73,9 @@ export function letterMailLine(mail: ClientLetterMail, locale: L): string | null
   return parts.join(" · ");
 }
 
-/**
- * When the bureaus' 30-day window starts for the client's round: the latest
- * USPS delivery scan of a certified letter that reached its recipient, else
- * the mailing date. The same rule as the console (tracking.ts:
- * responseWindowStart): the law counts from receipt; the mailing date is
- * earlier, so without a scan the window shown never ends later than the real one.
- */
+/** Shared receipt estimate for the client's round. */
 export function clientResponseWindowStart(mailedAt: string, mails: readonly ClientLetterMail[]): string {
-  let start = new Date(mailedAt).getTime();
-  for (const mail of mails) {
-    const delivered = mail.deliveredAt ? new Date(mail.deliveredAt).getTime() : Number.NaN;
-    if (isCertified(mail.mailClass) && mail.status === "delivered" && delivered > start) start = delivered;
-  }
-  return new Date(start).toISOString();
+  return nextRoundDue({ mailedAt }, mails)!.receivedAt;
 }
 
 /** True when the line is about a letter that came back. */

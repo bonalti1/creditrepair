@@ -884,6 +884,31 @@ describe("team: business metrics", () => {
     expect(businessMetrics([], [], "30d", NOW).clients).toMatchObject({ conversion: null, churn: null, newLeads: 0 });
   });
 
+  it("separates graduations, actual follow-up clients, notices handled, and the outstanding workload", () => {
+    const clients = [
+      worked("graduate", { graduation: { completedAt: ago(2), reason: "disputes_done", keepTips: false }, serviceEndRequestedAt: ago(2) }, [{ mailed: 60, responded: 10, results: 2 }]),
+      worked("other", { handled: { "payment_past_due:x": ago(2), "payment_past_due:y": ago(50) } }, [{ mailed: 36, responded: 5 }]),
+    ];
+    const m = businessMetrics(clients, [], "30d", NOW);
+    expect(m.clients).toMatchObject({ ended: 0, graduated: 1, churn: 0 });
+    expect(m.work).toMatchObject({ clientsReviewed: 2, clientsWithChanges: 1, itemsNoLongerReported: 2, noticesHandled: 1 });
+    expect(m.work.noticesOverdue).toBeLessThanOrEqual(m.work.noticesWaiting);
+    expect(m.work.handledMinutes + m.work.openMinutes).toBe(m.work.humanMinutes);
+  });
+
+  it("matches the ledger for credits, pending refunds, test money and lost chargebacks", () => {
+    const client = worked("one", {}, [{ mailed: 10 }]);
+    const paid = { ...client.billing.charges[0]!, chargedAt: ago(2), creditCents: 1000 };
+    client.billing.charges = [
+      { ...paid, id: "real", refund: { id: "r", amountCents: 7900, reason: "r", by: "team", at: ago(1), completedAt: null } },
+      { ...paid, id: "test", test: true },
+      { ...paid, id: "lost", chargeback: { id: "cb", status: "lost", amountCents: 7900, source: "manual", receivedAt: ago(1), reasonCode: null, respondedAt: null } },
+    ];
+    const m = businessMetrics([client], [], "30d", NOW);
+    expect(m.money).toMatchObject({ chargedCents: 15800, refundedCents: 0, lostDisputesCents: 7900, netCents: 7900 });
+    expect(monthlySeries([client], NOW, 1)[0]!.netCents).toBe(7900);
+  });
+
   it("counts the work: rounds, letters, distinct items, the days to the first round, and who is behind the 40-day cycle", () => {
     const clients = [
       worked("a", { agreementSignedAt: ago(60) }, [{ mailed: 50, responded: 18, results: 1 }, { mailed: 10 }]),
@@ -1040,9 +1065,11 @@ describe("team: the clients list", () => {
     expect(csvCell("Ana")).toBe(`"Ana"`);
   });
 
-  it("the list sends ready rounds through the same send the home screen uses", () => {
+  it("the list opens the same mailing review as Home and never posts directly", () => {
     const page = readFileSync("src/app/equipo/clientes/page.tsx", "utf8");
-    expect(page).toMatch(/await data\.markRoundsSent\(readyToSend\)/);
+    expect(page).toContain("router.push(sendRefsHref(readyToSend))");
+    expect(page).not.toContain("data.markRoundsSent");
+    expect(readFileSync("src/app/equipo/enviar/page.tsx", "utf8")).toContain("await data.markRoundsSent(rounds, { mailClasses, via: \"mail\" })");
     expect(page).toMatch(/sendableRound\(r\.client, now\)/);
     expect(page).not.toMatch(/sent\[|mailedAt:/);
     // And the guarded data is what useStaff hands every page.

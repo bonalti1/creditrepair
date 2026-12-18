@@ -99,6 +99,7 @@ export type BillingActionResult = { ok: true } | { ok: false; message: string };
 
 /** How a send goes out: the class chosen for each letter (letter id → class), and whether it was printed here. */
 export interface SendOptions {
+  posted?: true;
   mailClasses?: Record<string, MailClass>;
   /** "print": printed in the office and mailed by hand (/equipo/imprimir). Otherwise through the mail service. */
   via?: "mail" | "print";
@@ -713,7 +714,7 @@ export function createDatabaseStaffData(): StaffData {
     },
     async markRoundsSent(rounds, options = {}) {
       if (rounds.length === 0) return;
-      const answer = await request("/api/staff/rounds", { rounds, via: options.via === "print" ? "print" : "mail", mailClasses: options.mailClasses });
+      const answer = await request("/api/staff/rounds", { rounds, via: options.via === "print" ? "print" : "mail", posted: options.posted, mailClasses: options.mailClasses });
       invalidate();
       if (!answer.ok) throw new Error(messageOf(answer, "No se pudo enviar. Intenta de nuevo."));
       const outcomes = (answer.data.outcomes as Array<{ clientId: string; roundNumber: number; sent: boolean; reason?: string }> | undefined) ?? [];

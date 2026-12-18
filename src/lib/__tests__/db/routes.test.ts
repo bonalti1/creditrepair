@@ -168,6 +168,8 @@ describe("POST /api/staff/rounds", () => {
     const route = await import("@/app/api/staff/rounds/route");
     as(h.as(marta.userId));
     expect((await route.POST(req("/api/staff/rounds", { rounds: [], via: "mail" }))).status).toBe(400);
+    // Printing alone never confirms posting. The staff member must attest it.
+    expect((await route.POST(req("/api/staff/rounds", { rounds: [{ clientId: A, roundNumber: 1 }], via: "print" }))).status).toBe(400);
     expect((await route.POST(req("/api/staff/rounds", { rounds: [{ clientId: A, roundNumber: 1 }], via: "fax" }))).status).toBe(400);
     expect((await route.POST(req("/api/staff/rounds", { rounds: [{ clientId: A, roundNumber: 1 }], via: "mail", plan: [] }))).status).toBe(400);
     const many = Array.from({ length: 51 }, () => ({ clientId: A, roundNumber: 1 }));
@@ -200,7 +202,7 @@ describe("POST /api/staff/rounds", () => {
       }
     }
     as(h.as(admin.userId));
-    const res = await json(await route.POST(req("/api/staff/rounds", { rounds: [{ clientId: inWindow, roundNumber: 1 }, { clientId: noAddress, roundNumber: 1 }], via: "print" })));
+    const res = await json(await route.POST(req("/api/staff/rounds", { rounds: [{ clientId: inWindow, roundNumber: 1 }, { clientId: noAddress, roundNumber: 1 }], via: "print", posted: true })));
     const outcomes = res.body.outcomes as Array<{ clientId: string; sent: boolean; reason: string }>;
     expect(outcomes.find((o) => o.clientId === inWindow)).toMatchObject({ sent: false });
     expect(outcomes.find((o) => o.clientId === inWindow)!.reason).toMatch(/cancelaci/);
@@ -228,7 +230,7 @@ describe("a report after the response window closes the round and the next one i
     await signAgreement(h, client, { signedDaysAgo: 60 });
     await addDocuments(h, client);
     await assign(h, client, marta.userId);
-    await importReportForUser(h.service, client, sampleReport(40));
+    await importReportForUser(h.service, client, sampleReport(44));
     const { data: items } = await h.service.from("report_items").select("id, category, fingerprint, data").eq("user_id", client);
     const rows = (items ?? []) as Array<{ id: string; category: "personal_info" | "tradeline" | "inquiry"; fingerprint: string; data: { accountType?: string } }>;
     for (const item of rows) {
@@ -241,14 +243,14 @@ describe("a report after the response window closes the round and the next one i
         attested: attest,
         attestation_text: attest ? "I believe this item is inaccurate." : null,
         attestation_version: attest ? "v1" : null,
-        attested_at: attest ? new Date(Date.now() - 39 * DAY).toISOString() : null,
+        attested_at: attest ? new Date(Date.now() - 43 * DAY).toISOString() : null,
         reason_code: attest ? reasonsFor(item.category)[0]!.code : null,
       });
     }
-    const mailedAt = new Date(Date.now() - 38 * DAY);
-    // Round 1 went out 38 days ago (the report then was 2 days old).
+    const mailedAt = new Date(Date.now() - 42 * DAY);
+    // Round 1 went out 42 days ago (the report then was 2 days old).
     const sent = await sendRound(h.service, { userId: client, roundNumber: 1, sender: { kind: "staff", userId: marta.userId, name: "marta" }, requireAgreement: true, via: "print", now: mailedAt }).catch((e) => e);
-    // The monitoring check reads today's clock: a report 40 days old is still current (45-day rule).
+    // The monitoring check reads today's clock: a report 44 days old is still current (45-day rule).
     expect(sent).toMatchObject({ ok: true, roundNumber: 1 });
 
     // Today's report no longer lists Equifax's old address.
@@ -295,7 +297,7 @@ describe("the other staff routes sign records with the member, never with the br
 
     const mail = await import("@/app/api/staff/mail/route");
     const book = await json(await mail.GET(req("/api/staff/mail")));
-    expect(book.body.mode).toBe("simulated");
+    expect(book.body.mode).toBe("blocked");
     const midland = (book.body.furnishers as Array<{ name: string; history: unknown[]; verifiedOn: string | null }>).find((f) => f.name === "Midland Credit Management")!;
     expect(midland.verifiedOn).toBeTruthy();
     expect(midland.history.length).toBeGreaterThanOrEqual(2);

@@ -110,15 +110,15 @@ describe("learning loop: what happened to each dispute", () => {
     expect(result("a", 1, gone.fingerprint)).toMatchObject({ result: "deleted", daysToResult: 35 });
   });
 
-  it("verified or updated: disputed again by the next round, unchanged or changed", () => {
-    expect(result("a", 1, same.fingerprint)).toMatchObject({ result: "verified", daysToResult: 35 });
+  it("another letter alone cannot establish verification", () => {
+    expect(result("a", 1, same.fingerprint)).toMatchObject({ result: "no_answer", daysToResult: null });
     expect(result("a", 1, changed.fingerprint)).toMatchObject({ result: "updated" });
   });
 
-  it("from the newest report when no later round says: still there after the window is verified; gone is deleted", () => {
-    expect(result("a", 1, quiet.fingerprint)).toMatchObject({ result: "verified", daysToResult: 99 });
+  it("from the newest report when no later round says: still there after the window remains unanswered; gone is deleted", () => {
+    expect(result("a", 1, quiet.fingerprint)).toMatchObject({ result: "no_answer", daysToResult: null });
     expect(result("a", 2, changedLater.fingerprint)).toMatchObject({ result: "deleted", daysToResult: 40 });
-    expect(result("a", 2, same.fingerprint)).toMatchObject({ result: "verified" });
+    expect(result("a", 2, same.fingerprint)).toMatchObject({ result: "no_answer" });
   });
 
   it("a bureau letter read by intake gives the answer a report cannot show", () => {
@@ -142,8 +142,8 @@ describe("learning loop: the table", () => {
   it("counts per row, with the results on record and the median days", () => {
     const rows = outcomeTable(attempts, "bureau", 1);
     const equifax = rows.find((r) => r.key === "equifax")!;
-    expect(equifax).toMatchObject({ sent: 6, deleted: 2, updated: 1, verified: 3, otherAnswer: 0, noAnswer: 0, waiting: 0, recorded: 6, enough: true });
-    expect(equifax.medianDays).toBe(37.5);
+    expect(equifax).toMatchObject({ sent: 6, deleted: 2, updated: 1, verified: 0, otherAnswer: 0, noAnswer: 3, waiting: 0, recorded: 3, enough: true });
+    expect(equifax.medianDays).toBe(35);
     const experian = rows.find((r) => r.key === "experian")!;
     expect(experian).toMatchObject({ sent: 3, otherAnswer: 1, noAnswer: 1, waiting: 1, recorded: 1 });
   });

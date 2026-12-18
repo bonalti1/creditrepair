@@ -168,14 +168,14 @@ const STAGES_ES: Record<Stage, StageInfo> = {
   waiting_on_bureaus: {
     label: "Esperando a los burós",
     short: "Con los burós",
-    description: `Las cartas van en camino. Los burós tienen ${RESPONSE_WINDOW_DAYS} días para responder y el sistema vuelve a importar el reporte solo.`,
+    description: `El equipo revisa la confirmación del envío y la fecha estimada del próximo reporte.`,
     actor: "system",
   },
   results_in: {
-    label: "Llegaron respuestas",
-    short: "Respuestas",
-    description: "Llegó el reporte nuevo. El sistema lo compara con el anterior y prepara la siguiente ronda.",
-    actor: "system",
+    label: "Reporte nuevo",
+    short: "Revisión",
+    description: "El equipo revisa el reporte nuevo y confirma las respuestas de los burós antes de decidir el siguiente paso.",
+    actor: "staff",
   },
   next_round_ready: {
     label: "Siguiente ronda lista",
@@ -260,14 +260,14 @@ const STAGES_EN: Record<Stage, StageInfo> = {
   waiting_on_bureaus: {
     label: "Waiting on the bureaus",
     short: "With bureaus",
-    description: `The letters are on their way. The bureaus have ${RESPONSE_WINDOW_DAYS} days to answer, and the system pulls the report again on its own.`,
+    description: `Check mailing confirmation and the estimated report review date.`,
     actor: "system",
   },
   results_in: {
-    label: "Answers are in",
-    short: "Answers",
-    description: "The new report is in. The system compares it with the last one and prepares the next round.",
-    actor: "system",
+    label: "New report received",
+    short: "Review",
+    description: "Review the new report and confirm any bureau replies before deciding the next step.",
+    actor: "staff",
   },
   next_round_ready: {
     label: "Next round ready",
@@ -503,7 +503,7 @@ function baseStage(client: StaffClient, now: Date): Stage {
   if (!client.report) return "report_pending";
 
   const latest = latestRound(client);
-  if (latest?.status === "mailed") return "waiting_on_bureaus";
+  if (client.awaitingMailConfirmation || latest?.status === "mailed") return "waiting_on_bureaus";
   if (latest?.status === "responded") return "results_in";
   if (latest && lastMailedRound(client)) {
     // A later round after one that was mailed: ready to go, or still being prepared.
@@ -693,10 +693,7 @@ function responseOverdue(client: StaffClient, now: Date): StaffRound | null {
   // expects a new report. The window itself runs from receipt (mail/tracking.ts: responseWindowStart).
   const repull = roundRepullAt(latest);
   if (!repull || now.getTime() <= repull.getTime()) return null;
-  // A report pulled once the window closed would already show the answers.
-  const start = responseWindowStart(latest) ?? latest.mailedAt;
-  const windowEnd = addDays(start, RESPONSE_WINDOW_DAYS);
-  if (client.report && new Date(client.report.pulledAt).getTime() >= windowEnd.getTime()) return null;
+  if (client.report && Date.parse(client.report.pulledAt) >= repull.getTime()) return null;
   return latest;
 }
 
@@ -1112,6 +1109,7 @@ export function nextBillingStep(client: StaffClient, now: Date, locale: StaffLoc
 }
 
 function nextWorkStep(client: StaffClient, now: Date, locale: StaffLocale): AutomaticStep | null {
+  if (client.awaitingMailConfirmation) return null;
   const stage = clientStage(client, now);
   // Credalti DIY: preparing the next round is the client's (with Alti), not the team's.
   if (isDiy(client) && (stage === "with_client" || stage === "results_in" || stage === "ready_to_send")) return null;
@@ -1133,17 +1131,8 @@ function nextWorkStep(client: StaffClient, now: Date, locale: StaffLocale): Auto
     return { text: es ? `Re-importar el reporte ${when}` : `Pull the report again ${when}`, at: due.toISOString() };
   }
 
-  if (stage === "results_in") {
-    const mailed = lastMailedRound(client);
-    if (!mailed?.mailedAt) return null;
-    const cycleEnd = roundRepullAt(mailed) ?? addDays(mailed.mailedAt, RESPONSE_WINDOW_DAYS);
-    const due = cycleEnd.getTime() > now.getTime() ? cycleEnd : now;
-    const when = onDay(due, now, locale);
-    return {
-      text: es ? `Preparar las cartas de la ronda ${mailed.number + 1} ${when}` : `Prepare the round ${mailed.number + 1} letters ${when}`,
-      at: due.toISOString(),
-    };
-  }
+  // A report shows changes. Staff must check any reply before escalating.
+  if (stage === "results_in") return null;
 
   if (stage === "ready_to_send" && latestRound(client)?.status !== "ready") {
     // The review just finished and the letters are still being written.
@@ -1202,9 +1191,10 @@ export function nextStep(client: StaffClient, now: Date, locale: StaffLocale = s
     case "with_client":
       return person("client", L("Imprimir y enviar sus cartas (DIY); el equipo responde sus preguntas", "Print and mail their letters (DIY); the team answers their questions"));
     case "waiting_on_bureaus":
+      if (client.awaitingMailConfirmation) return person("system", L("Esperar la confirmación del envío postal", "Await confirmation of mailing"));
       return person("client", L("Revisar su monitoreo: falta el reporte nuevo", "Check their monitoring: the new report is missing"));
     case "results_in":
-      return person("staff", L("Revisar el caso", "Review the case"));
+      return person("staff", L("Revisar el reporte y confirmar las respuestas antes de otra carta", "Check the report and confirm any replies before sending another letter"));
     case "paused":
       if (pausedForPayment(client)) return person("client", L("Actualizar su método de pago", "Update their payment method"));
       return person("staff", L("Nada marcado como inexacto: nada que enviar", "Nothing marked inaccurate: nothing to send"));
@@ -1235,6 +1225,7 @@ export function sendBlockReason(client: StaffClient, now: Date, context: StaffCo
     if (gate.code === "cancelled") return L("El cliente canceló su acuerdo. Sus cartas no se envían.", "The client cancelled their agreement. Their letters don't go out.");
     return gate.reason[locale];
   }
+  if (client.awaitingMailConfirmation) return L("En espera de confirmación postal.", "Awaiting mailing confirmation.");
   const stale = openExceptions(client, now).find((e) => e.kind === "report_stale");
   if (stale) {
     return L(

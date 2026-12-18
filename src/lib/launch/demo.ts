@@ -68,6 +68,8 @@ export function demoLaunchFacts(now: Date, ticks: Record<string, Tick> = {}): La
   const env: EnvFacts = {
     set: Object.fromEntries(names.map((n) => [n, SAMPLE_SET.has(n)])),
     lobMode: "test",
+    lobLiveConfigured: false,
+    publicAddressesValid: true,
     gateway: null,
     gatewayComplete: false,
     gatewayMode: null,
@@ -80,7 +82,8 @@ export function demoLaunchFacts(now: Date, ticks: Record<string, Tick> = {}): La
     lettersAllowUnapproved: false,
     templatesListed: SAMPLE_TEMPLATES,
     tiktokAudited: false,
-    monitoringProvider: "demo",
+    reportMode: "unavailable",
+    reportAdapters: { identityiq: false, smartcredit: false },
     diyAgreementApproved: false,
   };
   const at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * MIN).toISOString();

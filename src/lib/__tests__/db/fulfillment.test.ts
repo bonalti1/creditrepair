@@ -274,7 +274,9 @@ describe("importing from Credit Repair Cloud", () => {
       (await h.service.from("crc_import_rows").select("*")).data,
       (await h.service.from("leads").select("*")).data,
     ]);
-    expect(everything).not.toMatch(/123-45|987-65|1979|1982/);
+    // A random UUID can contain "123-45" or "1979" by coincidence.
+    const imported = everything.replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, "");
+    expect(imported).not.toMatch(/123-45|987-65|1979|1982/);
     const prospect = (await h.service.from("prospects").select("*").eq("source", "crc_import")).data!;
     expect(prospect).toHaveLength(1);
     expect(prospect[0]).toMatchObject({ first_name: "Gloria", state: "TX", locale: "es", salesperson: "carmen", converted_user_id: null });

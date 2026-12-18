@@ -71,7 +71,7 @@ export function systemHealth(facts: LaunchFacts, report: LaunchReport, errors: R
     database: set("NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"),
     phone_login: set("NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY"),
     anthropic: set("ANTHROPIC_API_KEY"),
-    lob: set("LOB_API_KEY"),
+    lob: env.lobLiveConfigured,
     whatsapp: set("WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"),
     email: set("EMAIL_API_KEY", "EMAIL_FROM", "UNSUBSCRIBE_SECRET"),
     payments: env.gateway !== null && env.gatewayComplete,

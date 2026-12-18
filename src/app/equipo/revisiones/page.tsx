@@ -35,6 +35,7 @@ export default function ReviewsPage() {
   const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState<Filter>("needs");
   const [selected, setSelected] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
   const [recording, setRecording] = useState(false);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const mayReview = ready && can("reviews.video");
@@ -43,6 +44,16 @@ export default function ReviewsPage() {
     try {
       const q = await fetchQueue();
       setQueue(q);
+      // Resolve only within this reviewer’s authorized queue. A lead URL contains no report data.
+      const lead = new URLSearchParams(window.location.search).get("lead");
+      if (lead) {
+        const match = q.items.find((item) => item.leadId === lead);
+        if (match) {
+          setSelected(match.id);
+          setFilter("all");
+          window.history.replaceState(null, "", `/equipo/revisiones?revision=${encodeURIComponent(match.id)}`);
+        }
+      }
       setFailed(false);
     } catch {
       setFailed(true);
@@ -61,11 +72,12 @@ export default function ReviewsPage() {
   }, [load]);
 
   const items = useMemo(() => queue?.items ?? [], [queue]);
-  const shown = useMemo(() => {
-    if (filter === "needs") return items.filter((i) => reviewNeedsYou(i) || i.status === "reading" || i.status === "receiving" || i.status === "failed");
-    if (filter === "sent") return items.filter((i) => i.videos.some((v) => v.sentAt && !v.deleted));
-    return items;
-  }, [items, filter]);
+  const needs = items.filter((item) => reviewNeedsYou(item) || item.status === "reading" || item.status === "receiving" || item.status === "failed");
+  const sent = items.filter((item) => item.videos.some((video) => video.sentAt && !video.deleted));
+  const query = search.trim().toLowerCase();
+  const shown = (filter === "needs" ? needs : filter === "sent" ? sent : items).filter((item) =>
+    !query || [item.firstName, item.state, item.locale, item.funnel?.campaign].some((field) => field?.toLowerCase().includes(query))
+  );
   const review = items.find((i) => i.id === selected) ?? null;
 
   const open = (id: string | null) => {
@@ -78,8 +90,8 @@ export default function ReviewsPage() {
   if (!can("reviews.video")) return <NoAccess title={t("Revisiones de reportes", "Report reviews")} reason={deniedReason("reviews.video", locale)} />;
 
   const counts: Record<Filter, number> = {
-    needs: items.filter(reviewNeedsYou).length,
-    sent: items.filter((i) => i.videos.some((v) => v.sentAt && !v.deleted)).length,
+    needs: needs.length,
+    sent: sent.length,
     all: items.length,
   };
   const label: Record<Filter, string> = { needs: t("Te necesitan", "Needs you"), sent: t("Video enviado", "Video sent"), all: t("Todas", "All") };
@@ -136,8 +148,19 @@ export default function ReviewsPage() {
 
       <div className="mt-4 grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
         <section className={`${review ? "hidden md:block" : ""} min-w-0`} aria-label={t("Lista de revisiones", "Review list")}>
+          <label className="mb-2 flex h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3">
+            <Icon name="search" size={17} className="text-slate-400" />
+            <span className="sr-only">{t("Buscar revisiones", "Search reviews")}</span>
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Nombre, estado, idioma o campaña", "Name, state, language or campaign")} className="h-full min-w-0 flex-1 bg-transparent text-base" />
+          </label>
           <ul className="card overflow-hidden" data-testid="review-list">
-            {shown.length === 0 ? (
+            {!queue ? (
+              <li className="px-4 py-5 text-sm text-slate-600" role="status">
+                {failed ? <button type="button" onClick={() => void load()} className="font-semibold text-blue-700 underline">{t("Reintentar", "Retry")}</button> : t("Cargando reportes…", "Loading reports…")}
+              </li>
+            ) : shown.length === 0 && query ? (
+              <li className="px-4 py-5 text-sm text-slate-600">{t("No hay coincidencias.", "No matching reports.")}</li>
+            ) : shown.length === 0 ? (
               <li>
                 <EmptyState pose={items.length === 0 ? "phone" : "thumbsUp"} title={items.length === 0 ? t("Todavía no hay reportes", "No reports yet") : t("Nada te espera aquí", "Nothing waits for you here")}>
                   {items.length === 0 ? t("Aparecen en cuanto alguien sube su reporte en /live.", "They show up as soon as someone uploads their report on /live.") : null}

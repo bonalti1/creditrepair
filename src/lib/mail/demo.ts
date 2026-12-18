@@ -114,7 +114,13 @@ function lettersFor(clientId: string, number: number, report: NormalizedReport, 
     return answer?.status === "inaccurate" ? [{ fingerprint: item.fingerprint, reason: answer.reason, attested: true, attestedAt: answer.confirmedAt }] : [];
   });
   const byFp = new Map(report.items.map((i) => [i.fingerprint, i]));
-  return buildAttackPlan({ roundNumber: number, items: report.items, flags, history }).letters.map((planned, index) => ({
+  // Rosario is a fictional case with a recorded verification and client-authorized
+  // direct requests, including a new collector notice received the day before.
+  const evidence = new Map(flags.map((f) => [f.fingerprint, {
+    verified: true, directDisputeAuthorized: true,
+    collectorNotice: { receivedAt: new Date(Date.parse(report.pulledAt) - DAY_MS).toISOString(), requestedAt: report.pulledAt },
+  }]));
+  return buildAttackPlan({ roundNumber: number, items: report.items, flags, history, evidence }).letters.map((planned, index) => ({
     id: `${clientId}-r${number}-c${index + 1}`,
     recipient: planned.target,
     templateKey: planned.templateKey,

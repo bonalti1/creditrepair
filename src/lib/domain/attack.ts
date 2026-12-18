@@ -1,4 +1,4 @@
-import { ALL_BUREAU_KEYS, PRIMARY_BUREAUS, SECONDARY_BUREAUS } from "./bureaus";
+import { ALL_BUREAU_KEYS, PRIMARY_BUREAUS } from "./bureaus";
 import type {
   AttackPlan,
   Bureau,
@@ -14,28 +14,33 @@ import type {
 // src/lib/rounds/timing.ts (nextRoundDue).
 //   Attack 1: personal-info cleanup letters to all 3 bureaus.
 //   Attack 2+: separate letters per category (accounts / inquiries / public records)
-//              per bureau, plus secondary-bureau scope.
-//   Escalation per item: FCRA §611 dispute → method of verification → furnisher-direct.
+//              per bureau. File disclosures need a separate client request.
+//   Follow-ups need evidence per item. A mailed letter alone cannot establish a response.
 //
 // Legally load-bearing invariant: only items the CLIENT flagged AND attested as
 // "inaccurate, unverifiable, or outdated" may appear in any letter, whoever
 // prepares and mails it. The plan builder enforces it here and the approval
 // route enforces it again server-side.
 
-const NEXT_STAGE: Record<EscalationStage, EscalationStage> = {
-  dispute: "mov",
-  mov: "furnisher_direct",
-  furnisher_direct: "furnisher_direct", // terminal — repeat furnisher-direct
-};
-
 export interface ItemHistory {
-  /** Highest escalation stage already mailed for this fingerprint, if any. */
   [fingerprint: string]: EscalationStage | undefined;
 }
 
-export function nextStageFor(fingerprint: string, history: ItemHistory): EscalationStage {
-  const prior = history[fingerprint];
-  return prior ? NEXT_STAGE[prior] : "dispute";
+/** Facts available for this item only. The automatic workflow never authorizes a
+ * direct dispute or a collector request by counting prior rounds. */
+export interface FollowUpEvidence {
+  verified?: boolean;
+  directDisputeAuthorized?: boolean;
+  collectorNotice?: { receivedAt: string; requestedAt: string };
+}
+
+export function nextStageFor(fingerprint: string, history: ItemHistory, evidence?: FollowUpEvidence): EscalationStage | null {
+  switch (history[fingerprint]) {
+    case undefined: return "dispute";
+    case "dispute": return evidence?.verified ? "mov" : null;
+    case "mov": return evidence?.directDisputeAuthorized ? "furnisher_direct" : null;
+    case "furnisher_direct": return null;
+  }
 }
 
 const CATEGORY_TEMPLATES: Record<ItemCategory, Record<EscalationStage, string>> = {
@@ -66,6 +71,7 @@ export function buildAttackPlan(params: {
   items: ReportItem[];
   flags: ItemFlag[];
   history: ItemHistory;
+  evidence?: ReadonlyMap<string, FollowUpEvidence>;
 }): AttackPlan {
   const { roundNumber, items, flags, history } = params;
   const letters: PlannedLetter[] = [];
@@ -101,18 +107,22 @@ export function buildAttackPlan(params: {
   for (const fp of attestedFps) {
     const item = itemByFp.get(fp);
     if (!item || item.category === "personal_info") continue;
-    const stage = nextStageFor(fp, history);
+    const evidence = params.evidence?.get(fp);
+    const stage = nextStageFor(fp, history, evidence);
+    if (!stage) continue;
 
     if (stage === "furnisher_direct") {
       // Furnisher-direct letters go to the data furnisher, not the bureau.
-      // Collections get an FDCPA §809(b) debt-validation letter instead of the
-      // generic §623 dispute — stronger tool against collectors (CRC-library
-      // parity, selected automatically instead of making the user choose).
-      // Items with no known furnisher (e.g. inquiries) stay at MOV with the bureau.
+      // Never repeat a verification request as a fallback for an unknown furnisher.
       if (item.furnisher) {
         const data = item.data as { accountType?: string; status?: string };
         const isCollection =
           /collection/i.test(data.accountType ?? "") || /collection/i.test(data.status ?? "");
+        if (isCollection) {
+          const notice = evidence?.collectorNotice;
+          const days = notice ? (Date.parse(notice.requestedAt) - Date.parse(notice.receivedAt)) / 86_400_000 : NaN;
+          if (!(days >= 0 && days < 30)) continue;
+        }
         const templateKey = isCollection ? "debt_validation" : "furnisher_direct";
         const key = `${item.furnisher.name}|${templateKey}`;
         const existing = furnisherLetters.get(key);
@@ -130,15 +140,13 @@ export function buildAttackPlan(params: {
             templateKey,
             itemFingerprints: [fp],
           });
-        continue;
       }
+      continue;
     }
-
-    const effectiveStage = stage === "furnisher_direct" ? "mov" : stage;
-    const groupKey = `${item.bureau}|${item.category}|${effectiveStage}`;
+    const groupKey = `${item.bureau}|${item.category}|${stage}`;
     const group = groups.get(groupKey);
     if (group) group.fps.push(fp);
-    else groups.set(groupKey, { bureau: item.bureau, category: item.category, stage: effectiveStage, fps: [fp] });
+    else groups.set(groupKey, { bureau: item.bureau, category: item.category, stage, fps: [fp] });
   }
 
   for (const g of groups.values()) {
@@ -151,20 +159,6 @@ export function buildAttackPlan(params: {
     });
   }
   letters.push(...furnisherLetters.values());
-
-  // Secondary-bureau scope (round 2 only): file-disclosure + dispute/suppression
-  // letters to the secondary bureaus, mirroring the Dispute Beast differentiation.
-  if (roundNumber === 2 && attestedFps.size > 0) {
-    for (const target of SECONDARY_BUREAUS) {
-      letters.push({
-        target,
-        category: "tradeline",
-        stage: "dispute",
-        templateKey: "secondary_bureau_request",
-        itemFingerprints: [],
-      });
-    }
-  }
 
   return { roundNumber, letters };
 }

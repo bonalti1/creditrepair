@@ -358,7 +358,9 @@ describe("the flags route validates the reason against the catalogue", () => {
     // The mailing path (the approval and the staff send) reads the code from item_flags and hands it to the letters.
     expect(readFileSync("src/lib/rounds/plan.ts", "utf8")).toContain("f.reason_code");
     const send = readFileSync("src/lib/rounds/send.ts", "utf8");
-    expect(send).toContain("attestedFlagsFromRows(flagRows, itemIdToFp)");
+    expect(send).toContain("planNextRound({ itemRows, flagRows,");
+    expect(send).toMatch(/const \{ plan, items, itemReasons, [^}]+\} = next/);
+    expect(readFileSync("src/lib/rounds/plan.ts", "utf8")).toContain("attestedFlagsFromRows(currentFlags, itemIdToFp)");
     expect(send).toMatch(/enclosures,\s+itemReasons,/);
   });
 

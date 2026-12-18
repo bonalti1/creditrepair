@@ -143,7 +143,8 @@ describe("the registry: scheduled jobs and migrations", () => {
     for (const [migration, sentinel] of Object.entries(MIGRATION_SENTINELS)) {
       if (!sentinel) continue;
       const sql = readFileSync(`supabase/migrations/${migration}.sql`, "utf8");
-      if (sentinel.column) expect(sql, migration).toMatch(new RegExp(`add column (if not exists )?${sentinel.column}\\b`));
+      if ("rpc" in sentinel) expect(sql, migration).toMatch(new RegExp(`create (or replace )?function public\\.${sentinel.rpc}\\b`));
+      else if (sentinel.column) expect(sql, migration).toMatch(new RegExp(`add column (if not exists )?${sentinel.column}\\b`));
       else expect(sql, migration).toMatch(new RegExp(`create table (if not exists )?public\\.${sentinel.table}\\b`));
     }
   });
@@ -191,6 +192,8 @@ function perfectFacts(): LaunchFacts {
   const env: EnvFacts = {
     set: Object.fromEntries([...covered].map((n) => [n, n !== "LETTERS_ALLOW_UNAPPROVED"])),
     lobMode: "live",
+    lobLiveConfigured: true,
+    publicAddressesValid: true,
     gateway: "authorize_net",
     gatewayComplete: true,
     gatewayMode: "live",
@@ -203,7 +206,8 @@ function perfectFacts(): LaunchFacts {
     lettersAllowUnapproved: false,
     templatesListed: [...WHATSAPP_TEMPLATE_NAMES],
     tiktokAudited: true,
-    monitoringProvider: "identityiq",
+    reportMode: "live",
+    reportAdapters: { identityiq: true, smartcredit: true },
     diyAgreementApproved: true,
   };
   const at = new Date(NOW.getTime() - 5 * 60_000).toISOString();
@@ -263,6 +267,13 @@ describe("the status logic", () => {
       ["texas_only", (f) => (f.db = { ...DB_OK, texasOpen: false })],
       ["phone_login", (f) => (f.probes = { phone_login: { checkedAt: NOW.toISOString(), ok: false, code: "off", httpStatus: 200, byName: "x" } })],
       ["lob_live", (f) => (f.env.lobMode = "test")],
+      ["lob_live", (f) => (f.env.lobLiveConfigured = false)],
+      ["report_refresh", (f) => (f.env.reportMode = "unavailable")],
+      ["app_url", (f) => (f.env.publicAddressesValid = false)],
+      ["domain_health", (f) => delete f.ticks.domain_health],
+      ["backup_restore", (f) => delete f.ticks.backup_restore],
+      ["report_owner", (f) => delete f.ticks.report_owner],
+      ["pilot_approval", (f) => delete f.ticks.pilot_approval],
       ["payment_gateway", (f) => (f.env.gatewayMode = "sandbox")],
       ["db_migrations", (f) => (f.db = { ...DB_OK, missingMigrations: ["0040_ideas_launch"] })],
       ["db_admin", (f) => (f.db = { ...DB_OK, admins: 0 })],
@@ -277,6 +288,35 @@ describe("the status logic", () => {
       expect(report.items.find((i) => i.key === key)!.state, key).not.toBe("ready");
       expect(report.summary.live, key).toBe(false);
     }
+  });
+
+  it("manual reports need an assigned reviewer, and unimplemented adapters stay unavailable", () => {
+    const facts = perfectFacts();
+    const env = envFacts({
+      MONITORING_PROVIDER: "manual", MONITORING_API_KEY: "test", MONITORING_API_BASE_URL: "https://partner.test",
+      SMARTCREDIT_API_KEY: "test", SMARTCREDIT_API_BASE_URL: "https://partner.test",
+    }, launchEnvNames());
+    facts.env.reportMode = env.reportMode;
+    facts.env.reportAdapters = env.reportAdapters;
+    const report = launchReport(facts);
+    expect(report.items.find((item) => item.key === "report_refresh")).toMatchObject({ state: "ready", notes: [{ code: "manual_reporting" }] });
+    for (const key of ["identityiq_reports", "smartcredit_reports"]) {
+      expect(report.items.find((item) => item.key === key)).toMatchObject({ state: "missing", needed: "later" });
+    }
+    expect(report.summary.live).toBe(true);
+    delete facts.ticks.report_owner;
+    expect(launchReport(facts).summary.live).toBe(false);
+  });
+
+  it("requires public HTTPS origins, and both the live key and webhook for mail", () => {
+    for (const address of ["http://app.credalti.com", "https://localhost", "https://app.credalti.com/demo", "https://user@app.credalti.com"]) {
+      expect(envFacts({ NEXT_PUBLIC_APP_URL: address }).publicAddressesValid).toBe(false);
+    }
+    expect(envFacts({ NEXT_PUBLIC_APP_URL: "https://app.credalti.com/" }).publicAddressesValid).toBe(true);
+    expect(envFacts({ NEXT_PUBLIC_APP_URL: "https://app.credalti.com", NEXT_PUBLIC_SITE_URL: "bad" }).publicAddressesValid).toBe(false);
+    expect(envFacts({ LOB_API_KEY: "live_key" }).lobLiveConfigured).toBe(false);
+    expect(envFacts({ LOB_API_KEY: "test_key", LOB_WEBHOOK_SECRET: "secret" }).lobLiveConfigured).toBe(false);
+    expect(envFacts({ LOB_API_KEY: "live_key", LOB_WEBHOOK_SECRET: "secret" }).lobLiveConfigured).toBe(true);
   });
 
   it("a scheduled job: never ran, good, late, failing", () => {

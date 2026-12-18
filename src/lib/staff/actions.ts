@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { storeMessage } from "../chat/history";
 import { queueingWhatsApp } from "../autopilot/store";
-import { importReportForUser } from "../domain/importReport";
+import { coversPreviousSections, importReportForUser, ReportImportError } from "../domain/importReport";
 import { furnisherFromRow } from "../mail/server";
 import { roundMailPlan } from "../mail/sendPlan";
 import type { MailClass } from "../mail/types";
@@ -172,11 +172,26 @@ export async function importStaffReport(
   const at = now.toISOString();
   const plan = planImport(client, raw, at);
   if (plan.blocked) return fail(409, plan.blocked, "import_blocked");
+  if (read.key === "credalti_json" && plan.previous) {
+    // The reader validated the JSON above. An omitted section has no evidence of deletion.
+    const original = JSON.parse(input.source.replace(/^\uFEFF/, "").trim());
+    if (!coversPreviousSections(plan.previous, original)) {
+      return fail(409, "Faltan secciones del reporte anterior. Revisa el archivo original de cada buró.", "import_blocked");
+    }
+  }
   const merged = mergeReport(client, raw, { at, by: member.handle, readerKey: read.key });
 
   // The report as planImport dated it (a few hours ahead counts as now), with repeated personal
   // information already taken out (domain/personalInfo.ts): what is saved is what the preview showed.
-  const result = await importReportForUser(db, input.clientId, plan.raw);
+  let result;
+  try {
+    result = await importReportForUser(db, input.clientId, plan.raw);
+  } catch (error) {
+    if (error instanceof ReportImportError) {
+      return fail(409, "Revisa la fuente, la fecha y las secciones de cada buró. Se necesita un reporte real, completo y más reciente.", "import_blocked");
+    }
+    throw error;
+  }
   const summary = {
     itemCount: plan.report.items.length,
     removed: plan.diff?.deleted.length ?? 0,

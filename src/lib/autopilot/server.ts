@@ -303,7 +303,7 @@ export async function runAutopilot(db: SupabaseClient, now: Date = new Date(), d
     }
     if (result.ok) {
       summary.roundsSent.push({ userId: client.id, roundNumber: round.number, letters: result.letters.length });
-      await db.from("events").insert({ user_id: client.id, kind: "round_sent_automatically", payload: { roundNumber: round.number, planKey, readyAt: round.readyAt } });
+      await db.from("events").insert({ user_id: client.id, kind: result.awaitingMail ? "round_submitted_automatically" : "round_sent_automatically", payload: { roundNumber: round.number, planKey, readyAt: round.readyAt } });
     } else {
       summary.roundsRefused.push({ userId: client.id, roundNumber: round.number, reason: result.error });
     }
