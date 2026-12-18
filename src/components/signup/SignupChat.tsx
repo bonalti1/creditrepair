@@ -299,7 +299,11 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     if (invite?.partner) save("bonalti.partner", invite.partner);
     // The ad that brought them, if a tagged link did (src/lib/ads/capture.ts): marketing tags only.
     const attribution = readAttribution() ?? sanitizeAttribution(attributionFromSearch(window.location.search));
-    fetch("/api/signup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "start", locale, ...(attribution ? { attribution } : {}) }) })
+    fetch("/api/signup", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ action: "start", locale, ...(attribution ? { attribution } : {}) }),
+    })
       .then((r) => (r.ok ? (r.json() as Promise<{ caseRef?: string; token?: string | null }>) : null))
       .catch(() => null)
       .then((body) => {
@@ -366,7 +370,15 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     [progress, locale, live, diy],
   );
 
-  if (!progress) return null;
+  if (!progress) return (
+    <main className="mx-auto flex min-h-[60dvh] max-w-md flex-col items-center justify-center gap-5 px-6" aria-busy="true">
+      <Logo size={30} />
+      <p role="status" className="text-center text-[16px] font-medium text-slate-700">
+        {locale === "es" ? "Preparando tu revisión…" : "Getting your review ready…"}
+      </p>
+      <progress className="h-1.5 w-36 accent-blue-700" aria-label={locale === "es" ? "Cargando" : "Loading"} />
+    </main>
+  );
   const a = progress.answers;
   const supportMode = !live ? "demo" : progress.token ? "live" : "offline";
   const reference = supportMode === "demo" ? c.sampleRef(progress.caseRef) : supportMode === "offline" ? c.localRef(progress.caseRef) : c.alti.caseRef(progress.caseRef);
@@ -377,6 +389,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     try {
       const res = await fetch("/api/signup", {
         method: "POST", headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
         body: JSON.stringify({ action: "start", locale, attribution: readAttribution() }),
       });
       const started = res.ok ? await res.json() as { caseRef?: string; token?: string; live?: boolean } : null;
