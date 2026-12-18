@@ -5,7 +5,8 @@ import { currentOptOut } from "../autopilot/optout";
 import { storeMessage } from "../chat/history";
 import { sendWhatsAppTemplate, sendWhatsAppText } from "../integrations/whatsapp";
 import { chooseSalesperson } from "../highlevel/match";
-import { checkStaffReply, MAX_REPLY_CHARS, type ReplyProblem } from "../staff/conversation";
+import { checkLeadReply } from "./followUp";
+import { MAX_REPLY_CHARS, type ReplyProblem } from "../staff/conversation";
 import type { StaffMember } from "../staff/access";
 import type { StaffLocale } from "../staff/i18n/locale";
 import { loadTeam } from "../staff/server";
@@ -62,6 +63,15 @@ async function rows(query: PromiseLike<{ data: unknown; error: { message: string
   return (data as Row[] | null) ?? [];
 }
 
+function prospectPermission(prospect?: Row | null): string | null {
+  const wording = str(prospect?.consent_text);
+  if (!wording || !/\bwhats\s*app\b/i.test(wording)) return null;
+  // Generic permission to call/email and a bare mention of WhatsApp do not authorize follow-up.
+  if (!/\b(?:i (?:agree|consent|authorize)|acepto|autorizo|doy mi consentimiento)\b/i.test(wording)) return null;
+  if (/\b(?:do not|don't|never|no|nunca)\b[^.!?]*\bwhats\s*app\b/i.test(wording)) return null;
+  return iso(prospect?.consent_at);
+}
+
 export function leadFromRow(
   row: Row,
   extra: { optedOutAt?: string | null; prospect?: Row | null; partner?: Row | null; signup?: Row | null; handoff?: Lead["handoff"]; live?: Row | null } = {},
@@ -112,6 +122,7 @@ export function leadFromRow(
         : null,
     createdAt: iso(row.created_at) ?? new Date(0).toISOString(),
     optedOutAt: extra.optedOutAt ?? null,
+    whatsappConsentAt: iso(extra.live?.consent_messages_at) ?? prospectPermission(extra.prospect),
     highlevelContactId: extra.prospect ? str(extra.prospect.highlevel_contact_id) : null,
     goal: extra.prospect ? str(extra.prospect.goal) : extra.live ? str(extra.live.goal) : null,
     state: extra.prospect ? str(extra.prospect.state) : extra.live ? str(extra.live.state) : null,
@@ -152,14 +163,14 @@ export async function loadLeads(reader: SupabaseClient, options: { id?: string }
   const caseRefs = leadRows.map((r) => str(r.signup_case_ref)).filter((v): v is string => Boolean(v));
   const [optOuts, prospects, partners, signups, handoffs, lives] = await Promise.all([
     rows(reader.from("message_opt_outs").select("phone_e164, kind, at").is("user_id", null).in("phone_e164", phones), "message_opt_outs"),
-    prospectIds.length ? rows(reader.from("prospects").select("id, goal, state, highlevel_contact_id").in("id", prospectIds), "prospects") : Promise.resolve([]),
+    prospectIds.length ? rows(reader.from("prospects").select("id, goal, state, highlevel_contact_id, consent_at, consent_text").in("id", prospectIds), "prospects") : Promise.resolve([]),
     partnerIds.length ? rows(reader.from("partners").select("id, name, referral_code").in("id", partnerIds), "partners") : Promise.resolve([]),
     caseRefs.length ? rows(reader.from("signup_cases").select("case_ref, step, wants_person").in("case_ref", caseRefs), "signup_cases") : Promise.resolve([]),
     rows(reader.from("lead_auto_messages").select("lead_id, reason, created_at").eq("kind", "handoff").in("lead_id", ids).order("created_at", { ascending: false }), "lead_auto_messages"),
     // The live funnel's facts (no credit data). A database before 0043 has no table: no funnel line.
     reader
       .from("live_leads")
-      .select("lead_id, tag, platform, keyword, campaign, goal, state, form_at, report_at, ready_at, video_sent_at, video_opened_at, video_watched_at, started_at")
+      .select("lead_id, tag, platform, keyword, campaign, goal, state, consent_messages_at, form_at, report_at, ready_at, video_sent_at, video_opened_at, video_watched_at, started_at")
       .in("lead_id", ids)
       .then((r) => ((r.error ? [] : r.data) as Row[] | null) ?? []),
   ]);
@@ -253,6 +264,8 @@ export type LeadActionResult =
 const WORDS: Record<StaffLocale, Record<string, string>> = {
   en: {
     notFound: "We couldn't find this lead.",
+    noConsent: "No WhatsApp permission is on file. Wait for the lead to write or complete the consent form.",
+    staleOwner: "The owner changed. Refresh before assigning this lead.",
     notYours: "This lead is another salesperson's. Ask an administrator to reassign it.",
     optedOut: "They asked us to stop writing (STOP). Nothing can be sent until they write START.",
     windowClosed: "More than 24 hours since their last message: WhatsApp only allows an approved template now.",
@@ -269,6 +282,8 @@ const WORDS: Record<StaffLocale, Record<string, string>> = {
   },
   es: {
     notFound: "No encontramos este prospecto.",
+    noConsent: "No consta autorización para WhatsApp. Espera a que escriba o complete el formulario de consentimiento.",
+    staleOwner: "Cambió el responsable. Actualiza antes de asignar este prospecto.",
     notYours: "Este prospecto es de otra persona de ventas. Pide a un administrador que lo reasigne.",
     optedOut: "Pidió que no le escribamos (BAJA). No se puede enviar nada hasta que escriba ALTA.",
     windowClosed: "Pasaron más de 24 horas desde su último mensaje: WhatsApp solo permite una plantilla aprobada.",
@@ -321,7 +336,7 @@ export async function replyToLead(
   if (!text) return { ok: false, status: 400, code: "empty", message: w.empty };
   if (input.lead.optedOutAt) return { ok: false, status: 409, code: "opted_out", message: w.optedOut };
   if (whatsappWindow(input.lead.lastInboundAt, input.now).state === "closed") return { ok: false, status: 409, code: "window_closed", message: w.windowClosed };
-  const problems = checkStaffReply(text, input.locale);
+  const problems = checkLeadReply(text, input.locale);
   if (problems.length > 0) return { ok: false, status: 422, code: "rules", message: problems.map((p) => p.why).join(" "), problems };
   let sent: { sent: boolean };
   try {
@@ -343,6 +358,7 @@ export async function sendLeadTemplate(
   const w = WORDS[input.locale];
   if (input.lead.optedOutAt) return { ok: false, status: 409, code: "opted_out", message: w.optedOut };
   if (whatsappWindow(input.lead.lastInboundAt, input.now).state === "open") return { ok: false, status: 409, code: "window_open", message: w.windowOpen };
+  if (!input.lead.whatsappConsentAt) return { ok: false, status: 409, code: "no_consent", message: w.noConsent };
   if (!input.approved) return { ok: false, status: 409, code: "not_approved", message: w.notApproved };
   if (isQuietHour(input.now, clientTimeZone(input.lead.state ?? null), DEFAULT_LEAD_AUTOPILOT)) return { ok: false, status: 409, code: "quiet_hours", message: w.quiet };
   const language = leadLanguage(input.lead);
@@ -389,8 +405,11 @@ export async function assignLead(
     const target = state.members.find((m) => m.handle === input.to && m.active && !m.pending);
     if (!target || (target.role !== "sales" && target.role !== "admin")) return { ok: false, status: 400, code: "not_sales", message: w.notSales };
   }
-  const { error } = await db.from("leads").update({ salesperson: input.to, assigned_at: input.to ? input.now.toISOString() : null }).eq("id", input.lead.id);
+  const update = db.from("leads").update({ salesperson: input.to, assigned_at: input.to ? input.now.toISOString() : null }).eq("id", input.lead.id);
+  // A teammate or the cron may have claimed it since our read.
+  const { data, error } = await (input.lead.salesperson ? update.eq("salesperson", input.lead.salesperson) : update.is("salesperson", null)).select("id").maybeSingle();
   if (error) throw new Error(`leads assign: ${error.message}`);
+  if (!data) return { ok: false, status: 409, code: "owner_changed", message: w.staleOwner };
   await db.from("team_audit").insert({ actor: input.member.userId, kind: "client_assigned", prospect_id: input.lead.prospectId, member_handle: input.to, detail: { lead: input.lead.id } });
   return { ok: true };
 }
@@ -418,8 +437,9 @@ export async function assignWaitingLeads(db: SupabaseClient, now: Date): Promise
     const lastSales = settings?.last_sales_assigned ? (handleOf.get(settings.last_sales_assigned as string) ?? null) : null;
     const choice = chooseSalesperson(state.members, { hint: null, partnerSalesperson: null, lastSales });
     if (!choice.handle) break;
-    const { error } = await db.from("leads").update({ salesperson: choice.handle, assigned_at: now.toISOString() }).eq("id", row.id).is("salesperson", null);
+    const { data: claimed, error } = await db.from("leads").update({ salesperson: choice.handle, assigned_at: now.toISOString() }).eq("id", row.id).is("salesperson", null).select("id").maybeSingle();
     if (error) continue;
+    if (!claimed) continue;
     assigned += 1;
     const userId = records.get(choice.handle)?.userId;
     if (choice.how === "round_robin" && userId) await db.from("team_settings").update({ last_sales_assigned: userId }).eq("id", true);

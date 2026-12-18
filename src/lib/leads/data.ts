@@ -1,5 +1,6 @@
 import { DEMO_SAVED_ANSWERS, type SavedAnswer } from "../staff/answers";
-import { checkStaffReply, type ReplyProblem } from "../staff/conversation";
+import { checkLeadReply } from "./followUp";
+import type { ReplyProblem } from "../staff/conversation";
 import { can, type Viewer } from "../staff/permissions";
 import type { StaffLocale } from "../staff/i18n/locale";
 import { isDemoMode } from "../supabase/config";
@@ -188,7 +189,7 @@ export function createDemoLeadData(viewer: Viewer | null, locale: StaffLocale): 
       const { lead } = g.entry;
       if (lead.optedOutAt) return { ok: false, message: w.optedOut };
       if (whatsappWindow(lead.lastInboundAt, now()).state === "closed") return { ok: false, message: w.windowClosed };
-      const problems = checkStaffReply(text, locale);
+      const problems = checkLeadReply(text, locale);
       if (problems.length > 0) return { ok: false, message: problems.map((p) => p.why).join(" "), problems };
       save((a) => {
         a.replies[id] = [...(a.replies[id] ?? []), { id: `r-${Date.now()}`, at: now().toISOString(), role: "assistant", source: "human", authorName: author(), text: text.trim() }];
@@ -200,6 +201,7 @@ export function createDemoLeadData(viewer: Viewer | null, locale: StaffLocale): 
       if ("ok" in g) return g;
       const { lead } = g.entry;
       if (lead.optedOutAt) return { ok: false, message: w.optedOut };
+      if (!lead.whatsappConsentAt) return { ok: false, message: locale === "es" ? "Falta autorización para WhatsApp." : "No WhatsApp permission is on file." };
       if (whatsappWindow(lead.lastInboundAt, now()).state === "open") return { ok: false, message: w.windowOpen };
       const text = renderLeadTemplate(LEAD_FOLLOWUP_TEMPLATE, leadLanguage(lead), [lead.name?.split(" ")[0] ?? "", author()]);
       save((a) => {

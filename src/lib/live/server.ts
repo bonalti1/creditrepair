@@ -490,11 +490,11 @@ export const SEND_DEPS: SendDeps = { sendText: sendWhatsAppText, sendTemplate: s
 
 export type SendOutcome =
   | { ok: true; link: string; message: string; email: string | null; channel: SendChannel; sent: boolean }
-  | { ok: false; status: 404 | 409 | 422; code: "not_found" | "opted_out" | "window_closed" | "sms_off" | "sms_no_consent" | "quiet_hours" | "no_email" | "words" };
+  | { ok: false; status: 404 | 409 | 422; code: "not_found" | "opted_out" | "no_consent" | "send_failed" | "window_closed" | "sms_off" | "sms_no_consent" | "quiet_hours" | "no_email" | "words" };
 
 /** What the channels can do for this lead now (the send panel shows it, the server decides again). */
 export interface SendOptions {
-  whatsapp: "text" | "template" | "window_closed" | "opted_out";
+  whatsapp: "text" | "template" | "window_closed" | "opted_out" | "no_consent";
   sms: "ready" | "off" | "no_consent" | "opted_out" | "quiet_hours";
   email: boolean;
 }
@@ -515,6 +515,11 @@ export async function sendVideo(
   const loaded = await loadSendContext(db, input.videoId, input.now, deps.env);
   if (!loaded) return { ok: false, status: 404, code: "not_found" };
   const { lead, live, options, locale } = loaded;
+  // Email and copy are manual handoffs. They require permission too.
+  if (input.channel !== "sms") {
+    if (options.whatsapp === "opted_out") return { ok: false, status: 409, code: "opted_out" };
+    if (options.whatsapp === "no_consent") return { ok: false, status: 409, code: "no_consent" };
+  }
   const token = newToken();
   const link = `${input.appUrl.replace(/\/+$/, "") || "https://credalti.com"}/v/${token}`;
   const teammate = member.name.split(" ")[0] || member.handle;
@@ -525,17 +530,16 @@ export async function sendVideo(
   let sent = false;
 
   if (input.channel === "whatsapp") {
-    if (options.whatsapp === "opted_out") return { ok: false, status: 409, code: "opted_out" };
     if (options.whatsapp === "window_closed") return { ok: false, status: 409, code: "window_closed" };
     await rotate(db, input.videoId, token, input.now);
     if (options.whatsapp === "text") {
       sent = (await deps.sendText(phone.slice(1), message, "whatsapp:live-video")).sent;
-      await storeMessage(db, { phoneE164: phone, channel: "whatsapp", role: "assistant", source: "human", text: message, authorName: teammate });
+      if (sent) await storeMessage(db, { phoneE164: phone, channel: "whatsapp", role: "assistant", source: "human", text: message, authorName: teammate });
     } else {
       const params = [firstName ?? "", teammate, link] as const;
       const rendered = renderVideoTemplate(locale, params);
       sent = (await deps.sendTemplate(phone.slice(1), { name: VIDEO_TEMPLATE.name, locale, params, rendered }, "whatsapp:live-video-template")).sent;
-      await storeMessage(db, { phoneE164: phone, channel: "whatsapp", role: "assistant", source: "human", text: rendered, authorName: teammate });
+      if (sent) await storeMessage(db, { phoneE164: phone, channel: "whatsapp", role: "assistant", source: "human", text: rendered, authorName: teammate });
     }
   } else if (input.channel === "sms") {
     if (options.sms === "off") return { ok: false, status: 409, code: "sms_off" };
@@ -552,6 +556,13 @@ export async function sendVideo(
     await rotate(db, input.videoId, token, input.now);
   }
 
+  if (!sent) {
+    // A prepared mailto or clipboard message gives us no evidence it was sent.
+    if (input.channel === "copy" || input.channel === "email") {
+      return { ok: true, link, message, email: str(live.email), channel: input.channel, sent: false };
+    }
+    return { ok: false, status: 409, code: "send_failed" };
+  }
   const at = input.now.toISOString();
   const { data: video } = await db.from("live_videos").select("sent_via").eq("id", input.videoId).maybeSingle();
   const via = new Set(((video as Row | null)?.sent_via as string[] | null) ?? []);
@@ -583,7 +594,9 @@ export async function sendOptions(db: SupabaseClient, lead: Row, live: Row, now:
   const channels = availabilityFromEnv(env);
   const whatsapp: SendOptions["whatsapp"] = waOut
     ? "opted_out"
-    : insideWhatsAppWindow(iso(lead.last_inbound_at), now)
+    : !live.consent_messages_at
+      ? "no_consent"
+      : insideWhatsAppWindow(iso(lead.last_inbound_at), now)
       ? "text"
       : templateApproved(VIDEO_TEMPLATE.name, channels)
         ? "template"
@@ -597,7 +610,7 @@ export async function sendOptions(db: SupabaseClient, lead: Row, live: Row, now:
         : isQuietHour(now, clientTimeZone(str(live.state)), FUNNEL_QUIET)
           ? "quiet_hours"
           : "ready";
-  return { whatsapp, sms, email: Boolean(str(live.email)) };
+  return { whatsapp, sms, email: Boolean(str(live.email) && live.consent_messages_at && !waOut) };
 }
 
 // ── The video page (/v/[token]) ─────────────────────────────────────────

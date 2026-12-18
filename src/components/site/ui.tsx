@@ -1,8 +1,8 @@
 import Link from "next/link";
 import Icon from "@/components/Icon";
 import type { Locale } from "@/lib/i18n/dictionaries";
-import { primaryCta } from "@/lib/site/cta";
-import { siteCopy } from "@/lib/site/copy";
+import { primaryCta, CHAT_START } from "@/lib/site/cta";
+import { SITE_COPY, siteCopy } from "@/lib/site/copy";
 
 // Building blocks of the public website. Server components: no JavaScript
 // reaches the browser for any of them. Colours are the brand tokens only
@@ -44,17 +44,11 @@ export function Lead({ children, onNavy = false, className = "" }: { children: R
 const primaryClass =
   "pressable inline-flex h-14 items-center justify-center gap-2 rounded-full bg-amber-400 px-8 text-[17px] font-semibold text-blue-900 shadow-[0_8px_24px_-10px_rgba(239,181,55,0.7)] hover:bg-amber-500";
 
-/** The main action: WhatsApp with the team when configured, else the online start. */
+/** Every Start my review action leads to the same guided signup and human handoff. */
 export function PrimaryCta({ locale, className = "" }: { locale: Locale; className?: string }) {
-  const cta = primaryCta(locale);
-  return cta.external ? (
-    <a href={cta.href} className={`${primaryClass} ${className}`} rel="noopener" target="_blank">
-      <Icon name="chat" size={20} />
-      {cta.label}
-    </a>
-  ) : (
-    <Link href={cta.href} className={`${primaryClass} ${className}`}>
-      {cta.label}
+  return (
+    <Link href={CHAT_START} className={`${primaryClass} ${className}`} data-testid="cta-chat">
+      {SITE_COPY[locale].common.ctaOnline}
       <Icon name="chevron" size={18} strokeWidth={2.25} />
     </Link>
   );
@@ -90,18 +84,13 @@ export function CtaGroup({
           </Link>
         )}
       </div>
-      {cta.alternate && (
+      {cta.external && (
         <p className="mt-3 text-[15px]">
-          <Link href={cta.alternate.href} className={`font-semibold underline underline-offset-4 ${onNavy ? "text-white" : "text-blue-700"}`}>
-            {cta.alternate.label}
-          </Link>
+          <a href={cta.href} target="_blank" rel="noopener noreferrer" className={`font-semibold underline underline-offset-4 ${onNavy ? "text-white" : "text-blue-700"}`}>
+            {locale === "es" ? "Hablar con el equipo por WhatsApp" : "Talk to the team on WhatsApp"}
+          </a>
         </p>
       )}
-      <p className="mt-3 text-[15px]">
-        <Link href={cta.chat.href} className={`font-semibold underline underline-offset-4 ${onNavy ? "text-white" : "text-blue-700"}`} data-testid="cta-chat">
-          {cta.chat.label}
-        </Link>
-      </p>
       <p className={`mt-4 text-[13px] leading-relaxed ${onNavy ? "text-blue-200" : "text-slate-500"}`}>{c.underCta}</p>
     </div>
   );

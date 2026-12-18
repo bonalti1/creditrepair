@@ -14,6 +14,8 @@ export interface OwnerStory {
   paragraphs: Record<Locale, string[]>;
   /** Optional: "/brand/people/founder.webp", 480 × 480 or larger. */
   photo: string | null;
+  /** Publish only with the speaker's permission and captions in both languages. */
+  video?: { src: string; captions: Record<Locale, string>; transcript: Record<Locale, string> };
 }
 
 export const OWNER_STORY: OwnerStory | null = null;

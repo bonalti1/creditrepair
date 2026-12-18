@@ -111,11 +111,10 @@ export function recordDemoAuditEvent(auditId: string, kind: Exclude<AuditEventKi
   if (kind === "opened") {
     if (audit.openedAt) return;
     audit.openedAt = at;
-  } else {
+  } else if (kind === "sent_email") {
     audit.sentAt ??= at;
     audit.expiresAt = new Date(now.getTime() + 14 * 86_400_000).toISOString();
-    const via = kind === "sent_email" ? "email" : "whatsapp";
-    if (!audit.sentVia.includes(via)) audit.sentVia.push(via);
+    if (!audit.sentVia.includes("email")) audit.sentVia.push("email");
   }
   state.events.push(eventOf(audit, kind, by, at));
   write(state);

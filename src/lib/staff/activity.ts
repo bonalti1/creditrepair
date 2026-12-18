@@ -182,7 +182,7 @@ export function clientActivity(client: StaffClient, members: TeamMember[], local
         round.respondedAt,
         "report_imported",
         SYSTEM_ACTOR_KEY,
-        L(`El sistema importó el reporte nuevo de ${name}, con las respuestas a la ronda ${round.number}`, `The system imported ${name}'s new report, with the answers to round ${round.number}`),
+        L(`El sistema importó el reporte nuevo de ${name} para revisar la ronda ${round.number}`, `The system imported ${name}'s new report to review round ${round.number}`),
       );
     }
   }
@@ -254,7 +254,7 @@ export function clientActivity(client: StaffClient, members: TeamMember[], local
         : event.kind === "sent_email"
           ? L(`${who(by)} le envió la auditoría a ${name} por correo (${lang})`, `${who(by)} sent ${name} the audit by email (${lang})`)
           : event.kind === "whatsapp_copied"
-            ? L(`${who(by)} copió el mensaje de WhatsApp con la auditoría de ${name} (${lang})`, `${who(by)} copied the WhatsApp message with ${name}'s audit (${lang})`)
+            ? L(`${who(by)} preparó el enlace de WhatsApp para la auditoría de ${name} (${lang})`, `${who(by)} prepared a WhatsApp link for ${name}'s audit (${lang})`)
             : L(`${name} abrió su auditoría`, `${name} opened their audit`);
     add(`audit-${event.id}`, event.at, "audit", by, text);
   }

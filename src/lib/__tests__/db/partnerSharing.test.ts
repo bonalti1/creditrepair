@@ -6,7 +6,7 @@ import { consentHash, PARTNER_PROGRESS_COLUMNS, SHARING_CONSENT_VERSION } from "
 import { runPartnerNotices, type NoticeDeliver } from "../../partners/sharingServer";
 import { PARTNER_CLIENT_TERMS_VERSION, partnerTermsHash } from "../../partners/terms";
 import { startHarness, type Harness } from "./pg";
-import { addClient, addDocuments, addStaff, ago, assign, sampleReport, signAgreement, uid } from "./seed";
+import { DAY, addClient, addDocuments, addStaff, ago, assign, sampleReport, signAgreement, uid } from "./seed";
 
 // Partner sharing (migration 0023) against the real migrations, with row level
 // security applied: a partner sees a client's progress only with the client's
@@ -183,6 +183,9 @@ describe("what a partner sees, by level", () => {
     const rounds = row!.rounds as Array<Record<string, unknown>>;
     expect(rounds).toHaveLength(1);
     expect(Object.keys(rounds[0]!).sort()).toEqual(["answer_due_at", "mailed_at", "next_round_at", "number"]);
+    const mailed = Date.parse(String(rounds[0]!.mailed_at));
+    expect(Math.round((Date.parse(String(rounds[0]!.answer_due_at)) - mailed) / DAY)).toBe(35);
+    expect(Math.round((Date.parse(String(rounds[0]!.next_round_at)) - mailed) / DAY)).toBe(40);
   });
 
   it("Avance y resumen adds only the two counts", async () => {
@@ -190,6 +193,20 @@ describe("what a partner sees, by level", () => {
     expect(res.body.record).toMatchObject({ previous_level: "progress", action: "change" });
     const [row] = await clientsOf(laura);
     expect(row).toMatchObject({ level: "summary", disputing_count: 2, no_longer_reported_count: 1 });
+  });
+
+  it("a historical test letter never appears as work in a partner summary", async () => {
+    const original = await h.sql<{id: string; mail_provider: string | null}>(`select id, mail_provider from public.letters where user_id = $1`, [A]);
+    const letter = original[0]!;
+    try {
+      for (const provider of ["simulated", "lob"]) {
+        await h.sql(`update public.letters set mail_provider = $1 where id = $2`, [provider, letter.id]);
+        const [row] = await clientsOf(laura);
+        expect(row).toMatchObject({ rounds: [], disputing_count: 0, no_longer_reported_count: 0 });
+      }
+    } finally {
+      await h.sql(`update public.letters set mail_provider = $1 where id = $2`, [letter.mail_provider, letter.id]);
+    }
   });
 
   it("nothing from the credit file, the letters, the address or the chat is in what a partner receives", async () => {

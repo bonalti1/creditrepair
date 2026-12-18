@@ -165,7 +165,7 @@ export const COMPLETE_SECTION_TEXT: Record<L, { title: string; lead: string }> =
 };
 
 /** The demo, where no plan is offered: the price lives on the Plans screen. */
-export const PRICE_SET_BY_TEAM: Bilingual = { en: "Price set by the team", es: "Precio que fija el equipo" };
+export const PRICE_SET_BY_TEAM: Bilingual = { en: "Price pending · ask for a written quote before you enroll", es: "Precio pendiente · pide una cotización por escrito antes de inscribirte" };
 
 export function optionName(option: ServiceOption, locale: L): string {
   return OPTION_NAME[option][locale];

@@ -280,36 +280,32 @@ export const MODULES: Module[] = [
     source: t("Manual de Itzel, pasos 3, 4 y 5", "Itzel's manual, steps 3, 4 and 5"),
     lesson: {
       es: [
-        "Le mandamos el enlace del reporte. Le explicamos: el acceso inicial cuesta $1 y dura 7 días (confirma que esa oferta sigue vigente antes de decirlo), la revisión y la consulta son gratis, y le avisamos cuando el análisis esté listo (unos 10 a 15 minutos, puede variar).",
-        "No hace falta quedarse al teléfono mientras crea su cuenta: le pedimos que nos escriba «LISTO» cuando termine.",
-        "Por WhatsApp nunca pedimos contraseñas, el número completo del Seguro Social ni fotos de tarjetas. Para eso hay un proceso seguro y autorizado.",
+        "La revisión no tiene costo. Comparte las tarifas aprobadas por escrito antes de pedir documentos. Para el monitoreo aparte confirma en el proveedor el importe y la duración de cualquier prueba, el precio y la fecha de renovación mensual, cómo cancelar y la comisión de Credalti. Si falta algún dato, no recomiendes la suscripción.",
+        "Ofrece un enlace privado para subir el reporte con su autorización. Si ya tiene el reporte, puede usarlo. Pide que escriba solo «LISTO» al terminar.",
+        "Nunca pedimos contraseñas. No aceptes reportes, identificaciones, números del Seguro Social ni tarjetas por WhatsApp. Si el enlace vence, ayuda a conseguir otro.",
         "Mientras se revisa el reporte, agregamos al prospecto en Credit Repair Cloud (nombre, apellido, correo, teléfono) e importamos su reporte, para no perderlo ni olvidar darle seguimiento.",
         "Credit Repair Cloud organiza al cliente y marca las cuentas negativas; el reporte completo nos da más detalle (balances y cómo se reporta cada cuenta). Más adelante, el sistema de Credalti reemplaza a Credit Repair Cloud."
       ],
       en: [
-        "We send them the report link. We explain: first access costs $1 for 7 days (confirm the offer is still current before you say it), the review and the consultation are free, and we'll let them know when the review is ready (about 10 to 15 minutes, it can vary).",
-        "No need to stay on the phone while they create the account: we ask them to message us “LISTO” when they're done.",
-        "On WhatsApp we never ask for passwords, the full Social Security number or photos of cards. There's a secure, authorized process for that.",
+        "The review is at no cost. Share approved fees in writing before requesting documents. For separate monitoring, verify any trial price and length, monthly renewal price and date, how to cancel and Credalti’s commission with the provider. If details are missing, do not recommend subscribing.",
+        "Offer a private link to upload the report with permission. They can use an existing report. Ask them to write only LISTO when done.",
+        "Never ask for passwords. Keep reports, IDs, Social Security numbers and cards off WhatsApp. If the link expires, help them get a new one.",
         "While the report is reviewed, we add the lead in Credit Repair Cloud (first name, last name, email, phone) and import their report, so we don't lose them or forget to follow up.",
         "Credit Repair Cloud organizes the client and flags the negative accounts; the full report gives us more detail (balances and how each account is reported). Later, Credalti's own system replaces Credit Repair Cloud."
       ]
     },
     sayThis: [
       t(
-        "¡Perfecto! Le mando el enlace. Solo tiene que crear su cuenta: cuesta $1 y tiene acceso por 7 días. Cuando termine, envíeme un mensaje que diga LISTO y nosotros revisamos su reporte.",
-        "Perfect! I'll send you the link. You just need to create your account: it's $1 with access for 7 days. When you're done, send me a message saying LISTO and we'll review your report."
+        "Aquí tiene su enlace privado para subir el reporte. Si elige monitoreo, revise con el proveedor el precio inicial, la fecha y el precio de renovación mensual y cómo cancelar. Credalti recibe una comisión. Al terminar, escriba solo LISTO.",
+        "Here’s your private link to upload your report. If you choose monitoring, check the initial price, monthly renewal date and price, and how to cancel with the provider. Credalti earns a commission. When done, reply only LISTO."
       )
     ],
-    itzel: t(
-      "«Usted agarra el enlace por un dólar, el reporte por un dólar, y es válido por siete días… yo le llamo para atrás cuando tenga el reporte listo.»",
-      "“You get the link for one dollar, the report for one dollar, and it's good for seven days… I call you back when I have the report ready.”"
-    ),
     questions: [
       {
         id: "rep-1",
         prompt: t("Ya le mandaste el enlace. ¿Qué le pides?", "You've sent the link. What do you ask them?"),
         options: [
-          { text: t("Que te escriba «LISTO» cuando termine de crear su cuenta.", "To message you “LISTO” when they finish creating the account."), right: true, why: t("Eso es: ellos van a su ritmo y tú sigues con otros prospectos.", "That's it: they go at their own pace and you keep working other leads.") },
+          { text: t("Que te escriba «LISTO» cuando termine de subir su reporte.", "To message you “LISTO” when they finish uploading their report."), right: true, why: t("Eso es: ellos van a su ritmo y tú sigues con otros prospectos.", "That's it: they go at their own pace and you keep working other leads.") },
           { text: t("Que te mande su usuario y contraseña por WhatsApp.", "To send you their username and password on WhatsApp."), right: false, why: t("Nunca pedimos contraseñas por WhatsApp.", "We never ask for passwords on WhatsApp.") },
           { text: t("Que se quede en la llamada contigo hasta terminar.", "To stay on the call with you until they finish."), right: false, why: t("No hace falta: que lo haga a su ritmo y te escriba LISTO.", "No need: let them do it at their pace and message you LISTO.") }
         ]
@@ -319,16 +315,16 @@ export const MODULES: Module[] = [
         prompt: t("¿Qué nunca pedimos por WhatsApp?", "What do we never ask for on WhatsApp?"),
         options: [
           { text: t("Su nombre.", "Their name."), right: false, why: t("El nombre sí lo pedimos.", "We do ask for their name.") },
-          { text: t("Contraseñas, el Seguro Social completo y fotos de tarjetas.", "Passwords, the full Social Security number and photos of cards."), right: true, why: t("Exacto. Para eso hay un proceso seguro y autorizado.", "Exactly. There's a secure, authorized process for that.") },
+          { text: t("Reportes, identificaciones, contraseñas, Seguro Social ni fotos de tarjetas.", "Reports, IDs, passwords, Social Security numbers or card photos."), right: true, why: t("Exacto. Los documentos van por el enlace privado. Nunca pedimos contraseñas.", "Exactly. Documents go through the private link. Never ask for passwords.") },
           { text: t("Si quiere comprar casa.", "Whether they want to buy a house."), right: false, why: t("Su meta sí la preguntamos: nos ayuda a orientarlo.", "We do ask about their goal: it helps us guide them.") }
         ]
       },
       {
         id: "rep-3",
-        prompt: t("Antes de decir «cuesta $1 por 7 días», ¿qué haces?", "Before saying “it's $1 for 7 days”, what do you do?"),
+        prompt: t("Antes de recomendar el monitoreo, ¿qué haces?", "Before recommending monitoring, what do you do?"),
         options: [
           { text: t("Nada, siempre es igual.", "Nothing, it's always the same."), right: false, why: t("Las ofertas cambian: confírmala antes de decirla.", "Offers change: confirm it before you say it.") },
-          { text: t("Confirmo que esa oferta sigue vigente.", "I confirm the offer is still current."), right: true, why: t("Así es: precio, días y cobros recurrentes, siempre al día.", "Right: price, days and recurring charges, always current.") },
+          { text: t("Confirmo la prueba, el precio y la fecha de renovación, la cancelación y la comisión.", "I verify the trial, renewal price and date, cancellation and commission."), right: true, why: t("Así es: precio, días y cobros recurrentes, siempre al día.", "Right: price, days and recurring charges, always current.") },
           { text: t("Le digo que es gratis para que se anime.", "I tell them it's free so they'll go for it."), right: false, why: t("No: decimos lo que es, exacto.", "No: we say exactly what it is.") }
         ]
       },

@@ -15,12 +15,12 @@ const alti = BRAND.assistant;
 export const CONSENT_TEXT = {
   en: {
     messages: `I agree that ${brand} may contact me on WhatsApp, and by email if I gave one, about my credit report review. I can reply STOP at any time.`,
-    report: `I agree that ${brand} may store the credit report I upload so its team can review it. ${alti}, an AI assistant, reads it first and a person reviews it. If I don't sign up, it is deleted after 30 days.`,
+    report: `I agree that ${brand} may store the credit report I upload so its team can review it. Anthropic may receive my full PDF, including visible personal data, or text from a saved page. ${alti}, an AI assistant, reads it first and a person reviews it. If I don't sign up, it is deleted after 30 days.`,
     sms: `I also agree to receive text messages from ${brand} about my review at this number. Message and data rates may apply. Reply STOP to opt out. This consent is not a condition of any purchase.`,
   },
   es: {
     messages: `Acepto que ${brand} me contacte por WhatsApp, y por correo si lo di, sobre la revisión de mi reporte de crédito. Puedo responder BAJA cuando quiera.`,
-    report: `Acepto que ${brand} guarde el reporte de crédito que suba para que su equipo lo revise. ${alti}, un asistente con IA, lo lee primero y una persona lo revisa. Si no me registro, se borra después de 30 días.`,
+    report: `Acepto que ${brand} guarde el reporte de crédito que suba para que su equipo lo revise. Anthropic puede recibir mi PDF completo, incluidos los datos personales visibles, o texto de una página guardada. ${alti}, un asistente con IA, lo lee primero y una persona lo revisa. Si no me registro, se borra después de 30 días.`,
     sms: `También acepto recibir mensajes de texto de ${brand} sobre mi revisión en este número. Pueden aplicar cargos por mensajes y datos. Responde STOP para no recibir más. Este consentimiento no es condición para ninguna compra.`,
   },
 } as const;
@@ -104,11 +104,11 @@ export const LIVE_COPY = {
       tooBig: "That file is over 20 MB.",
       wrongType: "Send a PDF or a saved web page (.html).",
       later: "I'll send it later",
-      laterNote: "No problem. Your link stays here: come back when you have it, or send it to us on WhatsApp.",
+      laterNote: "Upload here when ready. If you close this page or the session expires, open the form again. Never send documents or passwords on WhatsApp.",
       done: "We have your report",
-      doneBody: "A person on our team will review it and send you a short private video on WhatsApp. Then you decide what to do next.",
+      doneBody: "A person on our team will review it and send you a link on WhatsApp to a short private video. Then you decide what to do next.",
       doneChat: "Chat with our team",
-      reading: `${alti} is reading it now. You can close this page.`,
+      reading: "Your report is in the review queue. You can close this page.",
       expired: "This step expired. Fill in the form again to send your report.",
     },
     guide: {
@@ -127,7 +127,7 @@ export const LIVE_COPY = {
       identityTitle: "Already have IdentityIQ?",
       identityBody: "Download your 3-bureau report from your IdentityIQ account as a PDF and upload it here.",
       identityLink: "Get IdentityIQ",
-      identityNote: "IdentityIQ is a paid monitoring subscription you pay to them, not to us.",
+      identityNote: "IdentityIQ is a separate monthly subscription. Check the trial terms and renewal price and date before you subscribe. Cancel directly with the provider.",
       // Until the partner link exists the provider is not named (monitoring/offer.ts).
       monitorTitle: "Already have credit monitoring?",
       monitorBody: "Download your 3-bureau report from your monitoring account as a PDF and upload it here.",
@@ -212,11 +212,11 @@ export const LIVE_COPY = {
       tooBig: "Ese archivo pesa más de 20 MB.",
       wrongType: "Manda un PDF o una página web guardada (.html).",
       later: "Lo mando después",
-      laterNote: "No hay problema. Tu enlace sigue aquí: vuelve cuando lo tengas, o mándanoslo por WhatsApp.",
+      laterNote: "Sube tu reporte aquí cuando quieras. Si cierras la página o vence tu sesión, vuelve a llenar el formulario. Nunca envíes documentos ni contraseñas por WhatsApp.",
       done: "Ya tenemos tu reporte",
-      doneBody: "Una persona de nuestro equipo lo revisa y te manda un video privado corto por WhatsApp. Luego tú decides qué hacer.",
+      doneBody: "Una persona de nuestro equipo lo revisa y te manda por WhatsApp un enlace a un video privado corto. Luego tú decides qué hacer.",
       doneChat: "Escríbele a nuestro equipo",
-      reading: `${alti} lo está leyendo. Puedes cerrar esta página.`,
+      reading: "Tu reporte está en la lista de revisión. Puedes cerrar esta página.",
       expired: "Este paso venció. Llena el formulario otra vez para mandar tu reporte.",
     },
     guide: {
@@ -235,7 +235,7 @@ export const LIVE_COPY = {
       identityTitle: "¿Ya tienes IdentityIQ?",
       identityBody: "Descarga tu reporte de los 3 burós desde tu cuenta de IdentityIQ como PDF y súbelo aquí.",
       identityLink: "Contratar IdentityIQ",
-      identityNote: "IdentityIQ es una suscripción de monitoreo que le pagas a ellos, no a nosotros.",
+      identityNote: "IdentityIQ es una suscripción mensual aparte. Antes de suscribirte, revisa las condiciones de prueba, el precio y la fecha de renovación. Cancela directamente con el proveedor.",
       monitorTitle: "¿Ya tienes monitoreo de crédito?",
       monitorBody: "Descarga tu reporte de los 3 burós desde tu cuenta de monitoreo como PDF y súbelo aquí.",
       monitorNote: "El monitoreo es una suscripción que le pagas al proveedor, no a nosotros.",

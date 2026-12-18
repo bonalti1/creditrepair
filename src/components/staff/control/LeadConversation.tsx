@@ -12,7 +12,8 @@ import { minutesText } from "@/lib/leads/metrics";
 import { LEAD_FOLLOWUP_TEMPLATE, renderLeadTemplate } from "@/lib/leads/templates";
 import { PERSON_STAGES, type LeadThread, type PersonStage } from "@/lib/leads/types";
 import { bestMatch, type SavedAnswer } from "@/lib/staff/answers";
-import { checkStaffReply, type ReplyProblem } from "@/lib/staff/conversation";
+import { checkLeadReply, followUp, FOLLOW_UP_LABELS } from "@/lib/leads/followUp";
+import type { ReplyProblem } from "@/lib/staff/conversation";
 import { shortDateTime } from "@/lib/staff/format";
 import { LANGUAGE_NAME } from "@/lib/staff/i18n/locale";
 import { useStaffLocale, useTx } from "@/lib/staff/i18n/StaffLocale";
@@ -32,6 +33,7 @@ import { FUNNEL_STAGES, FUNNEL_STAGE_LABELS, funnelLine, type LeadFunnel } from 
 
 interface Props {
   leadId: string;
+  whatsappReady?: boolean;
   data: LeadData;
   viewer: Viewer | null;
   can: (capability: Capability) => boolean;
@@ -66,7 +68,7 @@ export default function LeadConversation(props: Props) {
   }, [load]);
 
   const language = thread ? leadLanguage(thread.lead) : "en";
-  const typed = useMemo(() => (text.trim() ? checkStaffReply(text, locale) : []), [text, locale]);
+  const typed = useMemo(() => (text.trim() ? checkLeadReply(text, locale) : []), [text, locale]);
   const question = thread ? leadQuestion(thread.messages) : null;
   const match = question ? bestMatch(question, answers, undefined, language) : null;
   const inLanguage = answers.filter((a) => a.language === language);
@@ -77,6 +79,7 @@ export default function LeadConversation(props: Props) {
   const { lead } = thread;
   const stage = effectiveStage(lead);
   const wa = whatsappWindow(lead.lastInboundAt, now);
+  const next = followUp(lead, now);
   const waited = waitingMinutes(lead, now);
   const after = async (result: { ok: boolean; message?: string; problems?: ReplyProblem[] }) => {
     if (!result.ok) {
@@ -144,7 +147,18 @@ export default function LeadConversation(props: Props) {
             <dd className={`font-semibold tabular-nums ${waited !== null && waited >= 60 ? "text-red-700" : "text-slate-900"}`}>{waited === null ? t("No", "No") : minutesText(waited)}</dd>
           </div>
         </dl>
-        {lead.funnel && <FunnelSteps funnel={lead.funnel} canReview={props.can("reviews.video")} />}
+        <div className="mt-3 space-y-1 rounded-xl bg-blue-50 px-3 py-2.5 text-sm text-blue-950" data-testid="lead-contact-status">
+          {next && <p className="font-semibold">{FOLLOW_UP_LABELS[locale][next.action]}</p>}
+          <p>{t("Responsable", "Owner")} · {memberName(lead.salesperson)}{lead.assignedAt && lead.salesperson ? ` · ${shortDateTime(lead.assignedAt, locale)}` : ""}</p>
+          <p>{lead.optedOutAt
+            ? t("Contacto bloqueado por BAJA.", "STOP blocks outreach.")
+            : lead.whatsappConsentAt
+              ? t("Autorización de WhatsApp registrada", "WhatsApp permission recorded") + " · " + shortDateTime(lead.whatsappConsentAt, locale)
+              : wa.state === "open"
+                ? t("Responde solo a su consulta. No consta autorización para seguimiento.", "Reply to their question only. No follow-up permission is on file.")
+                : t("No consta autorización de WhatsApp. Espera su mensaje o el formulario de consentimiento.", "No WhatsApp permission is on file. Wait for their message or the consent form.")}</p>
+        </div>
+        {lead.funnel && <FunnelSteps leadId={lead.id} funnel={lead.funnel} canReview={props.can("reviews.video")} />}
         {lead.signup && (
           <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-[13px] leading-snug text-slate-700">
             {t(`Registro con Alti: ${lead.signup.caseRef}, va en el paso «${lead.signup.step}».`, `Chat signup: ${lead.signup.caseRef}, at the “${lead.signup.step}” step.`)}
@@ -209,7 +223,7 @@ export default function LeadConversation(props: Props) {
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          {can("clients.invite") && !lead.signedAt && (
+          {can("clients.invite") && !lead.signedAt && !lead.optedOutAt && (
             <Link href={inviteHref} className={SECONDARY_BUTTON_COMPACT} data-testid="prepare-invitation">
               <Icon name="mail" size={16} className="mr-1.5" />
               {lead.invitedAt ? t("Ver la invitación", "See the invitation") : t("Preparar su invitación", "Prepare invitation")}
@@ -237,7 +251,7 @@ export default function LeadConversation(props: Props) {
         <p className={`rounded-[12px] px-4 py-2.5 text-[13.5px] leading-snug ${wa.state === "closed" ? "bg-slate-100 text-slate-700" : wa.closing ? "bg-amber-100 text-blue-900" : "bg-green-50 text-green-800"}`} data-testid="window-banner">
           {wa.state === "open"
             ? t(`Ventana de WhatsApp abierta: ${wa.hoursLeft} h para responder con texto libre.`, `WhatsApp window open: ${wa.hoursLeft} h left to reply with any text.`)
-            : t("Ventana de WhatsApp cerrada (más de 24 h desde su último mensaje): solo la plantilla aprobada.", "WhatsApp window closed (over 24 h since their last message): only the approved template.")}
+            : t("Ventana de WhatsApp cerrada. Hace falta autorización y una plantilla aprobada.", "WhatsApp window closed. Follow-up requires permission and an approved template.")}
         </p>
       )}
 
@@ -246,7 +260,7 @@ export default function LeadConversation(props: Props) {
         <section className="rounded-[14px] border border-slate-200 bg-[#ECEEF2] px-3 py-4 sm:px-4" aria-label={t("Conversación", "Conversation")}>
           {thread.messages.length === 0 ? (
             <p className="px-2 py-6 text-center text-[14px] text-slate-600">
-              {t("Todavía no hay mensajes. El primero lo escribe una persona, por WhatsApp.", "No messages yet. The first one is written by a person, on WhatsApp.")}
+              {t("Todavía no hay mensajes. Revisa la autorización de contacto antes de dar seguimiento.", "No messages yet. Verify the contact permission before following up.")}
             </p>
           ) : (
             <ol className="space-y-2.5">
@@ -260,7 +274,8 @@ export default function LeadConversation(props: Props) {
       </SafeBoundary>
 
       {/* Writing */}
-      {!lead.optedOutAt && (
+      {!lead.optedOutAt && props.whatsappReady === false && <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-blue-950">{t("WhatsApp no está disponible. No se pueden enviar mensajes ahora.", "WhatsApp is unavailable. Sending is disabled for now.")}</p>}
+      {!lead.optedOutAt && props.whatsappReady !== false && (wa.state === "open" || lead.whatsappConsentAt) && (
         <section className="card px-4 py-4 sm:px-5" aria-label={t("Responder", "Reply")}>
           <p className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-slate-500">
             <span>
@@ -271,7 +286,7 @@ export default function LeadConversation(props: Props) {
           </p>
           {wa.state === "closed" ? (
             <div data-testid="template-box">
-              <p className="text-[13px] font-semibold text-slate-700">{t("Plantilla aprobada", "Approved template")} · {LEAD_FOLLOWUP_TEMPLATE.name}</p>
+              <p className="text-[13px] font-semibold text-slate-700">{templateApproved ? t("Plantilla aprobada", "Approved template") : t("Plantilla pendiente", "Template pending")} · {LEAD_FOLLOWUP_TEMPLATE.name}</p>
               <p className="mt-1 whitespace-pre-wrap rounded-[12px] bg-slate-50 px-3 py-2.5 text-[14px] leading-snug text-slate-800">
                 {renderLeadTemplate(LEAD_FOLLOWUP_TEMPLATE, language, [lead.name?.split(" ")[0] ?? "", viewer?.name.split(" ")[0] ?? ""])}
               </p>
@@ -466,7 +481,7 @@ export default function LeadConversation(props: Props) {
 }
 
 /** The live funnel's line on a lead (docs/LIVE-FUNNEL.md): where they came from and the stages reached. Facts, never chosen. */
-function FunnelSteps({ funnel, canReview }: { funnel: LeadFunnel; canReview: boolean }) {
+function FunnelSteps({ leadId, funnel, canReview }: { leadId: string; funnel: LeadFunnel; canReview: boolean }) {
   const { locale } = useStaffLocale();
   const t = useTx();
   const reached = FUNNEL_STAGES.indexOf(funnel.stage);
@@ -488,7 +503,7 @@ function FunnelSteps({ funnel, canReview }: { funnel: LeadFunnel; canReview: boo
         ))}
       </ol>
       {canReview && reached >= 1 && (
-        <Link href="/equipo/revisiones" className="mt-2 inline-flex min-h-11 items-center text-[13px] font-semibold text-blue-700 underline-offset-2 hover:underline md:min-h-0">
+        <Link href={`/equipo/revisiones?lead=${encodeURIComponent(leadId)}`} className="mt-2 inline-flex min-h-11 items-center text-[13px] font-semibold text-blue-700 underline-offset-2 hover:underline md:min-h-0">
           {t("Abrir su revisión de reporte", "Open their report review")}
         </Link>
       )}

@@ -64,6 +64,8 @@ export interface Lead {
   createdAt: string;
   /** The number said STOP (and not START since). */
   optedOutAt: string | null;
+  /** Explicit messaging consent recorded by /live or a WhatsApp-specific prospect form. */
+  whatsappConsentAt?: string | null;
   /** HighLevel's contact, when the lead came from there. */
   highlevelContactId?: string | null;
   goal?: string | null;

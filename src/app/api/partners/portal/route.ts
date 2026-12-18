@@ -93,7 +93,7 @@ export async function GET(req: Request) {
       commissions,
       clients,
       introRequests,
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     await reportError(error, { where: "api/partners/portal", userId: member.userId });
     return NextResponse.json({ error: "Could not read the portal." }, { status: 500 });

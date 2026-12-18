@@ -70,7 +70,9 @@ function ClientPage({ id, deviceProgress }: { id: string; deviceProgress: Partne
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    let latest = 0;
+    const load = async () => {
+      const request = ++latest;
       if (demo) {
         if (id === DEMO_ME) {
           if (!cancelled) {
@@ -92,17 +94,30 @@ function ClientPage({ id, deviceProgress }: { id: string; deviceProgress: Partne
         return;
       }
       const res = await fetch(`/api/partners/clients/${encodeURIComponent(id)}`, { cache: "no-store" }).catch(() => null);
+      if (cancelled || request !== latest) return;
       if (res?.status === 403) return window.location.assign("/socios/portal");
       const body = res?.ok ? ((await res.json()) as { client: PartnerProgress; homeReady?: PartnerHomeRow[]; care?: CareTeamMember | null; thread?: TeamNote[] }) : null;
-      if (!cancelled) {
+      if (!cancelled && request === latest) {
         setClient(body?.client ?? "missing");
         setHomeReady(body?.homeReady ?? []);
         setCare(body?.care ?? null);
         setThread(body?.thread ?? []);
       }
-    })();
+    };
+    const onVisibility = () => {
+      // A partner may no longer have permission when returning to this tab.
+      ++latest;
+      setClient(null);
+      setHomeReady([]);
+      setThread([]);
+      setCare(null);
+      if (!document.hidden) void load();
+    };
+    void load();
+    if (!demo) document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [demo, id, deviceProgress]);
 

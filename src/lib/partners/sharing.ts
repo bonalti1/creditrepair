@@ -1,7 +1,7 @@
 import { cancellationDeadline } from "../agreement/businessDays";
 import { sha256Hex } from "../agreement/sha256";
-import { caseDay, CASE_RESPONSE_DAYS, latestMailedRound, nextRoundAt, responseWindowStart, type CaseFacts } from "../case/timeline";
-import { nextRoundDueForStaffRound } from "../rounds/timing";
+import { caseDay, CASE_RESPONSE_DAYS, latestMailedRound, type CaseFacts } from "../case/timeline";
+import { nextRoundDueForCaseRound, nextRoundDueForStaffRound } from "../rounds/timing";
 import { GOALS, type GoalKey } from "../sales/invite";
 import { REQUIRED_DOCUMENTS, type StaffClient } from "../staff/types";
 import { BRAND } from "../brand";
@@ -29,7 +29,7 @@ export type SharingLevel = Exclude<ShareLevel, "none">;
 export type ShareHow = "referred" | "added_by_code";
 
 /** Change it whenever any word of the consent text changes. Stored with every record (partner_share_consents.text_version). */
-export const SHARING_CONSENT_VERSION = "2026-11-compartir-v1";
+export const SHARING_CONSENT_VERSION = "2026-11-compartir-v2";
 
 /**
  * The home-ready line (migration 0030, docs/AFTERCARE.md): an extension of the
@@ -110,8 +110,8 @@ function baseConsentText(level: ShareLevel, partner: Pick<SharePartner, "name" |
     ];
     if (level === "none") {
       return {
-        lead: `You share nothing with ${who}.`,
-        will: [`${first} only sees the step you are at: whether we are in touch, whether you signed, whether your service is active, or whether you did not continue.`],
+        lead: `You are not sharing your case progress with ${who}.`,
+        will: [`If ${first} referred you, they can still see your first name, last initial, referral status, contact dates and who is helping you. Someone you added by code loses access.`],
         never,
         notes: notes.slice(1),
       };
@@ -141,8 +141,8 @@ function baseConsentText(level: ShareLevel, partner: Pick<SharePartner, "name" |
   ];
   if (level === "none") {
     return {
-      lead: `No compartes nada con ${who}.`,
-      will: [`${first} solo ve en qué paso vas: si estamos en contacto, si firmaste, si tu servicio está activo o si no seguiste.`],
+      lead: `No compartes el avance de tu caso con ${who}.`,
+      will: [`Si ${first} te recomendó, todavía puede ver tu nombre, la inicial de tu apellido, el estado de la referencia, las fechas de contacto y quién te atiende. Si agregaste a esta persona por código, pierde el acceso.`],
       never,
       notes: notes.slice(1),
     };
@@ -286,8 +286,8 @@ const STAGE_LABEL: Record<L, Record<PartnerStageKey, string>> = {
     reviewing: "En revisión",
     preparing: "Cartas en preparación",
     waiting_answers: "Esperando respuestas",
-    window_over: "Plazo cumplido",
-    next_round: "Siguiente ronda",
+    window_over: "Plazo estimado cumplido",
+    next_round: "Próxima revisión",
   },
   en: {
     ended: "Ended",
@@ -299,7 +299,7 @@ const STAGE_LABEL: Record<L, Record<PartnerStageKey, string>> = {
     preparing: "Letters being prepared",
     waiting_answers: "Waiting for answers",
     window_over: "Time to answer passed",
-    next_round: "Next round",
+    next_round: "Next review",
   },
 };
 
@@ -331,16 +331,16 @@ export function partnerStage(p: PartnerProgress, locale: L, now: Date = new Date
     if (t >= ms(latest.nextRoundAt)) {
       return make(
         "next_round",
-        es ? `El equipo prepara la ronda ${latest.number + 1} de ${n}.` : `The team is preparing ${n}'s round ${latest.number + 1}.`,
+        es ? `Es momento de revisar el reporte de ${n} y decidir si hace falta otro paso.` : `It is time to review ${n}'s report and decide whether another step is needed.`,
       );
     }
     if (t >= ms(latest.answerDueAt)) {
       return make(
         "window_over",
         es
-          ? `Ya pasaron unos ${CASE_RESPONSE_DAYS} días desde la ronda ${latest.number}. La siguiente ronda se prepara alrededor del ${d(latest.nextRoundAt)}.`
-          : `About ${CASE_RESPONSE_DAYS} days have passed since round ${latest.number}. The next round is prepared around ${d(latest.nextRoundAt)}.`,
-        { label: es ? "Siguiente ronda, alrededor del" : "Next round, around", at: latest.nextRoundAt },
+          ? `Terminó el plazo estimado de la ronda ${latest.number}. Se espera revisar el reporte alrededor del ${d(latest.nextRoundAt)}.`
+          : `The estimated response window for round ${latest.number} has passed. A report review is expected around ${d(latest.nextRoundAt)}.`,
+        { label: es ? "Próxima revisión, alrededor del" : "Next review, around", at: latest.nextRoundAt },
       );
     }
     return make(
@@ -392,11 +392,11 @@ export function partnerTimeline(p: PartnerProgress, locale: L, now: Date = new D
       `answer_${r.number}`,
       r.answerDueAt,
       ms(r.answerDueAt) <= t
-        ? es ? `Se cumplió el plazo de los burós de la ronda ${r.number}` : `The bureaus' time to answer round ${r.number} passed`
-        : es ? `Plazo de respuesta de los burós (ronda ${r.number})` : `Bureaus' time to answer (round ${r.number})`,
+        ? es ? `Terminó el plazo estimado de la ronda ${r.number}` : `Estimated response window for round ${r.number} passed`
+        : es ? `Plazo estimado de respuesta (ronda ${r.number})` : `Estimated response window (round ${r.number})`,
     );
     if (i === sorted.length - 1 && !p.serviceEndedAt) {
-      push("next_round", r.nextRoundAt, es ? `Se espera preparar la ronda ${r.number + 1}` : `Round ${r.number + 1} expected to be prepared`);
+      push("next_round", r.nextRoundAt, es ? `Próxima revisión estimada` : `Estimated next report review`);
     }
   });
   push("ended", p.serviceEndedAt, es ? "Terminó su servicio" : "Ended their service");
@@ -431,7 +431,10 @@ export function progressFromCaseFacts(
   const documentsCompleteAt = REQUIRED_DOCUMENTS.every((k) => docs.has(k)) ? [...docs.entries()].filter(([k]) => (REQUIRED_DOCUMENTS as readonly string[]).includes(k)).map(([, at]) => at).sort().at(-1)! : null;
   const rounds = facts.rounds
     .filter((r) => r.mailedAt)
-    .map((r) => ({ number: r.number, mailedAt: r.mailedAt!, answerDueAt: addDays(responseWindowStart(r), CASE_RESPONSE_DAYS), nextRoundAt: nextRoundAt(r) }));
+    .map((r) => {
+      const schedule = nextRoundDueForCaseRound(r)!;
+      return { number: r.number, mailedAt: r.mailedAt!, answerDueAt: schedule.windowEndsAt, nextRoundAt: schedule.dueAt };
+    });
   const mailed = latestMailedRound(facts);
   return {
     clientId: who.clientId ?? "preview",
@@ -463,12 +466,8 @@ export function progressFromStaffClient(client: StaffClient, share: { level: Sha
   const mailed = client.rounds.filter((r) => r.mailedAt && (r.status === "mailed" || r.status === "responded"));
   const rounds = mailed
     .map((r) => {
-      let start = ms(r.mailedAt);
-      for (const l of r.letters) {
-        const cls = l.mail?.mailClass ?? l.mailClass;
-        if ((cls === "certified" || cls === "certified_return_receipt") && l.mailStatus === "delivered" && ms(l.mail?.deliveredAt) > start) start = ms(l.mail?.deliveredAt);
-      }
-      return { number: r.number, mailedAt: r.mailedAt!, answerDueAt: new Date(start + CASE_RESPONSE_DAYS * DAY_MS).toISOString(), nextRoundAt: nextRoundDueForStaffRound(r)!.dueAt };
+      const schedule = nextRoundDueForStaffRound(r)!;
+      return { number: r.number, mailedAt: r.mailedAt!, answerDueAt: schedule.windowEndsAt, nextRoundAt: schedule.dueAt };
     })
     .sort((a, b) => a.number - b.number);
   const latest = [...mailed].sort((a, b) => b.number - a.number)[0];

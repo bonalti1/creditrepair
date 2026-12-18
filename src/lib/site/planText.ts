@@ -101,7 +101,7 @@ export function monitoringNote(locale: Locale): string {
   const who = MONITORING_OFFER.providerName ? ` (${MONITORING_OFFER.providerName})` : "";
   const price = MONITORING_OFFER.priceLabel.replace(/^[~≈]\s*/, "");
   return locale === "es"
-    ? `Más el monitoreo de crédito${who}: una suscripción mensual aparte, de unos ${price} al mes, que le pagas a ellos. Credalti recibe una comisión cuando la contratas.`
-    : `Plus credit monitoring${who}: a separate monthly subscription, about ${price} a month, paid to them. Credalti earns a commission when you subscribe.`;
+    ? `El monitoreo de crédito${who} requiere una suscripción mensual aparte de unos ${price}. Pagas al proveedor. Credalti recibe una comisión cuando la contratas.`
+    : `Credit monitoring${who} requires a separate monthly subscription of about ${price}, paid to the provider. Credalti earns a commission when you subscribe.`;
 }
 

@@ -301,13 +301,13 @@ const enCopy = (diy: boolean): SiteCopy => ({
   },
   home: {
     eyebrow: "Credit report help, in English or Spanish",
-    headline: "Something wrong on your credit report?",
-    headlineAccent: "A real team handles the letters.",
-    lead: "You tell us what's wrong. Our team prepares and mails the dispute letters, and you see every one, with its dates, in your app.",
+    headline: "Understand your credit.",
+    headlineAccent: "Take your next step.",
+    lead: "You tell us what's wrong. Our team prepares and mails the dispute letters. Compare your reports and track replies in one place.",
     heroPoints: [diy ? "Complete: charged after your letters are mailed. DIY: a simple monthly subscription" : "Charged each month, right after your letters are mailed", "Every letter and date, in your app", `A team on WhatsApp, and ${bot}, our AI`],
     demo: {
-      title: "Try it: 20 seconds with a sample item",
-      lead: `This is how the app works. ${bot}, our AI assistant, explains an item. You decide. Then you see what happens and when.`,
+      title: "Try a sample account",
+      lead: `${bot}, our AI assistant, explains. You decide what looks wrong.`,
       label: "Example · sample data",
       itemKind: "Collection",
       itemHeader: "One item from your report",
@@ -362,10 +362,10 @@ const enCopy = (diy: boolean): SiteCopy => ({
       title: "How it works",
       lead: "Four steps. You make the decisions; the team does the paperwork and the mailing.",
       steps: [
-        { title: "Talk to us", body: "Chat with a person on WhatsApp, or start online. We explain the plan and the most you'll pay before you sign anything." },
-        { title: "Bring in your report", body: `Connect ${monitoringName("en")} and upload your ID and proof of address. Your team brings in your three-bureau report.` },
-        { title: "Say what's wrong", body: `${bot} explains each item in plain words. You mark only what you believe is inaccurate, and you say why.` },
-        { title: "We mail, you follow", body: "Your team prepares and mails the letters. Mi caso shows each letter and its dates. About every 40 days, we look again." },
+        { title: "Talk to us", body: "Start online. Ask for the written plan, billing dates and maximum price before you sign." },
+        { title: "Bring in your report", body: `Use your private account to share your report and identity documents. Your team checks the information from each bureau.` },
+        { title: "Say what's wrong", body: `${bot}, our AI assistant, explains each item in plain words. You mark only what you believe is inaccurate, and you say why.` },
+        { title: "We mail, you follow", body: "Your team prepares and mails the letters. My Case shows each letter and the next review date." },
       ],
       cta: "The full journey",
     },
@@ -431,7 +431,7 @@ const enCopy = (diy: boolean): SiteCopy => ({
     },
     pricing: {
       title: diy ? "Two ways to pay, both written before you sign" : "How you pay, written before you sign",
-      lead: `We explain the plan before you sign. With ${brand} Complete, you're charged each month right after your letters are mailed.${diy ? ` ${brand} DIY is a simple monthly subscription, charged after your 3 business days to cancel.` : ""}`,
+      lead: `We explain the plan before you sign. With ${brand} Complete, we charge only after completing the work covered by each payment.${diy ? ` ${brand} DIY is a simple monthly subscription, charged after your 3 business days to cancel.` : ""}`,
       points: [
         diy ? "No fee to sign up; with Complete, nothing when letters are only prepared" : "No fee to sign up, and nothing when letters are only prepared",
         "The most you'll pay, written before you sign",
@@ -474,10 +474,10 @@ const enCopy = (diy: boolean): SiteCopy => ({
   pricing: {
     eyebrow: "Pricing",
     title: diy ? "Two options, honest prices" : "Clear, honest prices",
-    lead: `${BRAND.name} Complete is charged each month right after your letters are mailed, never before. Federal law says a credit repair company can't charge before the work, and our billing is built so it can't.${diy ? ` ${BRAND.name} DIY is a simple monthly subscription, charged after your 3 business days to cancel.` : ""}`,
+    lead: `Your ${BRAND.name} Complete plan sets the amount and schedule. We charge after the covered work is done. Credit monitoring renews separately with the provider.${diy ? ` ${BRAND.name} DIY is a simple monthly subscription, charged after your 3 business days to cancel.` : ""}`,
     plansTitle: "Plans",
-    noPlans: "Plans and prices are explained before you sign.",
-    noPlansSub: `A person on our team goes over the plan with you. It is written in your agreement, with the most you'll pay. ${brand} Complete is charged each month right after your letters are mailed.${diy ? ` ${brand} DIY is a simple monthly subscription, after your 3 business days to cancel.` : ""}`,
+    noPlans: "A public price is pending.",
+    noPlansSub: `Ask for a written quote for ${brand} Complete before you share documents. Check the maximum cost, which services each charge covers and when payments are due.${diy ? ` ${brand} DIY is a simple monthly subscription, after your 3 business days to cancel.` : ""}`,
     planMost: "Most you'll pay",
     rulesTitle: `How every ${BRAND.name} Complete charge works`,
     rules: [
@@ -490,7 +490,7 @@ const enCopy = (diy: boolean): SiteCopy => ({
     includedTitle: "Included for everyone",
     includedLead: "Whatever the plan, the service is the same.",
     monitoringTitle: "Credit monitoring is separate",
-    monitoring: `The service needs ${monitoringName("en")}. You buy it from the monitoring service and pay them directly, not us. You can cancel it with them.`,
+    monitoring: `The service needs ${monitoringName("en")}. You buy it from the monitoring service and pay them directly, not us. It can renew even if you cancel ${brand}. Check the renewal price and date at checkout. Cancel directly with the provider.`,
     disclosure: AFFILIATE_DISCLOSURE.en,
     cancelTitle: "Changing your mind",
     cancel: [
@@ -579,7 +579,7 @@ const enCopy = (diy: boolean): SiteCopy => ({
       },
       {
         q: "When am I charged?",
-        a: `With ${brand} Complete, each month right after your letters are mailed: never at sign-up, and never more than once every 30 days.${diy ? ` ${brand} DIY is a simple monthly subscription, charged after your 3 business days to cancel.` : ""}`,
+        a: `On the ${brand} Complete monthly mailing plan, we charge each month right after your letters are mailed. There is no sign-up charge. Check your written plan for the exact schedule.${diy ? ` ${brand} DIY is a simple monthly subscription, charged after your 3 business days to cancel.` : ""}`,
       },
       {
         q: "Is there a sign-up or setup fee?",
@@ -591,7 +591,7 @@ const enCopy = (diy: boolean): SiteCopy => ({
       },
       {
         q: "Can I cancel?",
-        a: `Yes. You have 3 business days after signing to cancel at no cost. After that you can end the service any time. With ${brand} Complete you pay only for work already done${diy ? `; with ${brand} DIY no new month is charged` : ""}.`,
+        a: `Yes. You have 3 business days after signing to cancel at no cost. Cancel your monitoring separately with its provider to stop renewal. After the initial period you can end our service any time. With ${brand} Complete you pay only for work already done${diy ? `; with ${brand} DIY no new month is charged` : ""}.`,
       },
       {
         q: "How long does it take?",
@@ -663,7 +663,7 @@ const enCopy = (diy: boolean): SiteCopy => ({
     title: "A credit services company that shows its work",
     lead: `${brand} helps people dispute what they believe is wrong on their credit reports. You decide; our team prepares and mails the letters; you see every step.`,
     storyTitle: "Our story",
-    storyPending: "A note from our founder is coming soon.",
+    storyPending: "You decide which entries look wrong and tell us why. A team member reviews your explanation and the evidence before mailing. You can see the letters in My Case and ask a person about any step.",
     charactersTitle: `Meet ${bot}, our AI assistant`,
     alti: `${bot} is our AI assistant. He explains your report in plain words, in English or Spanish. ${bot} is artificial intelligence, not a person and not a lawyer. Every message he writes says so.`,
     altibot: `You may also spot ${BRAND.cameo}, a small robot who carries the envelopes in our animations. ${BRAND.cameo} doesn't chat. When a person on our team writes to you, you see their own name.`,
@@ -708,6 +708,8 @@ const enCopy = (diy: boolean): SiteCopy => ({
       { title: "What we collect", body: "Your contact details and your answers in the app. Your ID and proof of address. Your credit report, through your monitoring service. Your messages with us." },
       { title: "Why", body: "To prepare and mail your letters, keep you posted, bill for work done, and meet the law's record-keeping rules." },
       { title: "Who sees it", body: "You and the people on your team who work on your case. A partner sees your progress only if you choose to share it." },
+      { title: "Documents and AI", body: "We store original uploads in private storage. When automated review is enabled, an AI provider may process documents and extract information. Our hosting, messaging and mailing providers process information to deliver their services. Ask us about providers, retention and deletion before uploading." },
+      { title: "Where to share", body: "Use the upload area in your account. Keep identity documents, credit reports, passwords and taxpayer numbers out of WhatsApp and chat. Your monitoring subscription renews separately. Cancel with the provider to stop renewal." },
       { title: "Payments", body: "Card and bank numbers are typed into the payment processor's own fields. We receive a token, never the numbers." },
       { title: "Cookies", body: "One to remember your language. One for 60 days if a partner's link sent you. And the ones that keep you signed in." },
       { title: "Your choices", body: "You can ask us for a copy of what we hold, or stop messages, by writing to us." },
@@ -805,13 +807,13 @@ const esCopy = (diy: boolean): SiteCopy => ({
   },
   home: {
     eyebrow: "Ayuda con tu reporte de crédito, en inglés o en español",
-    headline: "¿Algo mal en tu reporte de crédito?",
-    headlineAccent: "Un equipo real se encarga de las cartas.",
-    lead: "Tú nos dices qué está mal. Nuestro equipo prepara y envía las cartas de disputa, y tú ves cada una, con sus fechas, en tu app.",
+    headline: "Entiende tu crédito.",
+    headlineAccent: "Da el siguiente paso.",
+    lead: "Tú nos dices qué está mal. Nuestro equipo prepara y envía las cartas de disputa. Compara tus reportes y sigue las respuestas en un solo lugar.",
     heroPoints: [diy ? "Complete: se cobra después de enviar tus cartas. DIY: una suscripción mensual sencilla" : "Se cobra cada mes, justo después de enviar tus cartas", "Cada carta y cada fecha, en tu app", `Un equipo en WhatsApp, y ${bot}, nuestra IA`],
     demo: {
-      title: "Pruébalo: 20 segundos con un punto de ejemplo",
-      lead: `Así funciona la app. ${bot}, nuestro asistente con IA, te explica un punto. Tú decides. Luego ves qué pasa y cuándo.`,
+      title: "Prueba con una cuenta de ejemplo",
+      lead: `${bot}, nuestro asistente con IA, te explica. Tú decides qué parece incorrecto.`,
       label: "Ejemplo · datos de muestra",
       itemKind: "Cobranza",
       itemHeader: "Un punto de tu reporte",
@@ -866,10 +868,10 @@ const esCopy = (diy: boolean): SiteCopy => ({
       title: "Cómo funciona",
       lead: "Cuatro pasos. Tú tomas las decisiones; el equipo hace el papeleo y el envío.",
       steps: [
-        { title: "Habla con nosotros", body: "Escribe a una persona por WhatsApp, o empieza en línea. Te explicamos el plan y lo máximo que pagarás antes de que firmes nada." },
-        { title: "Trae tu reporte", body: `Conectas ${monitoringName("es")} y subes tu identificación y un comprobante de domicilio. Tu equipo trae tu reporte de los tres burós.` },
-        { title: "Di qué está mal", body: `${bot} te explica cada punto en palabras simples. Tú marcas solo lo que crees inexacto, y dices por qué.` },
-        { title: "Enviamos, tú sigues", body: "Tu equipo prepara y envía las cartas. Mi caso te muestra cada carta y sus fechas. Más o menos cada 40 días, revisamos de nuevo." },
+        { title: "Habla con nosotros", body: "Empieza en línea. Pide el plan por escrito, las fechas de cobro y el precio máximo antes de firmar." },
+        { title: "Trae tu reporte", body: `Usa tu cuenta privada para compartir tu reporte y documentos de identidad. Tu equipo revisa la información de cada buró.` },
+        { title: "Di qué está mal", body: `${bot}, nuestro asistente con IA, te explica cada punto en palabras simples. Tú marcas solo lo que crees inexacto, y dices por qué.` },
+        { title: "Enviamos, tú sigues", body: "Tu equipo prepara y envía las cartas. Mi caso te muestra cada carta y la fecha de la próxima revisión." },
       ],
       cta: "El recorrido completo",
     },
@@ -935,7 +937,7 @@ const esCopy = (diy: boolean): SiteCopy => ({
     },
     pricing: {
       title: diy ? "Dos formas de pagar, las dos por escrito antes de firmar" : "Cómo pagas, por escrito antes de firmar",
-      lead: `Te explicamos el plan antes de que firmes. Con ${brand} Complete, se cobra cada mes justo después de enviar tus cartas.${diy ? ` ${brand} DIY es una suscripción mensual sencilla, que se cobra después de tus 3 días hábiles para cancelar.` : ""}`,
+      lead: `Te explicamos el plan antes de que firmes. Con ${brand} Complete, se cobra solo después de terminar el trabajo que cubre cada pago.${diy ? ` ${brand} DIY es una suscripción mensual sencilla, que se cobra después de tus 3 días hábiles para cancelar.` : ""}`,
       points: [
         diy ? "Sin cuota de inscripción; con Complete, nada cuando las cartas solo están preparadas" : "Sin cuota de inscripción, y nada cuando las cartas solo están preparadas",
         "Lo máximo que pagarás, por escrito antes de firmar",
@@ -978,10 +980,10 @@ const esCopy = (diy: boolean): SiteCopy => ({
   pricing: {
     eyebrow: "Precios",
     title: diy ? "Dos opciones, precios claros" : "Precios claros y honestos",
-    lead: `${BRAND.name} Complete se cobra cada mes justo después de enviar tus cartas, nunca antes. La ley federal dice que una empresa de reparación de crédito no puede cobrar antes del trabajo. Nuestros cobros están hechos para que no pueda.${diy ? ` ${BRAND.name} DIY es una suscripción mensual sencilla, que se cobra después de tus 3 días hábiles para cancelar.` : ""}`,
+    lead: `Tu plan de ${BRAND.name} Complete fija el monto y las fechas. Cobramos después de terminar el trabajo correspondiente. El monitoreo se renueva por separado con el proveedor.${diy ? ` ${BRAND.name} DIY es una suscripción mensual sencilla, que se cobra después de tus 3 días hábiles para cancelar.` : ""}`,
     plansTitle: "Planes",
-    noPlans: "Los planes y los precios se explican antes de que firmes.",
-    noPlansSub: `Una persona del equipo repasa el plan contigo. Queda escrito en tu acuerdo, con lo máximo que pagarás. ${brand} Complete se cobra cada mes justo después de enviar tus cartas.${diy ? ` ${brand} DIY es una suscripción mensual sencilla, después de tus 3 días hábiles para cancelar.` : ""}`,
+    noPlans: "El precio público está pendiente.",
+    noPlansSub: `Pide una cotización por escrito para ${brand} Complete antes de compartir documentos. Revisa el precio máximo, los servicios que cubre cada cobro y las fechas de pago.${diy ? ` ${brand} DIY es una suscripción mensual sencilla, después de tus 3 días hábiles para cancelar.` : ""}`,
     planMost: "Lo máximo que pagarás",
     rulesTitle: `Cómo funciona cada cobro de ${BRAND.name} Complete`,
     rules: [
@@ -994,7 +996,7 @@ const esCopy = (diy: boolean): SiteCopy => ({
     includedTitle: "Incluido para todos",
     includedLead: "Sea cual sea el plan, el servicio es el mismo.",
     monitoringTitle: "El monitoreo de crédito va aparte",
-    monitoring: `El servicio necesita ${monitoringName("es")}. La contratas con el servicio de monitoreo y le pagas directo a él, no a nosotros. Puedes cancelarla con ellos.`,
+    monitoring: `El servicio necesita ${monitoringName("es")}. La contratas con el servicio de monitoreo y le pagas directo a él, no a nosotros. Puede renovarse aunque canceles con ${brand}. Confirma la fecha y el precio de renovación al contratarla. Cancélala directamente con el proveedor.`,
     disclosure: AFFILIATE_DISCLOSURE.es,
     cancelTitle: "Si cambias de opinión",
     cancel: [
@@ -1016,7 +1018,7 @@ const esCopy = (diy: boolean): SiteCopy => ({
       },
       {
         title: "2. Llega tu reporte",
-        body: `Conectas ${monitoringName("es")} y subes tu identificación y un comprobante de domicilio. Tu equipo trae tu reporte de los tres burós.`,
+        body: `Usa tu cuenta privada para compartir tu reporte y documentos de identidad. Tu equipo revisa la información de cada buró.`,
         alt: "Mi caso, con los pasos de un caso y sus fechas",
         caption: "Mi caso: qué está pasando y qué sigue",
       },
@@ -1083,7 +1085,7 @@ const esCopy = (diy: boolean): SiteCopy => ({
       },
       {
         q: "¿Cuándo me cobran?",
-        a: `Con ${brand} Complete, cada mes justo después de enviar tus cartas: nunca al firmar, y nunca más de una vez cada 30 días.${diy ? ` ${brand} DIY es una suscripción mensual sencilla, que se cobra después de tus 3 días hábiles para cancelar.` : ""}`,
+        a: `En el plan mensual de envío de cartas de ${brand} Complete, cobramos cada mes justo después de enviar tus cartas. No se cobra al firmar. Consulta las fechas de tu plan por escrito.${diy ? ` ${brand} DIY es una suscripción mensual sencilla, que se cobra después de tus 3 días hábiles para cancelar.` : ""}`,
       },
       {
         q: "¿Hay cuota de inscripción o de apertura?",
@@ -1095,7 +1097,7 @@ const esCopy = (diy: boolean): SiteCopy => ({
       },
       {
         q: "¿Puedo cancelar?",
-        a: `Sí. Tienes 3 días hábiles después de firmar para cancelar sin costo. Después puedes terminar el servicio cuando quieras. Con ${brand} Complete pagas solo el trabajo ya hecho${diy ? `; con ${brand} DIY no se cobra ningún mes nuevo` : ""}.`,
+        a: `Sí. Tienes 3 días hábiles después de firmar para cancelar sin costo. Para detener la renovación del monitoreo, cancélalo aparte con el proveedor. Después del plazo inicial puedes terminar nuestro servicio cuando quieras. Con ${brand} Complete pagas solo el trabajo ya hecho${diy ? `; con ${brand} DIY no se cobra ningún mes nuevo` : ""}.`,
       },
       {
         q: "¿Cuánto tarda?",
@@ -1167,7 +1169,7 @@ const esCopy = (diy: boolean): SiteCopy => ({
     title: "Una empresa de servicios de crédito que muestra su trabajo",
     lead: `${brand} ayuda a las personas a disputar lo que creen que está mal en sus reportes de crédito. Tú decides; nuestro equipo prepara y envía las cartas; tú ves cada paso.`,
     storyTitle: "Nuestra historia",
-    storyPending: "Muy pronto, unas palabras de nuestro fundador.",
+    storyPending: "Tú decides qué datos parecen incorrectos y nos explicas por qué. Una persona del equipo revisa tu explicación y las pruebas antes del envío. Puedes ver las cartas en Mi caso y preguntar al equipo sobre cualquier paso.",
     charactersTitle: `Conoce a ${bot}, nuestro asistente con IA`,
     alti: `${bot} es nuestro asistente con IA. Te explica tu reporte en palabras simples, en inglés o en español. ${bot} es inteligencia artificial, no una persona ni un abogado. Cada mensaje suyo lo dice.`,
     altibot: `También verás a ${BRAND.cameo}, un pequeño robot que lleva los sobres en nuestras animaciones. ${BRAND.cameo} no conversa. Cuando una persona del equipo te escribe, ves su propio nombre.`,
@@ -1212,6 +1214,8 @@ const esCopy = (diy: boolean): SiteCopy => ({
       { title: "Qué recopilamos", body: "Tus datos de contacto y tus respuestas en la app. Tu identificación y tu comprobante de domicilio. Tu reporte de crédito, por tu servicio de monitoreo. Tus mensajes con nosotros." },
       { title: "Para qué", body: "Para preparar y enviar tus cartas, mantenerte al tanto, cobrar el trabajo hecho y cumplir las reglas de la ley sobre registros." },
       { title: "Quién lo ve", body: "Tú y las personas de tu equipo que trabajan en tu caso. Un socio ve tu avance solo si tú decides compartirlo." },
+      { title: "Documentos e IA", body: "Guardamos los originales en almacenamiento privado. Si está activa la revisión automática, un proveedor de IA puede procesar documentos y extraer datos. Los proveedores de alojamiento, mensajería y correo procesan información para prestar sus servicios. Pregúntanos por los proveedores, los plazos de conservación y la eliminación antes de subir archivos." },
+      { title: "Dónde compartir", body: "Sube archivos desde tu cuenta. Evita compartir documentos de identidad, reportes de crédito, contraseñas y números de identificación fiscal por WhatsApp o chat. El monitoreo se renueva por separado. Cancélalo con el proveedor para detener la renovación." },
       { title: "Pagos", body: "Los números de tarjeta y de banco se escriben en los campos del procesador de pagos. Recibimos un código, nunca los números." },
       { title: "Cookies", body: "Una para recordar tu idioma. Una por 60 días si llegaste por el enlace de un socio. Y las que mantienen tu sesión abierta." },
       { title: "Tus opciones", body: "Puedes pedirnos una copia de lo que tenemos, o dejar de recibir mensajes, escribiéndonos." },

@@ -69,7 +69,7 @@ export type WindowState = { state: "open"; hoursLeft: number; closing: boolean }
 export function whatsappWindow(lastInboundAt: string | null, now: Date): WindowState {
   if (!lastInboundAt) return { state: "closed" };
   const left = Date.parse(lastInboundAt) + WHATSAPP_WINDOW_HOURS * HOUR - now.getTime();
-  if (left <= 0) return { state: "closed" };
+  if (!Number.isFinite(left) || left <= 0 || left > WHATSAPP_WINDOW_HOURS * HOUR) return { state: "closed" };
   return { state: "open", hoursLeft: Math.max(1, Math.ceil(left / HOUR)), closing: left <= 4 * HOUR };
 }
 

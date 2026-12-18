@@ -34,6 +34,8 @@ export default function VideoPanel({ review, video, teammate, onChanged, onDelet
 
   const WHY: Record<string, string> = {
     opted_out: t("Pidió que no le escribamos (BAJA/STOP).", "They asked us to stop writing (STOP)."),
+    no_consent: t("No consta autorización para enviar la revisión. Confírmala en el formulario privado.", "No permission to send this review is on file. Confirm it in the private form."),
+    send_failed: t("El proveedor no aceptó el envío. Verifica la conexión y vuelve a intentarlo.", "The provider did not accept the message. Check the connection and retry."),
     window_closed: t("Pasaron más de 24 horas desde su último mensaje y la plantilla del video no está aprobada en Meta todavía. Mándalo por correo o copia el enlace.", "It's been over 24 hours since their last message and the video template isn't approved in Meta yet. Send it by email or copy the link."),
     sms_off: t("Los mensajes de texto están apagados.", "Text messages are off."),
     sms_no_consent: t("No aceptó recibir mensajes de texto.", "They didn't agree to text messages."),
@@ -45,6 +47,7 @@ export default function VideoPanel({ review, video, teammate, onChanged, onDelet
   const send = async (channel: SendChannel) => {
     setBusy(channel);
     setNote(null);
+    setCopied(null);
     const result = await sendVideo(review.id, video.id, channel, (link) => videoMessage(review.locale, { firstName: review.firstName, teammate, link }));
     setBusy(null);
     if (!result.ok) {
@@ -108,20 +111,23 @@ export default function VideoPanel({ review, video, teammate, onChanged, onDelet
           </li>
         ))}
       </ul>
+      <p className="mt-2 text-[13px] leading-snug text-slate-600">
+        {t("Cada enlace nuevo desactiva el anterior. Preparar un correo o copiar el mensaje no confirma el envío. Comparte solo el enlace privado por el canal autorizado.", "Each new link disables the previous one. Drafting an email or copying a message does not confirm sending. Share only the private link through an authorized channel.")}
+      </p>
       {video.sentAt && <p className="mt-1 text-[12px] text-slate-500">{t(`El enlace vence: ${shortDateTime(video.expiresAt, locale)}. Mandarlo otra vez crea un enlace nuevo.`, `The link expires ${shortDateTime(video.expiresAt, locale)}. Sending again makes a new link.`)}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className={GOLD_ROW_BUTTON} disabled={busy !== null || !wa || wa === "opted_out" || wa === "window_closed"} onClick={() => send("whatsapp")} data-testid="send-whatsapp">
+        <button type="button" className={GOLD_ROW_BUTTON} disabled={busy !== null || !wa || wa === "opted_out" || wa === "no_consent" || wa === "window_closed"} onClick={() => send("whatsapp")} data-testid="send-whatsapp">
           {busy === "whatsapp" ? t("Enviando…", "Sending…") : video.sentAt ? t("Mandar otra vez por WhatsApp", "Send again on WhatsApp") : t("Mandar por WhatsApp", "Send on WhatsApp")}
         </button>
         <button type="button" className={ROW_BUTTON} disabled={busy !== null || !options?.email} onClick={() => send("email")} data-testid="send-email">
-          {t("Por correo", "By email")}
+          {t("Preparar correo", "Prepare email")}
         </button>
         {options?.sms !== "off" && options && (
           <button type="button" className={ROW_BUTTON} disabled={busy !== null || options.sms !== "ready"} onClick={() => send("sms")} data-testid="send-sms">
             {t("Por mensaje de texto", "By text message")}
           </button>
         )}
-        <button type="button" className={ROW_BUTTON} disabled={busy !== null} onClick={() => send("copy")} data-testid="send-copy">
+        <button type="button" className={ROW_BUTTON} disabled={busy !== null || !wa || wa === "opted_out" || wa === "no_consent"} onClick={() => send("copy")} data-testid="send-copy">
           {t("Copiar el mensaje", "Copy the message")}
         </button>
       </div>

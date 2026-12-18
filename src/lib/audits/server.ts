@@ -180,7 +180,7 @@ export async function loadSendContext(db: SupabaseClient, reader: SupabaseClient
     const consent = Boolean((live as Row | null)?.consent_messages_at);
     const options: AuditSendOptions = {
       email: !email ? "no_email" : !consent ? "no_consent" : out ? "opted_out" : !emailConfigured(env) ? "not_configured" : "ready",
-      whatsapp: out ? "opted_out" : "ready",
+      whatsapp: out ? "opted_out" : !consent ? "no_consent" : !phone ? "no_phone" : "ready",
       emailMasked: maskEmail(email),
       phone,
       locale: audit.locale,
@@ -197,7 +197,7 @@ export function clientSendOptions(client: Pick<StaffClient, "email" | "optOut" |
   const out = Boolean(client.optOut);
   return {
     email: !client.email ? "no_email" : !client.signedUpAt || client.notificationSettings?.email === false ? "no_consent" : out ? "opted_out" : !emailConfigured(env) ? "not_configured" : "ready",
-    whatsapp: out ? "opted_out" : "ready",
+    whatsapp: out ? "opted_out" : !client.signedUpAt || client.notificationSettings?.whatsapp === false ? "no_consent" : !client.phone ? "no_phone" : "ready",
     emailMasked: maskEmail(client.email),
     phone: client.phone,
     locale,
@@ -255,10 +255,11 @@ export async function sendAudit(
     await rotate(db, audit.id, token, expires);
   }
 
-  const { data: row } = await db.from("lead_audits").select("sent_via").eq("id", audit.id).maybeSingle();
-  const via = new Set(((row as Row | null)?.sent_via as string[] | null) ?? []);
-  via.add(input.channel);
-  await db.from("lead_audits").update({ sent_at: input.now.toISOString(), sent_via: [...via] }).eq("id", audit.id);
+  // A WhatsApp link is prepared for a teammate, never confirmed as delivered.
+  if (sent) {
+    const { error } = await db.from("lead_audits").update({ sent_at: input.now.toISOString(), sent_via: ["email"] }).eq("id", audit.id);
+    if (error) throw new Error(`lead_audits delivery: ${error.message}`);
+  }
   await recordEvent(db, audit, input.channel === "email" ? "sent_email" : "whatsapp_copied", teammate, input.now);
   return {
     ok: true,

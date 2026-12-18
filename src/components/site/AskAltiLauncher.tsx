@@ -114,11 +114,11 @@ export default function AskAltiLauncher({
       >
         <div className="flex gap-2.5">
           {ctas.start.external ? (
-            <a href={ctas.start.href} target="_blank" rel="noopener" tabIndex={bar ? 0 : -1} className="pressable flex h-12 flex-1 items-center justify-center rounded-full bg-amber-400 text-[16px] font-semibold text-blue-900">
+            <a href={ctas.start.href} target="_blank" rel="noopener" tabIndex={bar ? 0 : -1} className="pressable flex h-12 min-w-0 flex-1 items-center justify-center rounded-full bg-amber-400 px-2 text-center text-[14px] leading-tight min-[365px]:text-[16px] font-semibold text-blue-900">
               {barLabel}
             </a>
           ) : (
-            <Link href={ctas.start.href} tabIndex={bar ? 0 : -1} className="pressable flex h-12 flex-1 items-center justify-center rounded-full bg-amber-400 text-[16px] font-semibold text-blue-900">
+            <Link href={ctas.start.href} tabIndex={bar ? 0 : -1} className="pressable flex h-12 min-w-0 flex-1 items-center justify-center rounded-full bg-amber-400 px-2 text-center text-[14px] leading-tight min-[365px]:text-[16px] font-semibold text-blue-900">
               {barLabel}
             </Link>
           )}
@@ -128,10 +128,10 @@ export default function AskAltiLauncher({
             onPointerDown={prefetch}
             tabIndex={bar ? 0 : -1}
             aria-label={copy.open}
-            className="pressable flex h-12 items-center gap-2 rounded-full bg-white/10 pl-1.5 pr-4 text-[15px] font-semibold text-white ring-1 ring-inset ring-white/20"
+            className="pressable flex h-12 items-center gap-2 rounded-full bg-white/10 pl-1.5 pr-1.5 text-[15px] min-[365px]:pr-4 font-semibold text-white ring-1 ring-inset ring-white/20"
           >
             <CharacterAvatar character="assistant" size={36} decorative />
-            {copy.launcher}
+            <span className="max-[365px]:sr-only">{copy.launcher}</span>
           </button>
         </div>
       </div>

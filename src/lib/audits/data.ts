@@ -76,7 +76,7 @@ export async function auditSendOptions(target: AuditTarget, audit: AuditRecord):
     const c = target.client;
     return {
       email: !c.email ? "no_email" : c.notificationSettings?.email === false ? "no_consent" : c.optOut ? "opted_out" : "ready",
-      whatsapp: c.optOut ? "opted_out" : "ready",
+      whatsapp: c.optOut ? "opted_out" : !c.signedUpAt || c.notificationSettings?.whatsapp === false ? "no_consent" : !c.phone ? "no_phone" : "ready",
       emailMasked: maskEmail(c.email),
       phone: c.phone,
       locale: audit.locale,
@@ -88,6 +88,7 @@ export async function auditSendOptions(target: AuditTarget, audit: AuditRecord):
 
 export async function sendAuditTo(target: AuditTarget, audit: AuditRecord, channel: AuditSendChannel, teammate: string, options: AuditSendOptions | null): Promise<AuditSendResult> {
   if (isDemoMode()) {
+    if (!options || options[channel] !== "ready") return { ok: false, code: options?.[channel] ?? "offline" };
     const link = `${window.location.origin}/auditoria/${audit.id}`;
     const firstName = target.kind === "lead" ? target.firstName?.split(" ")[0] ?? null : target.client.firstName;
     const words = { firstName, teammate, link };

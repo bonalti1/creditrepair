@@ -2,7 +2,7 @@ import { localDay } from "../autopilot/clock";
 import { BRAND } from "../brand";
 import { containsTaxpayerNumber } from "../aftercare/itin";
 import { checkStaffReply, type ReplyProblem } from "../staff/conversation";
-import { partnerKindOf, REFERRAL_STATUSES, type CareTeamMember, type PartnerKind, type PartnerReferral, type ReferralStatus } from "./rules";
+import { partnerKindOf, partnerLink, REFERRAL_CODE, REFERRAL_STATUSES, type CareTeamMember, type PartnerKind, type PartnerReferral, type ReferralStatus } from "./rules";
 import { partnerMilestones, type PartnerMilestone, type PartnerProgress } from "./sharing";
 
 // The partner portal's pure rules (docs/PARTNERS.md, "The partner portal"):
@@ -136,17 +136,17 @@ export function shareRequestText(locale: L, clientFirstName: string, partnerShow
 export const SHARE_REQUEST_CARD: Record<L, { title: (partner: string) => string; body: string; choose: string; later: string; asked: (partner: string, day: string) => string }> = {
   en: {
     title: (partner) => `${first(partner)} asked to follow your progress`,
-    body: "It is your choice. Nothing is shared unless you turn it on, and they never see your credit report.",
+    body: "It is your choice. They see the referral status. You choose whether to share progress. They never see your credit report.",
     choose: "See what they would see",
     later: "Not now",
-    asked: (partner, day) => `${first(partner)} asked on ${day} to follow your progress. Nothing is shared unless you choose it below.`,
+    asked: (partner, day) => `${first(partner)} asked on ${day} to follow your progress. Your progress stays private unless you choose to share it below.`,
   },
   es: {
     title: (partner) => `${first(partner)} pidió seguir tu avance`,
-    body: "Es tu decisión. No se comparte nada si no lo activas, y nunca ve tu reporte de crédito.",
+    body: "Es tu decisión. Ve el estado de la referencia. Tú decides si compartes tu avance. Nunca ve tu reporte de crédito.",
     choose: "Ver lo que vería",
     later: "Ahora no",
-    asked: (partner, day) => `${first(partner)} pidió el ${day} seguir tu avance. No se comparte nada si no lo eliges abajo.`,
+    asked: (partner, day) => `${first(partner)} pidió el ${day} seguir tu avance. Tu avance sigue siendo privado a menos que decidas compartirlo abajo.`,
   },
 };
 
@@ -290,7 +290,7 @@ export function kitMessages(partner: { name: string; kind: string }, link: strin
           key: "email",
           locale,
           title: "Email",
-          text: `Subject: Help with your credit report\n\nHi,\n\n${KIND_INTRO.en[kind]}, and many of my clients ask about their credit report. I recommend ${brand}: a team that reviews your report with you, in English or Spanish. You decide what looks wrong; they prepare and mail the dispute letters and keep you posted with dates. They explain the plan and its price in writing before you sign anything, and you have 3 business days to cancel at no cost. Nobody can promise results: the bureaus decide.\n\nIf you want, you can let me follow your progress (steps and dates only, never your credit report). That is your choice.\n\nStart here: ${link}\n\n${fees}\n\n${name}`,
+          text: `Subject: Help with your credit report\n\nHi,\n\n${KIND_INTRO.en[kind]}, and many of my clients ask about their credit report. I recommend ${brand}: a team that reviews your report with you, in English or Spanish. You decide what looks wrong; they prepare and mail the dispute letters and keep you posted with dates. They explain the plan and its price in writing before you sign anything, and you have 3 business days to cancel at no cost. Nobody can promise results: the bureaus decide.\n\nOpen the link yourself. Please keep your documents private. I can see the referral status. You decide whether to share your progress through your account and can stop any time. I never see your credit report.\n\nStart here: ${link}\n\n${fees}\n\n${name}`,
         },
         {
           key: "post",
@@ -311,7 +311,7 @@ export function kitMessages(partner: { name: string; kind: string }, link: strin
           key: "email",
           locale,
           title: "Correo",
-          text: `Asunto: Ayuda con tu reporte de crédito\n\nHola:\n\n${KIND_INTRO.es[kind]}, y muchos de mis clientes preguntan por su reporte de crédito. Te recomiendo ${brand}: un equipo que revisa tu reporte contigo, en inglés o en español. Tú decides qué está mal; ellos preparan y envían las cartas de disputa y te avisan de cada paso con fechas. Te explican el plan y su precio por escrito antes de que firmes, y tienes 3 días hábiles para cancelar sin costo. Nadie puede prometer resultados: los burós deciden.\n\nSi quieres, puedes dejar que yo siga tu avance (solo pasos y fechas, nunca tu reporte). Es tu decisión.\n\nEmpieza aquí: ${link}\n\n${fees}\n\n${name}`,
+          text: `Asunto: Ayuda con tu reporte de crédito\n\nHola:\n\n${KIND_INTRO.es[kind]}, y muchos de mis clientes preguntan por su reporte de crédito. Te recomiendo ${brand}: un equipo que revisa tu reporte contigo, en inglés o en español. Tú decides qué está mal; ellos preparan y envían las cartas de disputa y te avisan de cada paso con fechas. Te explican el plan y su precio por escrito antes de que firmes, y tienes 3 días hábiles para cancelar sin costo. Nadie puede prometer resultados: los burós deciden.\n\nAbre tú el enlace. Por favor, guarda tus documentos en privado. Puedo ver el estado de la referencia. Tú decides si compartes tu avance desde tu cuenta y puedes dejar de hacerlo cuando quieras. Nunca veo tu reporte.\n\nEmpieza aquí: ${link}\n\n${fees}\n\n${name}`,
         },
         {
           key: "post",
@@ -323,6 +323,22 @@ export function kitMessages(partner: { name: string; kind: string }, link: strin
     }
   }
   return out;
+}
+
+/** Build downloads and share text exclusively from the public referral URL.
+ * Never carry a portal path, private query parameters or a client record. */
+export function referralKit(origin: string, code: string, partner: { name: string; kind: string }, commissionsEnabled: boolean) {
+  if (!REFERRAL_CODE.test(code)) return null;
+  const site = new URL(origin);
+  if (!["http:", "https:"].includes(site.protocol)) return null;
+  const link = partnerLink(site.origin, code);
+  const messages = kitMessages(partner, link, commissionsEnabled);
+  const download = [
+    brand,
+    link,
+    ...messages.map((m) => `[${m.locale.toUpperCase()}] ${m.title}\n${m.text}`),
+  ].join("\n\n");
+  return { link, messages, download };
 }
 
 /** The printable flyer's words (/conoce/<code>/imprimir). */

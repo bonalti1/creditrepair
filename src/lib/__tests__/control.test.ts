@@ -9,6 +9,7 @@ import { autopilotSamples, composeAutoReply, decideAutoReply, handoffReason, lab
 import { conversationProvider, conversationProviderName, highlevelConversations } from "../leads/conversations";
 import { buildDemoLeadRecords, buildDemoLeads } from "../leads/demo";
 import { demoLeadDraftCaller, draftLeadReply, LEAD_DRAFT_SYSTEM_PROMPT } from "../leads/drafts";
+import { checkLeadReply, followUp, priorityLeads } from "../leads/followUp";
 import { effectiveStage, filterLeads, HANDOFF_LABELS, isPersonStage, SOURCE_LABELS, STAGE_HELP, STAGE_LABELS, waitingSince, whatsappWindow } from "../leads/inbox";
 import { leadQuality, QUALITY_TEXT } from "../leads/metrics";
 import { LEAD_TEMPLATES, renderLeadTemplate } from "../leads/templates";
@@ -114,6 +115,39 @@ describe("waiting and WhatsApp's 24 hours", () => {
     expect(filterLeads(list, "unassigned", "ana").map((l) => l.id)).toEqual(["b"]);
     expect(filterLeads(list, "waiting", "ana").map((l) => l.id)).toEqual(["a", "b"]);
     expect(filterLeads(list, "archived", "ana").map((l) => l.id)).toEqual(["c"]);
+  });
+});
+
+describe("prioritized follow-up", () => {
+  it("places personal handoffs, closing reply windows and oldest unanswered requests first without changing the inbox", () => {
+    const list = [
+      lead({ id: "recent" }),
+      lead({ id: "closing", lastInboundAt: ago(21 * HOUR) }),
+      lead({ id: "person", handoff: { at: ago(MIN), reason: "complaint" } }),
+      lead({ id: "older", lastInboundAt: ago(HOUR) }),
+      lead({ id: "stop", optedOutAt: ago(MIN) }),
+      lead({ id: "signed", signedAt: ago(MIN) }),
+      lead({ id: "closed", stage: "closed_lost" }),
+      lead({ id: "owner", lastInboundAt: null, salesperson: null }),
+    ];
+    expect(priorityLeads(list, NOW).map((l) => l.id)).toEqual(["person", "closing", "older", "recent", "owner"]);
+    expect(list[0]!.id).toBe("recent");
+    expect(list.every((l) => !l.lastHumanAt)).toBe(true);
+  });
+
+  it("requires permission before a template and closes invalid message windows", () => {
+    expect(followUp(lead({ lastInboundAt: ago(25 * HOUR) }), NOW)?.action).toBe("consent");
+    expect(followUp(lead({ lastInboundAt: ago(25 * HOUR), whatsappConsentAt: ago(28 * HOUR) }), NOW)?.action).toBe("template");
+    expect(whatsappWindow("not a date", NOW)).toEqual({ state: "closed" });
+    expect(whatsappWindow(ago(-HOUR), NOW)).toEqual({ state: "closed" });
+  });
+
+  it("keeps documents in the portal, including in generated drafts and team replies", () => {
+    expect(checkLeadReply("Please send me your report on WhatsApp.", "en")).toHaveLength(1);
+    expect(checkLeadReply("Mándeme su identificación por WhatsApp.", "es")).toHaveLength(1);
+    expect(checkLeadReply("Never send me your report. Please use the private link.", "en")).toEqual([]);
+    expect(checkLeadReply("Suba su reporte en el portal privado.", "es")).toEqual([]);
+    expect(checkLeadReply("We will remove every account, guaranteed.", "en").length).toBeGreaterThan(0);
   });
 });
 

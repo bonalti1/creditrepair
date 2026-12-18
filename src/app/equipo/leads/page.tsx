@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getLeadData, type LeadList } from "@/lib/leads/data";
+import { priorityLeads } from "@/lib/leads/followUp";
 import { countByStage, filterLeads, LEAD_FILTERS_ORDER, sortLeads, waitingSince, type LeadFilter } from "@/lib/leads/inbox";
 import { deniedReason } from "@/lib/staff/permissions";
 import { useTx } from "@/lib/staff/i18n/StaffLocale";
@@ -33,6 +34,7 @@ export default function LeadsPage() {
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<Tab>("inbox");
   const [filter, setFilter] = useState<LeadFilter>("all");
+  const [priority, setPriority] = useState(false);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [appUrl, setAppUrl] = useState("https://credalti.com");
@@ -76,10 +78,12 @@ export default function LeadsPage() {
 
   const leads = list?.leads ?? [];
   const sorted = sortLeads(leads);
-  const shown = filterLeads(sorted, filter, viewer?.handle ?? null, search);
+  const filtered = filterLeads(sorted, filter, viewer?.handle ?? null, search);
+  const queue = priorityLeads(filtered, now);
+  const shown = priority ? queue : filtered;
   const byStage = countByStage(leads);
   const counts: Partial<Record<LeadFilter, number>> = {
-    all: leads.filter((l) => l.stage !== "archived" || waitingSince(l)).length,
+    all: filterLeads(leads, "all", viewer?.handle ?? null).length,
     waiting: leads.filter((l) => waitingSince(l)).length,
     mine: leads.filter((l) => l.salesperson === viewer?.handle).length,
     unassigned: leads.filter((l) => !l.salesperson).length,
@@ -150,9 +154,26 @@ export default function LeadsPage() {
               </div>
             </div>
             <FilterBar filter={filter} onFilter={setFilter} counts={counts} />
+            <div className="mt-1 rounded-xl border border-slate-200 bg-white p-2">
+              <div className="flex gap-1" role="group" aria-label={t("Ordenar prospectos", "Sort leads")}>
+                <button type="button" aria-pressed={!priority} className={`${pillTab(!priority)} flex-1`} onClick={() => setPriority(false)}>
+                  {t("Recientes", "Recent")} · {filtered.length}
+                </button>
+                <button type="button" aria-pressed={priority} className={`${pillTab(priority)} flex-1`} onClick={() => setPriority(true)} data-testid="lead-priority">
+                  {t("Por atender", "Follow up")} · {queue.length}
+                </button>
+              </div>
+              {priority && <p className="px-2 pt-2 text-xs leading-relaxed text-slate-600">
+                {t("Primero las solicitudes de atención personal, luego las ventanas por cerrar y las respuestas pendientes más antiguas.", "Personal requests first, then closing reply windows and the oldest unanswered messages.")}
+              </p>}
+            </div>
             <SafeBoundary>
               <ul className="card mt-2 overflow-hidden" data-testid="lead-list">
-                {shown.length === 0 ? (
+                {!list ? (
+                  <li className="px-4 py-5 text-sm text-slate-600" role="status">
+                    {failed ? <button type="button" onClick={() => void load()} className="font-semibold text-blue-700 underline">{t("Reintentar", "Retry")}</button> : t("Cargando conversaciones…", "Loading conversations…")}
+                  </li>
+                ) : shown.length === 0 ? (
                   <li>
                     <EmptyState pose={leads.length === 0 ? "phone" : "thinking"} title={leads.length === 0 ? t("Todavía no hay prospectos", "No leads yet") : t("Nadie con este filtro", "Nobody with this filter")}>
                       {leads.length === 0
@@ -169,7 +190,7 @@ export default function LeadsPage() {
           <section className={`${selected ? "" : "hidden md:block"} min-w-0`}>
             {selected ? (
               <SafeBoundary key={selected}>
-                <LeadConversation leadId={selected} data={data} viewer={viewer} can={can} now={now} members={salesMembers} templates={list?.templates ?? []} answers={list?.answers ?? []} onChanged={load} onBack={() => go({ lead: null })} />
+                <LeadConversation leadId={selected} whatsappReady={list?.whatsapp === true} data={data} viewer={viewer} can={can} now={now} members={salesMembers} templates={list?.templates ?? []} answers={list?.answers ?? []} onChanged={load} onBack={() => go({ lead: null })} />
               </SafeBoundary>
             ) : (
               <div className="card flex min-h-64 items-center justify-center">

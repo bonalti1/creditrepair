@@ -13,6 +13,7 @@ import {
   flyerCopy,
   kitFeesLine,
   kitMessages,
+  referralKit,
   openShareRequest,
   PARTNER_REFERRAL_COLUMNS,
   referralFromRow,
@@ -221,6 +222,23 @@ describe("the partner kit", () => {
     expect(kitFeesLine("en", false)).toMatch(/no payment/);
     expect(kitFeesLine("en", true)).toMatch(/commission/);
     expect(kitFeesLine("es", false)).toMatch(/ningún pago/);
+  });
+
+  it("exports bilingual fee disclosures with just the public link, even from a private page", () => {
+    const partner = { name: "Laura Benítez", kind: "realtor", clients: [{ name: "Private client" }] };
+    const origin = "https://credalti.com/socios/portal/clientes/client-id?ref=private#detail";
+    for (const fees of [true, false]) {
+      const kit = referralKit(origin, "laura-benitez", partner, fees)!;
+      expect(kit.link).toBe(link);
+      expect(kit.download).not.toMatch(/socios|client-id|ref=private|Private client|#detail/i);
+      expect(kit.messages).toHaveLength(6);
+      for (const m of kit.messages) {
+        expect(kit.download).toContain(m.text);
+        expect(m.text).toContain(kitFeesLine(m.locale, fees));
+        expect(m.text).toContain(link);
+      }
+    }
+    expect(referralKit(origin, "laura?client=id", partner, true)).toBeNull();
   });
 
   it("works for every kind of partner, not only realtors", () => {

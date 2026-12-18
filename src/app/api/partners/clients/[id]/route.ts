@@ -29,7 +29,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     if (!client) return NextResponse.json({ error: "Not found" }, { status: 404 });
     // Home-ready milestones (migration 0030): only when the client also chose to share them; [] otherwise.
     const [homeReady, care, thread] = await Promise.all([loadPartnerHomeReady(reader, id), loadClientCare(reader, id), loadPartnerThread(reader, id)]);
-    return NextResponse.json({ client, homeReady, care, thread, partner: { name: member.partner.name } });
+    return NextResponse.json({ client, homeReady, care, thread, partner: { name: member.partner.name } }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     await reportError(error, { where: "api/partners/clients", userId: member.userId });
     return NextResponse.json({ error: "Could not read the client." }, { status: 500 });

@@ -284,6 +284,9 @@ describe("the review queue and the personal video", () => {
     const first = email.ok ? email.link : "";
     expect(first).toMatch(/^https:\/\/credalti\.test\/v\/[A-Za-z0-9_-]{20,64}$/);
     expect(email.ok && email.message).toMatch(/^Hola Rosa, soy Marta de Credalti/);
+    expect(email.ok && email.sent).toBe(false);
+    expect((await leadByPhone("+17135550321"))!.invited_at).toBeNull();
+    expect(await h.sql(`select sent_at from public.live_videos where id = $1`, [videoId])).toEqual([{ sent_at: null }]);
     // She writes on WhatsApp: the window opens and the text goes, with a new link; the old one stops working.
     await h.sql(`insert into public.chat_messages (phone_e164, channel, role, source, body) values ($1, 'whatsapp', 'user', 'journey', 'Gracias')`, ["+17135550321"]);
     const wa = await sendVideo(h.service, marta, { videoId, channel: "whatsapp", appUrl: "https://credalti.test", now: new Date(Date.now() + 1000) }, deps);
@@ -297,7 +300,7 @@ describe("the review queue and the personal video", () => {
     expect(page.state === "ok" && page.src).toMatch(/^https:\/\/storage\.test\/live-videos\//);
     expect(JSON.stringify(page)).not.toMatch(/overview|collections|"raw"/);
     expect((await leadByPhone("+17135550321"))!.invited_at).toBeTruthy();
-    expect(await h.sql(`select sent_via from public.live_videos where id = $1`, [videoId])).toEqual([{ sent_via: ["email", "whatsapp"] }]);
+    expect(await h.sql(`select sent_via from public.live_videos where id = $1`, [videoId])).toEqual([{ sent_via: ["whatsapp"] }]);
 
     const events = await import("@/app/api/live/v/route");
     for (const event of ["opened", "watched", "started"]) expect((await events.POST(post("/api/live/v", { token, event }))).status).toBe(200);

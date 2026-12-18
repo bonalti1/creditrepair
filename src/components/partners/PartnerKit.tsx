@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { kitMessages, TEAM_PROMISE, type L } from "@/lib/partners/portal";
+import { useEffect, useMemo, useState } from "react";
+import { referralKit, TEAM_PROMISE, type L } from "@/lib/partners/portal";
 import { PORTAL_COPY } from "@/lib/partners/portalCopy";
 import { PARTNER_COPY } from "@/lib/partners/copy";
 import { qrSvg } from "@/lib/partners/qr";
@@ -13,25 +13,49 @@ import Icon from "@/components/Icon";
 // rules and says whether the partner is paid: portal.ts kitMessages), the
 // printable flyer (/conoce/<code>/imprimir) and the "How Credalti works" page.
 
-function CopyButton({ text, label, done, className = "" }: { text: string; label: string; done: string; className?: string }) {
+function CopyButton({ text, label, done, locale, share = false, className = "" }: {
+  text: string; label: string; done: string; locale: L; share?: boolean; className?: string;
+}) {
   const [copied, setCopied] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [canShare, setCanShare] = useState(false);
+  const c = PORTAL_COPY[locale];
+  useEffect(() => setCanShare(share && typeof navigator.share === "function"), [share]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setManual(false);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setManual(true);
+    }
+  };
+  const openShareSheet = async () => {
+    try {
+      await navigator.share({ text });
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) setManual(true);
+    }
+  };
   return (
-    <button
-      type="button"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1800);
-        } catch {
-          // The text is on screen to select by hand.
-        }
-      }}
-      className={`pressable inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[14px] font-semibold ${className}`}
-    >
-      <Icon name={copied ? "check" : "clipboard"} size={16} />
-      <span aria-live="polite">{copied ? done : label}</span>
-    </button>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" onClick={copy} className={`pressable inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 text-[14px] font-semibold ${className}`}>
+        <Icon name={copied ? "check" : "clipboard"} size={16} />
+        <span aria-live="polite">{copied ? done : label}</span>
+      </button>
+      {canShare && (
+        <button type="button" onClick={openShareSheet} className="min-h-10 rounded-full px-3 text-[14px] font-semibold text-blue-700">
+          {c.nativeShare}
+        </button>
+      )}
+      {manual && (
+        <label className="w-full text-[13px] text-slate-700">
+          {c.manualCopy}
+          <textarea readOnly onFocus={(event) => event.target.select()} value={text} rows={3} className="mt-1 block w-full rounded-xl border bg-white p-2 text-[16px]" />
+        </label>
+      )}
+    </div>
   );
 }
 
@@ -57,13 +81,13 @@ export function TeamPromiseCard({ locale }: { locale: L }) {
 
 export default function PartnerKit({
   locale,
-  link,
+  origin,
   code,
   partner,
   commissionsEnabled,
 }: {
   locale: L;
-  link: string;
+  origin: string;
   code: string;
   partner: { name: string; kind: string };
   commissionsEnabled: boolean;
@@ -72,17 +96,24 @@ export default function PartnerKit({
   const portal = PARTNER_COPY[locale].portal;
   const s = PARTNER_SHARING_COPY[locale];
   const [lang, setLang] = useState<L>(locale);
-  const qr = useMemo(() => qrSvg(link, { title: portal.qrAlt }), [link, portal.qrAlt]);
-  const messages = useMemo(() => kitMessages(partner, link, commissionsEnabled), [partner, link, commissionsEnabled]);
+  const kit = useMemo(() => referralKit(origin, code, partner, commissionsEnabled), [origin, code, partner, commissionsEnabled]);
+  const qr = useMemo(() => kit ? qrSvg(kit.link, { title: portal.qrAlt }) : "", [kit, portal.qrAlt]);
+  useEffect(() => {
+    if (window.location.hash === "#kit") document.getElementById("kit")?.scrollIntoView();
+  }, []);
+  if (!kit) return null;
+  const { link, messages, download } = kit;
 
   return (
-    <section className="card p-5" aria-labelledby="kit" id="kit" data-testid="partner-kit">
-      <h2 id="kit" className="text-[18px] font-semibold text-slate-900">{c.kitTitle}</h2>
+    <section className="card scroll-mt-20 p-5" aria-labelledby="kit-title" id="kit" data-testid="partner-kit">
+      <h2 id="kit-title" className="text-[18px] font-semibold text-slate-900">{c.kitTitle}</h2>
       <p className="mt-1 text-[13.5px] leading-snug text-slate-600">{c.kitHelp}</p>
+
+      <p className="mt-3 rounded-xl bg-blue-50 p-3 text-[14px] leading-relaxed text-blue-900">{c.kitPrivacy}</p>
 
       <div className="mt-4" data-testid="partner-link">
         <p className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">{portal.linkTitle}</p>
-        <p className="mt-0.5 break-all text-[16px] font-medium text-slate-900">{link}</p>
+        <p className="mt-0.5 select-all break-all text-[16px] font-medium text-slate-900">{link}</p>
         <p className="mt-1 text-[12.5px] leading-snug text-slate-500">{portal.linkHelp}</p>
         <div className="mt-3 flex items-center gap-4">
           <div
@@ -93,7 +124,10 @@ export default function PartnerKit({
             dangerouslySetInnerHTML={{ __html: qr }}
           />
           <div className="min-w-0 space-y-2">
-            <CopyButton text={link} label={portal.copy} done={portal.copied} className="bg-amber-400 text-blue-900 hover:bg-amber-500" />
+            <CopyButton locale={locale} text={link} label={portal.copy} done={portal.copied} className="bg-amber-400 text-blue-900 hover:bg-amber-500" />
+            <a download="credalti-qr.svg" href={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr)}`} className="block text-[14px] font-semibold text-blue-700 underline">
+              {c.downloadQr}
+            </a>
             <p className="text-[12.5px] leading-snug text-slate-500">{portal.qrHelp}</p>
           </div>
         </div>
@@ -116,17 +150,21 @@ export default function PartnerKit({
             ))}
           </div>
         </div>
+        <a download="credalti-en-es.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(download)}`} className="mt-2 inline-flex min-h-10 items-center gap-2 text-[14px] font-semibold text-blue-700">
+          <Icon name="download" size={16} className="shrink-0" />
+          {c.downloadKit}
+        </a>
         <ul className="mt-3 space-y-3" data-testid="kit-messages">
           {messages
             .filter((m) => m.locale === lang)
             .map((m) => (
               <li key={`${m.locale}-${m.key}`} className="rounded-2xl bg-slate-50 p-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[13px] font-semibold uppercase tracking-wide text-slate-500">{m.title}</p>
-                  <CopyButton text={m.text} label={c.copyText} done={c.copiedText} className="bg-white text-blue-700 shadow-[0_0_0_1px_rgba(0,0,0,0.08)]" />
+                  <CopyButton locale={locale} share text={m.text} label={c.copyText} done={c.copiedText} className="bg-white text-blue-700 shadow-[0_0_0_1px_rgba(0,0,0,0.08)]" />
                 </div>
-                <p className="mt-2 whitespace-pre-line text-[14px] leading-relaxed text-slate-800" lang={m.locale}>
-                  {m.key === "email" ? m.text.split("\n\n").slice(0, 3).join("\n\n") + " …" : m.text}
+                <p className="mt-2 whitespace-pre-line break-words text-[14px] leading-relaxed text-slate-800" lang={m.locale}>
+                  {m.text}
                 </p>
               </li>
             ))}

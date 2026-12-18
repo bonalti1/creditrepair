@@ -129,6 +129,14 @@ describe("the consent text and its record", () => {
     expect(consentText("summary", LAURA, "es").lead).toBe("Laura Benítez, Benítez Realty podrá ver tu avance.");
   });
 
+  it("states exactly what remains visible after revocation for a referrer versus someone added by code", () => {
+    const en = consentPlainText("none", LAURA, "en");
+    expect(en).toMatch(/first name, last initial, referral status/);
+    expect(en).toMatch(/added by code loses access/);
+    expect(consentPlainText("none", LAURA, "es")).toMatch(/inicial de tu apellido/);
+    expect(SHARING_CONSENT_VERSION).not.toBe("2026-11-compartir-v1");
+  });
+
   it("the hash is SHA-256 of the version, language, level and exact text; any change gives another", () => {
     const expected = createHash("sha256")
       .update([`version: ${SHARING_CONSENT_VERSION}`, "locale: es", "level: progress", consentPlainText("progress", LAURA, "es")].join("\n\n"))

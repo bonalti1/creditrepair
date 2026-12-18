@@ -3,7 +3,7 @@ import { clientTimeZone, isQuietHour, localDay } from "../autopilot/clock";
 import { parseOptKeyword } from "../autopilot/optout";
 import { checkClaimGuardrails, checkMarketingCopy } from "../compliance/guardrails";
 import { containsPersonalData, isGreeting, libraryAnswer, replyProblem } from "../site/askAlti";
-import { checkStaffReply } from "../staff/conversation";
+import { checkLeadReply } from "./followUp";
 import { STAFF_TIME_ZONE } from "../staff/stage";
 import { effectiveStage, isClosed, leadLanguage, whatsappWindow } from "./inbox";
 import type { HandoffReason, Lead, LeadAutopilotSettings, LeadMessage } from "./types";
@@ -146,7 +146,7 @@ export function signupUrl(appUrl: string, salesperson: string | null, locale: "e
 /** Why automatic words may not go out, or null. The claim rules, the staff reply rules and "Ask Alti"'s checks. */
 export function autoWordsProblem(text: string): string | null {
   if (checkClaimGuardrails(text).length > 0 || checkMarketingCopy(text).length > 0) return "claims";
-  if (checkStaffReply(text, "en").length > 0) return "claims";
+  if (checkLeadReply(text, "en").length > 0) return "claims";
   // The link and the label are ours; the words around them are checked as "Ask Alti" checks a reply.
   const words = text.replace(/https?:\/\/\S+/g, "").replace(/🤖[^\n]*\n/, "");
   return replyProblem(words) === "too_long" ? null : replyProblem(words);
