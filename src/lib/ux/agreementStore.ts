@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { makeSignedPacket } from "../agreement/packet";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
+import { offerableOption } from "../service/diyLaunch";
 import { isDemoMode } from "../supabase/config";
 import { cancellationDeadline } from "../agreement/businessDays";
 import { agreementVersionFor, disclosureHash, documentHash, type AgreementLocale } from "../agreement/documents";
@@ -63,6 +65,7 @@ function readDemoState(): string | null {
 }
 
 export function useAgreement(copy = false) {
+  const offered = useDiyOffered();
   const [unavailable, setUnavailable] = useState(false);
   const [agreement, setAgreement] = useState<AgreementState | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -118,7 +121,7 @@ export function useAgreement(copy = false) {
           setMode("blocked");
         } else {
           const stored = readStoredOption();
-          optionRef.current = stored.chosen ?? stored.signed ?? "full_service";
+          optionRef.current = offerableOption(stored.chosen ?? stored.signed ?? "full_service", offered, stored.signed);
           setOption(optionRef.current);
           planRef.current = demoOfferedPlan(optionRef.current);
           setPlan(planRef.current);
@@ -142,7 +145,7 @@ export function useAgreement(copy = false) {
           return;
         }
         const stored = readStoredOption();
-        optionRef.current = stored.chosen ?? stored.signed ?? "full_service";
+        optionRef.current = offerableOption(stored.chosen ?? stored.signed ?? "full_service", offered, stored.signed);
         setOption(optionRef.current);
         planRef.current = demoOfferedPlan(optionRef.current);
         setPlan(planRef.current);
@@ -154,7 +157,7 @@ export function useAgreement(copy = false) {
     return () => {
       cancelled = true;
     };
-  }, [store, copy]);
+  }, [store, copy, offered]);
 
   /** Take the server's answer: the record it returns, or the reason it refused. */
   const fromServer = useCallback(

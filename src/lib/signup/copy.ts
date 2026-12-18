@@ -4,6 +4,7 @@ import { GOALS } from "../sales/invite";
 import { stateLaw } from "../compliance/states";
 import { reportSummaryLines } from "./reportSummary";
 import { STEP_LABELS, type SignupProgress } from "./steps";
+import { COMPLETE_RESPONSIBILITIES } from "../service/clientAvailability";
 import { OPTION_NAME } from "../service/options";
 
 // Every word of the chat signup with Alti (/registro), English first, with
@@ -359,8 +360,8 @@ export function transcript(p: SignupProgress, locale: L, extra: { demo: boolean;
     }
     you("a-option", OPTION_NAME[p.option][locale]);
     alti("option-chosen", c.alti.optionChosen(OPTION_NAME[p.option][locale]));
-  } else if (!p.option) {
-    return out;
+  } else if (p.stage !== "done" || p.option !== "diy") {
+    alti("complete", COMPLETE_RESPONSIBILITIES[locale]);
   }
   alti("signup", c.alti.signupIntro);
   if (!p.planSeen) return out;
@@ -409,5 +410,6 @@ export function allSignupLines(locale: L, { diy = false }: { diy?: boolean } = {
   };
   walk(SIGNUP_COPY[locale]);
   lines.push(aiByline(locale), ...stepNames(locale));
+  if (!diy) lines.push(COMPLETE_RESPONSIBILITIES[locale]);
   return lines;
 }

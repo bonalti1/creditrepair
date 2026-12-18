@@ -1,5 +1,9 @@
 # The live funnel: webinars and ads → a word or a tap → a personal video
 
+**January launch.** Present Credalti Complete only in the live session,
+private review, video and written invitation. The client decides whether to
+start. Staff cannot enable a second offer in this release.
+
 Credalti's sister-led live webinars (Zoom, Facebook, YouTube, Instagram,
 TikTok) and its ads end with one call to action that works on a phone: **send
 a word, or tap a link**. Never a QR code (people are watching on the phone
@@ -11,7 +15,7 @@ they would scan with).
 | 2 | Alti (AI, labelled) | Answers once, automatically, with the link to `/live` carrying the keyword and the campaign; the lead appears in the Lead Manager tagged with where it came from | `src/app/api/webhooks/whatsapp/route.ts`, `src/lib/live/` |
 | 3 | Viewer | On `/live`: first name, WhatsApp number, optional email, state (Texas only proceeds), language, goal, two consents; then uploads **their own** report (annualcreditreport.com or IdentityIQ) | `src/app/live`, `/api/live`, `/api/live/report` |
 | 4 | Team | Reads the AI report reader's **review overview**, records a 2–5 minute screen-and-camera video in the browser, sends its private link on WhatsApp with one tap | `/equipo/revisiones` |
-| 5 | Viewer | Watches it (`/v/<token>`), picks **Credalti Complete** or **Credalti DIY** and signs up in writing, or chats with us | `/v/[token]` → `/onboarding?…&option=complete\|diy` |
+| 5 | Viewer | Watches the private video, then starts **Credalti Complete** in writing or chats with the team | `/v/[token]` → `/onboarding?…&option=complete` |
 
 Nothing in the signup's rules changes: the agreement, its disclosures, the 3
 business days to cancel, the client deciding what is inaccurate. Code:
@@ -26,21 +30,21 @@ security and every route against a real database with a mocked WhatsApp).
 
 ### The host (live)
 
-> "If you want to get started tonight, send the word **CREDIT** to our
-> WhatsApp, or tap the link in the comments / our bio. It opens a chat with
-> us: my brother and [owner] are answering right now, and Alti, our AI
-> assistant, can help you get your report reviewed. With Complete, you're
-> charged each month right after your letters are mailed; DIY is a simple
-> monthly subscription."
+> For a private report review, send the word **CREDIT** to our
+> WhatsApp or tap the link in the comments or our bio. Alti, our AI
+> assistant, will guide you to the private form. Please keep your personal
+> information out of the chat. With Credalti Complete, you decide what
+> looks wrong. Our team prepares and mails your letters. We charge you
+> each month after mailing that month's letters. Credit monitoring costs extra.
 
-In Spanish:
+### En español
 
-> «Si quieres empezar esta noche, manda la palabra **CRÉDITO** a nuestro
-> WhatsApp, o toca el enlace en los comentarios o en nuestra bio. Se abre un
-> chat con nosotros: mi hermano y [dueño] están respondiendo ahora mismo, y
-> Alti, nuestro asistente con IA, te ayuda a que revisemos tu reporte. Con
-> Complete, se cobra cada mes justo después de enviar tus cartas; DIY es una
-> suscripción mensual sencilla.»
+> Para pedir una revisión privada de tu reporte, manda la palabra **CRÉDITO**
+> a nuestro WhatsApp o toca el enlace en los comentarios o en nuestra bio.
+> Alti, nuestro asistente de IA, te guía al formulario privado. Evita poner
+> datos personales en el chat. Con Credalti Complete, tú decides qué te
+> parece incorrecto. Nuestro equipo prepara y envía tus cartas. Te cobramos
+> cada mes después de enviar las cartas de ese mes. El monitoreo se paga aparte.
 
 Say it two or three times during the live (after the main explanation, at the
 Q&A, at the close), and pin the link comment. On Zoom put the WhatsApp number
@@ -78,7 +82,7 @@ as saved answers. Each passes the claim rules; none promises a result.
 | `/link` | Here is your link to get your credit report reviewed by our team, at no cost: {APP_URL}/live?src=whatsapp | Aquí está tu enlace para que nuestro equipo revise tu reporte de crédito, sin costo: {APP_URL}/live?src=whatsapp&lang=es |
 | `/report` | You can get your reports at annualcreditreport.com, the official site where the law lets you get them at no cost. Save each one as a PDF and upload it on your link. Never send us your Social Security number. | Puedes sacar tus reportes en annualcreditreport.com, el sitio oficial donde la ley te permite sacarlos sin costo. Guarda cada uno como PDF y súbelo en tu enlace. Nunca nos mandes tu número de Seguro Social. |
 | `/video` | Thanks! A person on our team is reviewing your report and will send you a private video link here. Then you decide. | ¡Gracias! Una persona del equipo está revisando tu reporte y te manda aquí un enlace a un video privado corto. Luego tú decides. |
-| `/packages` | Review the current service options and approved costs at {APP_URL}/precios before sharing documents. Monitoring is a separate subscription. Check renewal and cancellation with the provider. Credalti earns a commission. | Revisa las opciones y los costos aprobados en {APP_URL}/precios antes de compartir documentos. El monitoreo es una suscripción aparte. Confirma la renovación y cancelación con el proveedor. Credalti recibe una comisión. |
+| `/packages` | Review Credalti Complete and its approved costs at {APP_URL}/precios before sharing documents. Monitoring is a separate subscription. Check renewal and cancellation with the provider. Credalti earns a commission. | Revisa Credalti Complete y sus costos aprobados en {APP_URL}/precios antes de compartir documentos. El monitoreo es una suscripción aparte. Confirma la renovación y cancelación con el proveedor. Credalti recibe una comisión. |
 | `/results` | Nobody can promise a result: the bureaus decide, and results vary. You decide what is inaccurate on your report, and we explain everything before you sign. | Nadie puede prometer un resultado: los burós deciden y los resultados varían. Tú decides qué es inexacto en tu reporte, y te explicamos todo antes de firmar. |
 | `/texas` | Right now we serve Texas only. If you live in another state, leave your email on your link and we'll write when we open there. | Por ahora solo atendemos en Texas. Si vives en otro estado, deja tu correo en tu enlace y te escribimos cuando abramos ahí. |
 
@@ -283,11 +287,11 @@ A class page's «Request my private report review» button and its short link
   unverifiable, § 611; the § 605 time limits); each negative item's § 605
   date; **what the data checks noticed** (`docs/DATA-CHECKS.md`; never a
   verdict); how many items the reader was not sure about; credit-building
-  basics; **which package may fit** — Credalti Complete first, then Credalti
-  DIY, each with who it is for, how it is charged, and "Start with DIY, upgrade
-  anytime and keep everything you've done" — and the names of the plans the
-  attorney approved (`publicPlans`). No score, no promise, never "we'll
-  remove"; the person decides what is inaccurate.
+  basics and **how Credalti Complete works**. Explain who prepares and
+  mails the letters, how the signed plan is billed and what monitoring costs
+  separately. Quote only an approved Complete plan from `publicPlans`.
+  The client decides what is inaccurate. Avoid predictions about scores
+  or promises to remove items.
 - Without an API key the reading is the simulated one, labelled, and can never
   be imported into a case.
 
@@ -323,20 +327,16 @@ Manager adds the reviews waiting for a person.
 
 ### The video page `/v/<token>`
 
-Only the video (a short-lived signed link), their first name, the two packages
-(Complete first) and «Chat with us». No report data. Never indexed, generic
-link-preview title. «Get started» opens the signup with their invitation and
-the package preselected:
+The page shows the private video through a short-lived signed link, the
+viewer's first name, «Get started · Complete» and «Chat with us». It omits
+report data, uses a generic link-preview title and is excluded from indexing.
+The invitation opens the Complete signup flow.
 
     /onboarding?n=<first name>&g=<goal>&s=<state>&r=<salesperson>&lang=<en|es>&option=complete
-    /onboarding?…&option=diy
 
-`option` (`complete` | `diy`, `src/lib/live/packages.ts` `OPTION_PARAM`) is
-read by onboarding and the signup chat (`src/lib/sales/invite.ts`
-`linkOption`, which also reads the older `o=`): the comparison shows both,
-with that package marked, and the person taps it or the other one (onboarding:
-a comparison step before the ID question; the chat: the option step, with
-Alti's line «You picked … on your link»). Anything else is ignored.
+Use only Complete links in January. Onboarding and signup handle older
+`option=diy` and `o=diy` links by opening Complete without a comparison.
+The client still reviews the price, disclosures and agreement before signing.
 
 In the demo, a video "sent" from the review queue gets its lead's own link
 (`/v/demo-rosa`, `/v/demo-210`; `/v/demo` is Angela's), and what the person
@@ -361,12 +361,10 @@ client's Reports tab (`docs/FULFILLMENT.md`, "Importing a credit report").
   quieras revisar"**, with creditor, type, status, dates and balance, and the
   bureaus that list them; the key factors (payment history, utilization, age,
   inquiries, collections) as facts and general education, never a
-  prediction; the next steps: **Credalti Complete** ("charged each month right
-  after your letters are mailed, never before the work"), Credalti DIY only
-  while it is offered to the public (`diyOffered()`), "You decide what is
-  inaccurate" and "You can dispute errors with the credit bureaus yourself, at
-  no cost."; and the footer: no one can promise results, results vary, Texas,
-  not legal advice. Never "inaccurate", "wrong", "remove" or "free".
+  prediction. January next steps explain **Credalti Complete**, the fee
+  after mailing and the client's right to dispute errors directly at no cost.
+  Let the client identify any errors. The footer explains that results vary
+  and that the review is educational, for Texas residents.
 - **Scores.** The reading of a /live upload drops the scores (step 4); the
   per-bureau numbers are kept apart in `live_reviews.scores` only for this
   snapshot, and deleted with the review.
@@ -497,3 +495,16 @@ must keep `'live'`.
   and was not tried. Trimming re-records in real time (up to 5 minutes).
 - No live WhatsApp, Twilio, HighLevel, ManyChat or Claude call was made; all
   were tested with mocks.
+
+
+## Archived wording for future review only
+
+**Exclude this text from January sessions, recordings and messages.** The
+historical comparison below is retained for a possible future release.
+Counsel must review the terms and the team must follow the
+[future DIY release procedure](SERVICE-OPTIONS.md#future-diy-release)
+before using any comparison.
+
+> With Complete, you're
+> charged each month right after your letters are mailed; DIY is a simple
+> monthly subscription.

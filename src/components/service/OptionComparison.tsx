@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useDiyOffered } from "./DiyOfferProvider";
+import { offeredOptions } from "@/lib/service/diyLaunch";
 import {
   BOTH_OPTIONS_NOTE,
   COMPLETE_ONLY_NOTE,
@@ -42,7 +44,7 @@ export default function OptionComparison({
   startHref,
   busy = false,
   headingLevel = 2,
-  options = SERVICE_OPTIONS,
+  options: requested,
 }: {
   locale: "en" | "es";
   prices: Record<ServiceOption, ComparisonPrice | null>;
@@ -59,6 +61,8 @@ export default function OptionComparison({
   /** The options offered (offeredOptions in diyLaunch.ts). One: Credalti Complete alone, no comparison. */
   options?: readonly ServiceOption[];
 }) {
+  const offered = useDiyOffered();
+  const options = requested ?? offeredOptions(offered);
   const es = locale === "es";
   const H = headingLevel === 2 ? "h2" : "h3";
   if (options.length === 1) {

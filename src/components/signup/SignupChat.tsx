@@ -27,6 +27,7 @@ import { LIVE_CHAT_COPY } from "@/lib/signup/liveChat";
 import { reportCounts } from "@/lib/signup/reportSummary";
 import {
   currentQuestion,
+  resumeSignup,
   looksLikeEmail,
   newProgress,
   parseProgress,
@@ -45,6 +46,7 @@ import type { PublicPlan } from "@/lib/site/plans";
 import OptionComparison, { type ComparisonPrice } from "@/components/service/OptionComparison";
 import type { ServiceOption } from "@/lib/service/options";
 import { useServiceOption } from "@/lib/service/useServiceOption";
+import { COMPLETE_RESPONSIBILITIES } from "@/lib/service/clientAvailability";
 import { offerableOption } from "@/lib/service/diyLaunch";
 import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import AgreementFlow, { type SheetKind } from "./AgreementSheets";
@@ -282,7 +284,9 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     let cancelled = false;
     // A link's option (option=complete|diy from the video page, o= from the website or an invitation): preselected, never chosen for them.
     const preset = linkOption(new URLSearchParams(window.location.search), diy);
-    const saved = parseProgress(read(SIGNUP_STORAGE_KEY));
+    const existing = parseProgress(read(SIGNUP_STORAGE_KEY));
+    const saved = existing && resumeSignup(existing, diy);
+    if (saved && saved !== existing) save(SIGNUP_STORAGE_KEY, JSON.stringify(saved));
     if (saved) {
       if (preset && !saved.option && saved.presetOption !== preset) {
         saved.presetOption = preset;
@@ -625,6 +629,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
           </ReferredShareOffer>
         );
       case "option":
+        if (!diy) return null;
         return (
           <div className="space-y-3" data-testid="option-step">
             <OptionComparison
@@ -754,6 +759,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                   </div>
                 </div>
                 <AltiRun lines={[c.alti.hello, reference]} locale={locale} />
+                {!diy && <p data-testid="signup-service" className="px-1 text-[15px] leading-relaxed text-slate-700">{COMPLETE_RESPONSIBILITIES[locale]}</p>}
                 <h1 className="px-1 pt-3 font-display text-[28px] font-bold leading-tight text-blue-700">{c.choose.title}</h1>
                 <div className="grid gap-3 sm:grid-cols-2" data-testid="signup-choose">
                   <button type="button" onClick={() => update({ path: "chat" })} className="card pressable flex items-center gap-4 p-5 text-left hover:bg-blue-50" data-testid="choose-alti">

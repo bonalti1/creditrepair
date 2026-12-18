@@ -115,9 +115,9 @@ export const LAUNCH_TEXT = defineText({
       report_source_missing: "Choose manual uploads until a verified partner connection is available.",
       adapter_missing: "Report access requires both a working adapter and partner settings.",
       provider_set: "The report adapter is implemented and configured.",
-      diy_not_launched: "Not needed for launch while Credalti DIY is not offered to the public.",
-      diy_hidden: "Off: only Credalti Complete is offered. Credalti DIY is hidden from the public and clients.",
-      diy_offered: "On: Credalti DIY is offered to the public.",
+      diy_not_launched: "January enrollment requires the Complete agreement only.",
+      diy_hidden: "Only Credalti Complete is available for new enrollment.",
+      diy_offered: "Credalti DIY is available for new enrollment.",
       diy_gate_missing: (what: string) => `Nobody can sign DIY yet. Missing: ${what}.`,
     },
     probeCodes: { ok: "working", refused: "the key was refused", unreachable: "the service could not be reached", off: "turned off", not_configured: "not set up", error: "an unexpected answer", cooldown: "checked less than a minute ago" },
@@ -147,7 +147,7 @@ export const LAUNCH_TEXT = defineText({
         lob: { title: "Letters by mail (Lob)", what: "Printing, mailing and tracking." },
         whatsapp: { title: "WhatsApp (Meta)", what: "Messages to clients and leads." },
         email: { title: "Email", what: "Automatic messages by email, with the unsubscribe link." },
-        payments: { title: "Payments (NMI or Authorize.Net)", what: "Charges by card and bank debit: Complete after the work, DIY's subscription after the cancellation window." },
+        payments: { title: "Payments (NMI or Authorize.Net)", what: "Card and bank payments for completed work under the signed Complete plan." },
         error_alerts: { title: "Error alerts", what: "Failures posted to Slack or n8n." },
         phone_alerts: { title: "Phone alerts (web push)", what: "The team's alerts on their phones." },
         publishing: { title: "Content publishing", what: "Posting approved pieces to the social accounts." },
@@ -174,8 +174,8 @@ export const LAUNCH_TEXT = defineText({
       ),
       diy_agreement_approved: item(
         "Credalti DIY agreement approved by the attorney",
-        "Not for launch: only Credalti Complete is sold while «Offer Credalti DIY to the public» is off. Once it is on, this is required: nobody can sign DIY until this exact version is approved.",
-        "After the attorney approves it, set NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION to the DIY version shown on /acuerdo/copia.",
+        "This approval is for a future release. January enrollment is for Credalti Complete only.",
+        "For a future DIY release, have the attorney review the exact agreement version before setting NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION.",
       ),
       statutes_verified: item(
         "Statutory text compared with the official source",
@@ -424,7 +424,7 @@ export const LAUNCH_TEXT = defineText({
       ),
       job_billing: item(
         "Billing run (hourly)",
-        "The only place a charge is made: Complete after the work, DIY's subscription after the cancellation window.",
+        "The billing run checks for completed work before charging under the signed Complete plan.",
         "In n8n, call /api/cron/billing every hour (Workflow 4).",
       ),
       job_leads: item(
@@ -513,9 +513,9 @@ export const LAUNCH_TEXT = defineText({
         "In /equipo/planes, pick the default among the approved plans.",
       ),
       diy_public: item(
-        "«Offer Credalti DIY to the public» (the switch)",
-        "Off at launch: the website, the signup and Alti show only Credalti Complete. Turned on, DIY appears everywhere at once, so the DIY agreement and an approved DIY plan become required.",
-        "Leave it off for launch. On announcement day: approve the DIY agreement and a DIY plan, then turn it on in /equipo/planes.",
+        "Availability of Credalti DIY",
+        "In January, new clients can enroll only in Credalti Complete. Administrators cannot enable DIY in this release.",
+        "Check that signup and invitations offer only Complete. A future DIY launch requires a reviewed software release, attorney approval of the agreement and plan, and administrator approval.",
       ),
       fee_estimates: item(
         "Processing fee estimates",
@@ -670,9 +670,9 @@ export const LAUNCH_TEXT = defineText({
       report_source_missing: "Elige la carga manual hasta contar con una conexión verificada con el proveedor.",
       adapter_missing: "El acceso requiere una integración funcional y los ajustes del proveedor.",
       provider_set: "La integración de reportes está implementada y configurada.",
-      diy_not_launched: "No hace falta para el lanzamiento mientras Credalti DIY no se ofrezca al público.",
-      diy_hidden: "Apagado: solo se ofrece Credalti Complete. Credalti DIY está oculto para el público y los clientes.",
-      diy_offered: "Encendido: Credalti DIY se ofrece al público.",
+      diy_not_launched: "En enero solo se necesita el acuerdo de Credalti Complete.",
+      diy_hidden: "Los nuevos clientes solo pueden contratar Credalti Complete.",
+      diy_offered: "Los nuevos clientes pueden contratar Credalti DIY.",
       diy_gate_missing: (what: string) => `Nadie puede firmar DIY todavía. Falta: ${what}.`,
     },
     probeCodes: { ok: "funciona", refused: "rechazó la clave", unreachable: "no se pudo conectar con el servicio", off: "apagado", not_configured: "sin configurar", error: "una respuesta inesperada", cooldown: "se revisó hace menos de un minuto" },
@@ -702,7 +702,7 @@ export const LAUNCH_TEXT = defineText({
         lob: { title: "Cartas por correo (Lob)", what: "Imprimir, enviar y rastrear." },
         whatsapp: { title: "WhatsApp (Meta)", what: "Mensajes a clientes y prospectos." },
         email: { title: "Correo electrónico", what: "Mensajes automáticos por correo, con el enlace para darse de baja." },
-        payments: { title: "Pagos (NMI o Authorize.Net)", what: "Cobros con tarjeta y débito bancario: Complete después del trabajo, la suscripción DIY después del periodo para cancelar." },
+        payments: { title: "Pagos (NMI o Authorize.Net)", what: "Cobros con tarjeta o débito bancario por el trabajo realizado según el plan Complete firmado." },
         error_alerts: { title: "Avisos de errores", what: "Las fallas se publican en Slack o n8n." },
         phone_alerts: { title: "Alertas al teléfono (web push)", what: "Las alertas del equipo en sus teléfonos." },
         publishing: { title: "Publicación de contenido", what: "Publicar las piezas aprobadas en las redes." },
@@ -729,8 +729,8 @@ export const LAUNCH_TEXT = defineText({
       ),
       diy_agreement_approved: item(
         "Acuerdo de Credalti DIY aprobado por el abogado",
-        "No es para el lanzamiento: solo se vende Credalti Complete mientras «Ofrecer Credalti DIY al público» está apagado. Encendido, es obligatorio: nadie puede firmar DIY hasta que se apruebe esta versión exacta.",
-        "Cuando el abogado lo apruebe, pon en NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION la versión DIY que muestra /acuerdo/copia.",
+        "Esta aprobación corresponde a una versión futura. En enero solo se ofrece Credalti Complete.",
+        "Para una versión futura de DIY, pide al abogado que revise la versión exacta del acuerdo antes de configurar NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION.",
       ),
       statutes_verified: item(
         "Texto de la ley comparado con la fuente oficial",
@@ -979,7 +979,7 @@ export const LAUNCH_TEXT = defineText({
       ),
       job_billing: item(
         "Corrida de cobros (cada hora)",
-        "El único lugar donde se hace un cobro: Complete después del trabajo, la suscripción DIY después del periodo para cancelar.",
+        "El sistema verifica que se haya realizado el trabajo antes de cobrar según el plan Complete firmado.",
         "En n8n, llama a /api/cron/billing cada hora (flujo 4).",
       ),
       job_leads: item(
@@ -1068,9 +1068,9 @@ export const LAUNCH_TEXT = defineText({
         "En /equipo/planes, elige el predeterminado entre los planes aprobados.",
       ),
       diy_public: item(
-        "«Ofrecer Credalti DIY al público» (el interruptor)",
-        "Apagado en el lanzamiento: el sitio, el registro y Alti muestran solo Credalti Complete. Al encenderlo, DIY aparece en todas partes al momento, así que el acuerdo DIY y un plan DIY aprobado pasan a ser obligatorios.",
-        "Déjalo apagado para el lanzamiento. El día del anuncio: aprueba el acuerdo DIY y un plan DIY, y enciéndelo en /equipo/planes.",
+        "Disponibilidad de Credalti DIY",
+        "En enero los nuevos clientes solo pueden contratar Credalti Complete. Los administradores no pueden activar DIY en esta versión.",
+        "Comprueba que el registro y las invitaciones solo ofrezcan Complete. Para lanzar DIY se requiere una nueva versión revisada del software, la aprobación del acuerdo y del plan por el abogado y la autorización del administrador.",
       ),
       fee_estimates: item(
         "Estimados de comisiones del procesador",

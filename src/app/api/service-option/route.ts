@@ -31,7 +31,8 @@ export async function GET() {
   const db = getAdminClient();
   if (!user || !db) return NextResponse.json({ authenticated: false });
   try {
-    return NextResponse.json({ authenticated: true, ...(await loadClientOption(db, user.id)) });
+    const current = await loadClientOption(db, user.id);
+    return NextResponse.json({ authenticated: true, ...current }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     await reportError(error, { where: "api/service-option:get", userId: user.id });
     return NextResponse.json({ error: "Could not read your option." }, { status: 500 });
@@ -54,7 +55,7 @@ export async function POST(req: Request) {
     // already signed DIY keeps it; nobody else can start it while it is off.
     if (parsed.data.option === "diy" && !(await diyOffered())) {
       const before = await loadClientOption(db, user.id);
-      if (before.signed !== "diy") return NextResponse.json({ error: "Credalti DIY is not offered.", code: "diy_not_offered" }, { status: 409 });
+      if (before.signed !== "diy") return NextResponse.json({ error: "This service is unavailable.", code: "diy_not_offered" }, { status: 409 });
     }
     const result = await recordOptionChoice(db, user.id, parsed.data.option, parsed.data.via);
     if (!result.ok) throw new Error(result.error);

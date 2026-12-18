@@ -3,7 +3,7 @@ import { z } from "zod";
 import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
-import { diyGateMissing } from "@/lib/service/diyLaunch";
+import { DIY_PUBLIC_RELEASE_ENABLED, diyGateMissing } from "@/lib/service/diyLaunch";
 import { loadDiyGate, loadDiyLaunch, setDiyLaunch } from "@/lib/service/diyLaunchServer";
 import { requireCapability } from "@/lib/staff/access";
 
@@ -12,15 +12,13 @@ import { requireCapability } from "@/lib/staff/access";
 //
 //   GET   the switch (on or off, who and when, the history) and the attorney
 //         gate (what still keeps DIY from being signed).
-//   POST  {offered}: turn it on or off. A new record each time; the public
-//         pages follow at once (diyLaunchServer.ts). It never changes a signed
-//         agreement and never bypasses the attorney gate.
+//   POST  {offered}: enabling requires a release that supports DIY.
 
 const bodySchema = z.object({ offered: z.boolean() }).strict();
 
 async function view(db: Parameters<typeof loadDiyLaunch>[0]) {
   const [state, gate] = await Promise.all([loadDiyLaunch(db), loadDiyGate(db)]);
-  return { ...state, gate, missing: diyGateMissing(gate) };
+  return { ...state, locked: !DIY_PUBLIC_RELEASE_ENABLED, gate, missing: diyGateMissing(gate) };
 }
 
 export async function GET(req: Request) {
@@ -45,6 +43,9 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: z.flattenError(parsed.error) }, { status: 400 });
   const allowed = await requireCapability("billing.plans");
   if (!allowed.ok) return allowed.response;
+  if (parsed.data.offered && !DIY_PUBLIC_RELEASE_ENABLED) {
+    return NextResponse.json({ error: "complete_only" }, { status: 409 });
+  }
   const { db, member } = allowed;
   try {
     await setDiyLaunch(db, parsed.data.offered, { userId: member.userId, name: member.name });

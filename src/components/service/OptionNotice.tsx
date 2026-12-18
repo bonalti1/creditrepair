@@ -16,7 +16,7 @@ export default function OptionNotice({ option, previous, locale }: { option: Ser
   const name = OPTION_NAME[option][locale];
   return (
     <section data-testid="agreement-option" className="card px-5 py-4" aria-live="polite">
-      <p className="text-[13px] font-semibold uppercase tracking-wide text-slate-500">{es ? "Tu opción" : "Your option"}</p>
+      <p className="text-[13px] font-semibold uppercase tracking-wide text-slate-500">{es ? "Tu servicio" : "Your service"}</p>
       <p className="mt-1 text-[17px] font-semibold leading-snug text-slate-900">
         {name} <span className="font-normal text-slate-600">· {OPTION_SUBTITLE[option][locale]}</span>
       </p>

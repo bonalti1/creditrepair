@@ -6,6 +6,7 @@ import { loadAcceptedCards, saveAcceptedCards } from "@/lib/billing/cardSettings
 import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { diyOffered } from "@/lib/service/diyLaunchServer";
 import { requireCapability } from "@/lib/staff/access";
 
 // The plan catalogue (/equipo/planes), for administrators only
@@ -95,8 +96,23 @@ export async function POST(req: Request) {
       }
       case "offer": {
         if (input.planId === null) {
-          await db.from("client_plan_offers").delete().eq("user_id", input.userId);
-          return NextResponse.json({ ok: true });
+          const { error } = await db.from("client_plan_offers").delete().eq("user_id", input.userId);
+          return error ? fail(error.message) : NextResponse.json({ ok: true });
+        }
+        // Staff can prepare the DIY catalogue in advance. An individual
+        // offer is a new sale and uses the same release gate as signup.
+        const { data: plan, error: planError } = await db.from("billing_plans")
+          .select("service_option").eq("id", input.planId).maybeSingle();
+        if (planError) throw new Error(planError.message);
+        if (!plan) return fail("Plan not found.", 404);
+        if (plan.service_option === "diy" && !(await diyOffered())) {
+          return NextResponse.json({
+            ok: false,
+            problems: [{ code: "diy_not_offered", field: "plan", message: {
+              en: "Only Credalti Complete is available for new offers.",
+              es: "Solo puedes ofrecer Credalti Complete por ahora.",
+            } }],
+          }, { status: 409 });
         }
         const { error } = await db
           .from("client_plan_offers")

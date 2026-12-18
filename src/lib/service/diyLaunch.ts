@@ -1,25 +1,11 @@
 import { DIY_AGREEMENT_VERSION } from "../agreement/documents";
 import { SERVICE_OPTIONS, type ServiceOption } from "./options";
 
-// «Offer Credalti DIY to the public» (migration 0049, docs/SERVICE-OPTIONS.md,
-// «Launch: only Credalti Complete»). The owner's decision: at launch only
-// Credalti Complete is sold. Credalti DIY stays built and usable by the team
-// (Plans, badges, accounting, the scorecard, the demo's DIY clients) and is
-// announced later by turning this one switch on, on /equipo/planes. No
-// rebuild: the server reads it at request time (diyLaunchServer.ts) and hands
-// it down (DiyOfferProvider, props).
-//
-// Off (the default): every public and client surface shows only Credalti
-// Complete. No comparison, no «Start with DIY», no «upgrade anytime», no DIY
-// mention; a link's option=diy / o=diy falls back to Complete without a word.
-// On: everything behaves as it did before the switch existed.
-//
-// The switch never bypasses the attorney gate: a DIY agreement is signed only
-// when its text is approved (NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION) and an
-// approved DIY plan is offered (agreement/readiness.ts). Clients who already
-// signed DIY keep their service: the switch only decides new offers.
-//
-// Plain functions, no React, safe in the browser.
+// January launch policy. A later, reviewed release can allow the administrator
+// switch again. Stored choices, demo cookies and plan approvals alone cannot
+// reopen enrollment. Existing signed agreements still govern service.
+// Keep the underlying two-option model available for internal development.
+export const DIY_PUBLIC_RELEASE_ENABLED = false;
 
 /** The demo's copy of the switch: per browser, like the rest of the demo, read by the server for the first paint. */
 export const DIY_DEMO_COOKIE = "demo_diy_public";

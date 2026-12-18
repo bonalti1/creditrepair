@@ -20,7 +20,9 @@ export async function optionPrices(locale: Locale): Promise<Record<ServiceOption
   const db = getAdminClient();
   if (!db) return { full_service: null, diy: null };
   try {
-    return optionPricesFrom(await listPlans(db), locale);
+    const [catalogue, offered] = await Promise.all([listPlans(db), diyOffered()]);
+    const prices = optionPricesFrom(catalogue, locale);
+    return offered ? prices : { full_service: prices.full_service, diy: null };
   } catch {
     return { full_service: null, diy: null };
   }

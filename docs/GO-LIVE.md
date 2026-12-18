@@ -1,5 +1,9 @@
 # Go live: what the owner does, in order
 
+**January enrollment is for Credalti Complete only.** The staff console
+cannot enable DIY sales in this release. Existing signed agreements remain
+in force.
+
 Use this procedure to decide whether to enroll a limited first group.
 Keep public acquisition, automatic mailing and real charges paused during
 testing. The checklist records decisions. It cannot grant legal approval,
@@ -129,7 +133,7 @@ Also set, with no account needed:
 | `NEXT_PUBLIC_MONITORING_SIGNUP_URL` | The partner link from IdentityIQ (when you have it) |
 | `NEXT_PUBLIC_MONITORING_PRICE` | The price on that link's checkout page, for example `$31.49` |
 | `MONITORING_PROVIDER` | Set `manual` and assign a staff member to check **No new report** daily |
-| `NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION` | Not for launch (only Credalti Complete is sold). Only to offer Credalti DIY later: the DIY agreement version, set after the attorney approves it (`docs/SERVICE-OPTIONS.md`). Offering DIY also needs the switch "Offer Credalti DIY to the public" on `/equipo/planes`, which stays Off at launch. The old `NEXT_PUBLIC_SERVICE_MODE` is retired. |
+| `NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION` | January enrollment does not require this setting. Reserve it for the exact attorney-approved DIY agreement in a future release. Setting this value alone cannot enable sales. |
 
 ### The service agreement
 
@@ -153,7 +157,12 @@ In short:
 - [ ] Check every UNVERIFIED item in `docs/BILLING.md` against the processor's sandbox: charge, decline, refund, void, an ACH return, a webhook
 - [ ] Set the fee estimates `NEXT_PUBLIC_BILLING_FEE_*` from your merchant pricing
 - [ ] Pay per delete and referral credits stay off unless the attorney approves them in writing
-- [ ] **Launch sells only Credalti Complete.** Leave "Offer Credalti DIY to the public" (top of `/equipo/planes`) **Off**: the website, the signup, the video page, the classes and Alti then show only Credalti Complete, and the DIY agreement is not needed for launch (`/equipo/lanzamiento` lists it under "Later"). On announcement day: the attorney approves the DIY agreement (`NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION`) and a DIY plan, then turn the switch on; it takes effect at once, no redeploy (`docs/SERVICE-OPTIONS.md`, «Launch: only Credalti Complete»)
+- [ ] Verify that only the approved Complete plan is offered to new customers. Check English and Spanish signup, invitations, private video pages, webinars and Alti. Test an old link containing `?option=diy` and confirm it leads to Complete.
+- [ ] Confirm that `/equipo/planes` has no DIY launch control and that the DIY agreement is deferred in `/equipo/lanzamiento`. Keep `DIY_PUBLIC_RELEASE_ENABLED` set to `false` in `src/lib/service/diyLaunch.ts` for January.
+
+A future DIY launch requires a reviewed code release, the original administrator
+switch and approval of both the DIY agreement and plan. Follow the
+[future release procedure](SERVICE-OPTIONS.md#future-diy-release).
 
 ## Step 3 — Three one-time setups and mail tracking
 

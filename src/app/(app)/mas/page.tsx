@@ -156,7 +156,7 @@ export default function Mas() {
               href="/mas/opcion"
               icon="team"
               tint="bg-amber-500"
-              title={es ? `Mi opción: ${OPTION_NAME[shown].es}` : `My option: ${OPTION_NAME[shown].en}`}
+              title={OPTION_NAME[shown][locale]}
               desc={
                 // While Credalti DIY is not offered (src/lib/service/diyLaunch.ts), nothing to compare or switch to.
                 !diy && shown === "full_service"

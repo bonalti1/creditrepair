@@ -1,5 +1,8 @@
 # Webinars and the campaign scorecard
 
+**January launch.** Offer Credalti Complete only. Use the same explanation
+in the live class, moderator chat, replay, reminders and private review.
+
 > Plan for Credalti's own live video classes (stage, Q&A, next-step card, text reminders on request):
 > `docs/WEBINAR-PLAN.md`. Draft for the owner's approval; nothing in it is built yet.
 
@@ -212,8 +215,8 @@ phone):
   says (below).
 - **The moderator's messages**, in English or Spanish (a switch), each with
   «Copy»: welcome, "don't post personal info", the class link, the keyword
-  (call to action 1), «Request my private report review» with the short link, the two packages
-  (call to action 2), sign up yourself,
+  (call to action 1), «Request my private report review» with the short link, an explanation
+  of Credalti Complete (call to action 2), the written signup link,
   the question prompt, the home-buyer prompt, and the close with the replay
   (call to action 3).
 - **The run of show**, compact, with the three call-to-action moments in gold.
@@ -299,24 +302,32 @@ name no other package.
 | 0:15 | 2 | The notes: type the keyword | **1** |
 | 0:17 | 10 | Reading your report | |
 | 0:27 | 8 | How a dispute works (you decide; nobody can promise; results vary) | |
-| 0:35 | 2 | The two packages, and sign up yourself | **2** |
+| 0:35 | 2 | How Credalti Complete works and how to enroll | **2** |
 | 0:37 | 6 | Your questions (and the home-buyer prompt) | |
 | 0:43 | 2 | Close: the replay, the keyword | **3** |
 
-**The two-package pitch** (owner's decision, 2026-11-25), in the host's
-words and the moderator's message: **Credalti Complete** first (our team
-prepares and mails your letters every round), then **Credalti DIY** (Alti
-guides you step by step and you mail your own letters); "With Complete,
-you're charged each month right after your letters are mailed; DIY is a
-simple monthly subscription."; "Not sure? Start with DIY. If it gets to be
-too much, switch to Complete anytime and keep everything you've done.";
-"you decide what's wrong on your report, and nobody can honestly promise
-results"; for home buyers soon, "Complete is the faster path"; credit
-monitoring (IdentityIQ) is a separate monthly subscription. **Prices** come
-from the offered, attorney-approved plans (the same list as `/precios`): a
-plan whose name has "Complete" or "DIY", its first dollar amount
-(`packagePrices`). Until such a plan is offered, the script says **[price]**
-and the screen says the host reads the approved plan's price.
+### Minute 35 · Host and moderator
+
+> With Credalti Complete, you decide which items on your credit report
+> look inaccurate. Our team prepares and mails your letters. We charge
+> you each month after we mail that month's letters. Credit monitoring
+> is a separate subscription. Results vary. If you live in Texas, tap
+> “Request my private report review” or use the signup link to read
+> the agreement before you decide.
+
+### Minuto 35 · Presentación y mensaje del moderador
+
+> Con Credalti Complete, tú decides qué datos de tu reporte te parecen
+> incorrectos. Nuestro equipo prepara y envía tus cartas. Te cobramos cada
+> mes después de enviar las cartas de ese mes. El monitoreo se paga aparte.
+> Los resultados varían. Si vives en Texas, toca «Pedir mi revisión privada
+> del reporte» o usa el enlace de registro para leer el acuerdo antes de decidir.
+
+**Before quoting a price**, verify the Complete plan on `/precios`.
+The script uses `packagePrices` to find the first dollar amount in
+an approved, offered plan named with “Complete”. If the screen displays
+**[price]**, verify the published price with the team before quoting it.
+Never guess a price or promise faster results for a home purchase.
 
 Every line of the scripts passes the claim rules and the advertising rules
 in both languages; nothing "free", no pressure (`webinars.test.ts`). If
@@ -384,20 +395,15 @@ sample leads (Rosa, the 210 number) typed the keyword during the live class
 
 ## Packages (Complete and DIY)
 
-Owner's decision, 2026-11-25: "Credalti Complete", done for you, monthly,
-charged right after each month's letters are mailed; "Credalti DIY", do it
-yourself guided by Alti, a simple monthly subscription. **At launch only Credalti
-Complete is sold** (owner, 2026-12-04): while "Offer Credalti DIY to the
-public" (`/equipo/planes`) is Off, the class scripts present Complete alone
-(the moderator's "packages" message, the host's call to action 2, "Who we
-are", the home-buyer prompt and "sign up yourself" never name DIY or a
-second package), the class page, its reminders and `/live` say nothing about
-DIY, and the video page offers only «Get started · Complete». The scripts
-read the switch on the server (`ScriptVars.diy`). The scorecard keeps its
-Complete/DIY split either way: it counts what clients signed
-(`docs/SERVICE-OPTIONS.md`, «Launch: only Credalti Complete»). The scorecard reads
-them from the service options module (`docs/SERVICE-OPTIONS.md`), through
-`src/lib/webinars/packages.ts`:
+**Internal reporting only.** The January scripts and attendee pages
+present only Credalti Complete. The «Show the offer now» button displays
+the private review invitation. It cannot enable DIY enrollment.
+
+The scorecard preserves historical and sample DIY records, including
+upgrades to Complete. The reporting split does not authorize selling a
+second service. Public DIY sales require the
+[future release procedure](SERVICE-OPTIONS.md#future-diy-release).
+The scorecard reads the following through `src/lib/webinars/packages.ts`.
 
 - `packageOf(client)`: the client's recorded option, `serviceOption` on the
   console's client record (the signed agreement in force, else the option
@@ -573,8 +579,9 @@ staff, nobody else; written only by the server. Sentinel `webinar_offer_taps`.
    people to start, paste the short link (per platform) in each stream's
    chat, turn it off at the end. On Instagram and TikTok lives, where links
    in comments are not clickable, put the short link in the bio.
-8. **Offer the two packages' plans** (named with "Complete" and "DIY") so
-   the script reads their prices instead of "[price]".
+8. **Verify the approved Complete plan** before the class. Check that
+   the script shows the correct price in both languages and that all links
+   open the private review or Complete signup.
 9. Ask the attorney whether «Request my private report review» as the button's words is fine in
    Texas (the guardrails pass it; it promises no result, and the page says
    nobody can), and whether the class's sign-up invitation (call to action 2)

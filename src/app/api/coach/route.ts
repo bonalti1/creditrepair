@@ -15,8 +15,8 @@ import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { getSessionUser } from "@/lib/supabase/server";
-import { clientOption } from "@/lib/service/server";
-import { parseServiceOption, type ServiceOption } from "@/lib/service/options";
+import { COMPLETE_RESPONSIBILITIES, DIY_WORDS, clientSelection, offersSelfService } from "@/lib/service/clientAvailability";
+import { loadClientOption } from "@/lib/service/server";
 
 // AI Credit Coach (spec §4.3). Answers in the language the client writes in,
 // else in the app's language (`locale`, English by default; coach/language.ts).
@@ -66,6 +66,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Conversation must start and end with a user message" }, { status: 400 });
   }
 
+  // A browser preference cannot enable a dormant service. Only a verified
+  // existing signed agreement determines service while new offers are closed.
+  const user = await getSessionUser().catch(() => null);
+  const admin = user ? getAdminClient() : null;
+  const offered = await diyOffered();
+  const record = admin && user ? await loadClientOption(admin, user.id).catch(() => null) : null;
+  const choice = record?.chosen ?? (isDemoMode() ? parsed.data.option ?? null : null);
+  const mode = clientSelection(choice, record?.signed ?? null, offered).option;
+  const completeOnly = !offered && mode === "full_service";
+  if (completeOnly && DIY_WORDS.test(question.content)) {
+    const reply = COMPLETE_RESPONSIBILITIES[language];
+    const stored = await storeExchange(question.content, reply, user);
+    return NextResponse.json({ reply, stored });
+  }
+
   // The team's approved answers first: a close match is answered without the model and without a person.
   const library = await approvedLibrary();
   const fromLibrary = libraryReplyFor(question.content, library);
@@ -73,8 +88,8 @@ export async function POST(req: Request) {
   if (fromLibrary && replyLanguage(fromLibrary.answer.answer, language) === language) {
     const reply = libraryReplyText(fromLibrary, language);
     // Checked once more as the exact words that go out.
-    if (!hasPrivateNumber(reply) && checkClaimGuardrails(reply).length === 0) {
-      const stored = await storeExchange(question.content, reply);
+    if (!hasPrivateNumber(reply) && !(completeOnly && offersSelfService(reply)) && checkClaimGuardrails(reply, mode).length === 0) {
+      const stored = await storeExchange(question.content, reply, user);
       return NextResponse.json({ reply, stored, source: "saved_answer", savedAnswerId: fromLibrary.answer.id });
     }
   }
@@ -86,19 +101,13 @@ export async function POST(req: Request) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return NextResponse.json({ reply: null, configured: false });
 
-  const user = await getSessionUser().catch(() => null);
-  // The client's own option decides how Alti describes the service (Credalti Complete or Credalti DIY).
-  // Signed in: read on the server. The demo: what this device chose.
-  const admin = user ? getAdminClient() : null;
-  const mode: ServiceOption = admin && user ? await clientOption(admin, user.id) : (parseServiceOption(parsed.data.option) ?? "full_service");
-
   let reply: string;
   try {
     const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
       model: "claude-sonnet-5",
       max_tokens: 1024,
-      system: `${coachSystemPrompt(mode, parsed.data.locale ?? "en", { diyOffered: await diyOffered() })}\n\n${replyLanguageLine(language)}`,
+      system: `${coachSystemPrompt(mode, parsed.data.locale ?? "en", { diyOffered: offered })}\n\n${replyLanguageLine(language)}`,
       messages,
     });
     reply = response.content
@@ -116,6 +125,8 @@ export async function POST(req: Request) {
   if (violations.length > 0 || !reply || hasPrivateNumber(reply)) {
     console.warn("Coach guardrail violation, replacing reply:", violations.map((v) => v.rule));
     reply = COACH_SAFE_FALLBACK[language];
+  } else if (completeOnly && offersSelfService(reply)) {
+    reply = COMPLETE_RESPONSIBILITIES[language];
   }
 
   const stored = await storeExchange(question.content, reply, user);

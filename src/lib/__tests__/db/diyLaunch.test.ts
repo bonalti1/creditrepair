@@ -74,7 +74,7 @@ describe("«Offer Credalti DIY to the public»", () => {
     expect((await route.POST(request("/api/service-option", { option: "full_service", via: "app" }))).status).toBe(200);
   });
 
-  it("only an administrator switches it, through the route; each change is recorded with who and when", async () => {
+  it("locks new offers even for admins and keeps the previous switch history", async () => {
     const route = await import("@/app/api/staff/diy-launch/route");
     as(h.as(sales.userId));
     expect((await route.POST(request("/api/staff/diy-launch", { offered: true }))).status).toBe(403);
@@ -82,14 +82,22 @@ describe("«Offer Credalti DIY to the public»", () => {
     expect([401, 403]).toContain((await route.POST(request("/api/staff/diy-launch", { offered: true }))).status);
     as(h.as(admin.userId));
     const on = await route.POST(request("/api/staff/diy-launch", { offered: true }));
-    expect(on.status).toBe(200);
-    const body = (await on.json()) as { offered: boolean; last: { by: string }; missing: string[] };
-    expect(body.offered).toBe(true);
-    expect(body.last.by).toBe("Carmen Ruiz");
-    // On, but the attorney gate is not met: the card lists both.
-    expect(body.missing).toEqual(["agreement", "plan"]);
+    expect(on.status).toBe(409);
+    expect(await on.json()).toMatchObject({ error: "complete_only" });
+    await expect(setDiyLaunch(h.service, true, admin)).rejects.toThrow("Complete only");
+    expect((await loadDiyLaunch(h.service)).history).toEqual([]);
+
+    // Simulate a database where an administrator enabled DIY before the release.
+    const saved = await h.as(admin.userId).from("diy_launch_changes").insert({ offered: true, changed_by: admin.userId, changed_by_name: admin.name });
+    expect(saved.error).toBeNull();
+    const body = await (await route.GET(request("/api/staff/diy-launch"))).json();
+    expect(body).toMatchObject({ offered: false, locked: true, last: { by: "Carmen Ruiz", offered: true } });
     resetDiyLaunchMemo();
-    expect(await diyOffered()).toBe(true);
+    expect(await diyOffered()).toBe(false);
+    expect((await loadDiyLaunch(h.service)).offered).toBe(false);
+    const client = await import("@/app/api/service-option/route");
+    as(h.as(clientId));
+    expect((await client.POST(request("/api/service-option", { option: "diy", via: "app" }))).status).toBe(409);
     const [row] = await h.sql<{ on: boolean }>(`select public.diy_offered() as on`);
     expect(row!.on).toBe(true);
     const state = await setDiyLaunch(h.service, false, { userId: admin.userId, name: "Carmen Ruiz" });

@@ -184,13 +184,9 @@ function Onboarding() {
       }
     }
     markMilestone("invite_opened");
-    // The option the link carries (Credalti Complete or DIY): chosen on this device, sent to the account once
-    // signed in (OnboardingSync), and shown marked in the comparison so the person can still choose the other.
-    if (preset && !readStoredAgreement()?.signedAt) {
-      writeStoredOption({ chosen: preset, signed: null });
-      save(OPTION_PENDING_KEY, preset);
-      setPresetOption(preset);
-    }
+    // An invitation is a hint, never consent to switch an existing agreement.
+    // Store a pending selection only after a person uses chooseOption.
+    if (diy && preset && !signed) setPresetOption(preset);
     if (parsed) {
       // A full name on the link fills in the signature field later; the client checks it there.
       if (parsed.name && isFullName(parsed.name)) save("bonalti.inviteName", parsed.name);

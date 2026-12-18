@@ -228,3 +228,17 @@ export function stageOf(question: SignupQuestion): SignupStage {
 export function looksLikeEmail(value: string): boolean {
   return /^[^@\s]+@[^@\s]+\.[a-z]{2,24}$/i.test(value.trim());
 }
+
+/** Reopen the plan step when a saved, unsigned signup had seen a retired option.
+ * Never transfer the acknowledgement of that plan to another service. */
+export function resumeSignup(progress: SignupProgress, offered: boolean): SignupProgress {
+  if (offered || progress.stage === "done") return progress;
+  if (progress.option !== "diy" && progress.presetOption !== "diy") return progress;
+  const next: SignupProgress = {
+    ...progress,
+    option: progress.option === "diy" ? null : progress.option,
+    presetOption: null,
+    planSeen: progress.option === "diy" ? false : progress.planSeen,
+  };
+  return { ...next, stage: stageOf(currentQuestion(next, false)) };
+}
