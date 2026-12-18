@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Suspense, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PLAN_TYPE_LABEL } from "@/lib/billing/plans";
@@ -262,7 +263,6 @@ function Dashboard() {
           <Stat metric="roundsMailed" value={String(m.work.roundsMailed)} />
           <Stat metric="lettersMailed" value={String(m.work.lettersMailed)} />
           <Stat metric="itemsDisputed" value={String(m.work.itemsDisputed)} />
-          <Stat metric="itemsNoLongerReported" value={String(m.work.itemsNoLongerReported)} />
           <Stat metric="daysToFirstRound" value={days(m.work.daysToFirstRound)} />
           <Stat
             metric="roundsOverdue"
@@ -277,6 +277,38 @@ function Dashboard() {
         </StatGrid>
       </section>
 
+      <section className="mt-7" aria-labelledby="seguimiento">
+        <SectionTitle>
+          <span id="seguimiento">{t("Seguimiento al cliente", "Client follow-up")}</span>
+        </SectionTitle>
+        <StatGrid cols="grid-cols-2 sm:grid-cols-4">
+          <Stat metric="clientsReviewed" value={String(m.work.clientsReviewed)} />
+          <Stat metric="clientsWithChanges" value={m.work.clientsReviewed ? String(m.work.clientsWithChanges) : "—"} />
+          <Stat metric="itemsNoLongerReported" value={m.work.clientsReviewed ? String(m.work.itemsNoLongerReported) : "—"} />
+          <Stat metric="graduated" value={String(m.clients.graduated)} />
+        </StatGrid>
+        <p className="px-1 pt-2 text-xs leading-relaxed text-slate-500">
+          {t(
+            "Un reporte posterior muestra qué cambió. Se desconoce la causa y si el cambio será permanente. Las graduaciones se cuentan aparte de las bajas.",
+            "A follow-up report shows what changed. The cause and duration are unknown. Graduations are counted separately from churn.",
+          )}
+        </p>
+      </section>
+
+      <section className="mt-7" aria-labelledby="avisos">
+        <SectionTitle><span id="avisos">{t("Atención del equipo", "Staff workload")}</span></SectionTitle>
+        <StatGrid cols="grid-cols-2 sm:grid-cols-3">
+          <Stat metric="noticesHandled" value={String(m.work.noticesHandled)} note={t(`${m.work.handledMinutes} min estimados en el periodo`, `${m.work.handledMinutes} estimated min in the period`)} />
+          <Stat metric="noticesWaiting" value={String(m.work.noticesWaiting)} note={t(`${m.work.openMinutes} min estimados hoy`, `${m.work.openMinutes} estimated min today`)} />
+          <Stat metric="noticesOverdue" value={String(m.work.noticesOverdue)} note={t("Pendientes hoy", "Outstanding today")} />
+        </StatGrid>
+        {m.work.noticesWaiting > 0 && (
+          <Link href="/equipo" className="mt-2 inline-block text-sm font-semibold text-blue-700 underline">
+            {t("Revisar avisos pendientes", "Review pending notices")}
+          </Link>
+        )}
+      </section>
+
       <section className="mt-7" aria-labelledby="dinero">
         <SectionTitle>
           <span id="dinero">{t("Dinero", "Money")}</span>
@@ -284,12 +316,16 @@ function Dashboard() {
         <StatGrid cols="grid-cols-2 sm:grid-cols-4">
           <Stat metric="charged" value={money(m.money.chargedCents)} />
           <Stat metric="refunded" value={money(m.money.refundedCents)} />
+          <Stat metric="lostDisputes" value={money(m.money.lostDisputesCents)} />
           <Stat metric="net" value={money(m.money.netCents)} />
           <Stat metric="revenuePerActive" value={money(m.money.revenuePerActiveCents)} />
           <Stat metric="failedPayments" value={String(m.money.failedCount)} note={m.money.failedCount > 0 ? money(m.money.failedCents) : undefined} />
           <Stat metric="recoveredPayments" value={String(m.money.recoveredCount)} note={m.money.recoveredCount > 0 ? money(m.money.recoveredCents) : undefined} />
           <Stat metric="scheduled30" value={money(m.money.scheduledCents)} note={m.money.scheduledCount === 1 ? t("1 cobro", "1 charge") : t(`${m.money.scheduledCount} cobros`, `${m.money.scheduledCount} charges`)} />
         </StatGrid>
+        <Link href="/equipo/contabilidad?tab=economics" className="mt-2 inline-block text-sm font-semibold text-blue-700 underline">
+          {t("Ver costo por cliente que paga y margen a 90 días", "See cost per payer and 90-day contribution")}
+        </Link>
         <p className="px-1 pt-2 text-xs leading-relaxed text-slate-500">
           {t(
             "Se cobra solo por trabajo ya registrado, con los montos del plan firmado. Lo programado no incluye rondas que todavía no salen.",

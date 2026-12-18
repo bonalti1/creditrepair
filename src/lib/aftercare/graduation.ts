@@ -1,5 +1,6 @@
 import { workMayStart } from "../agreement/gate";
-import { caseDay, latestMailedRound, responseWindowStart, CASE_RESPONSE_DAYS, type CaseFacts } from "../case/timeline";
+import { nextRoundDueForCaseRound } from "../rounds/timing";
+import { caseDay, latestMailedRound, type CaseFacts } from "../case/timeline";
 
 // Program completion ("graduation"). When the client's disputes are done (no
 // item they marked is still waiting), or whenever they choose to finish after
@@ -58,7 +59,7 @@ export function graduationStatus(input: GraduationInput): GraduationStatus {
   if (facts.review.confirmed === 0) return { kind: "ready", reason: "disputes_done" };
   const mailed = latestMailedRound(facts);
   if (!mailed) return { kind: "can_choose" };
-  const windowOver = now.getTime() >= time(responseWindowStart(mailed)) + CASE_RESPONSE_DAYS * 24 * 60 * 60 * 1000;
+  const windowOver = now.getTime() >= time(nextRoundDueForCaseRound(mailed)?.windowEndsAt);
   if (windowOver && input.markedStillReported === 0) return { kind: "ready", reason: "disputes_done" };
   return { kind: "can_choose" };
 }

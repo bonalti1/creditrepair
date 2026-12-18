@@ -373,7 +373,57 @@ describe("accounting: unit economics, commissions, taxes, close", () => {
     expect(spend).toMatchObject({ adSpendCents: 30000, leads: 1, signed: 1 });
     expect(spend.costPerLeadCents.value).toBe(30000);
     expect(spend.revenuePerClientCents.value).toBe(17800);
-    expect(spend.paybackMonths.value).not.toBeNull();
+    expect(spend.paybackMonths.value).toBeNull();
+    expect(spend.contributionCents.value).toBeNull();
+    expect(spend.serviceCostsCents.missing?.en).toContain("processing fees");
+  });
+
+  it("retains only in-cohort signatures and actual net payers across exactly 90 Texas dates", () => {
+    const clients = [
+      client("old", [charge("old-pay")], { createdAt: ago(120), agreementSignedAt: ago(30) }),
+      client("new", [charge("one"), charge("two")]),
+      client("cancelled", [], { cancelledWithinWindow: true }),
+      client("refunded", [charge("refund", { status: "refunded", refund: { id: "r", amountCents: 8900, reason: "r", by: "team", at: ago(4), completedAt: ago(4) } })]),
+      client("test", [charge("test", { test: true })]),
+      client("future", [charge("future", { chargedAt: ago(-1) })]),
+      client("outside", [], { createdAt: "2026-08-23T04:59:59Z" }),
+    ];
+    const costs = expensesAdSpend([expense("ad", "2026-11-01", 10000, "advertising_meta"), expense("outside", "2026-08-22", 999, "advertising_meta")]);
+    const u = unitEconomics(clients, chargeFacts(clients), costs, NOW);
+    expect(u).toMatchObject({ from: "2026-08-23", to: "2026-11-20", leads: 5, signed: 4, paying: 1 });
+    expect(u.leadToSigned.value).toBe(0.8);
+    expect(u.costPerPayerCents.value).toBe(10000);
+    expect(u.netCollectedCents.value).toBe(26700);
+  });
+
+  it("subtracts servicing expenses before modeling payback, with losses and missing costs explicit", () => {
+    const clients = [client("payer", [charge("p", { chargedAt: ago(29), amountCents: 10000 })])];
+    const costs = [
+      expense("ad", "2026-11-01", 15000, "advertising_google"),
+      expense("fee", "2026-11-01", 500, "processing_fees"),
+      expense("team", "2026-11-01", 4500, "payroll"),
+      expense("void", "2026-11-01", 999, "postage", { voidedAt: ago(1) }),
+    ];
+    const u = unitEconomics(clients, chargeFacts(clients), expensesAdSpend(costs), NOW);
+    expect(u.serviceCostsCents.value).toBe(5000);
+    expect(u.contributionCents.value).toBe(5000);
+    expect(u.contributionMargin.value).toBe(0.5);
+    expect(u.afterAdsCents.value).toBe(-10000);
+    expect(u.paybackMonths.value).toBe(3);
+    const losing = unitEconomics(clients, chargeFacts(clients), expensesAdSpend([...costs, expense("mail", "2026-11-01", 6000, "postage")]), NOW);
+    expect(losing.contributionCents.value).toBe(-1000);
+    expect(losing.paybackMonths.value).toBeNull();
+  });
+
+  it("separates completions and churn even when both end service", () => {
+    const old = { createdAt: ago(160), agreementSignedAt: ago(110), serviceEndRequestedAt: ago(5) };
+    const clients = [
+      client("grad", [], { ...old, graduation: { completedAt: ago(5), reason: "disputes_done", keepTips: true } }),
+      client("stop", [], old),
+    ];
+    const u = unitEconomics(clients, [], expensesAdSpend([]), NOW);
+    expect(u.graduated).toBe(1);
+    expect(u.monthlyChurn.value).toBeCloseTo(0.5 / 3);
   });
 
   it("1099-NEC: partners paid $600 or more in the calendar year, with the W-9 status", () => {

@@ -8,6 +8,7 @@ import { buildDemoAds } from "../ads/demo";
 import { graphUrl, metaAdsConfig, MetaAdsError, parseAccount, parseAd, parseAdSet, parseCampaign, parseCreative, parseInsight, readAccount, readInsights, readStructure, readVideo, resultOf, resultsOf, unitsToCents } from "../ads/meta";
 import { adsSummary, buildReport, CREDIT_CATEGORIES, spendByMonth, whatToMakeNext } from "../ads/report";
 import type { Ad, AdCampaign, AdLead, AdSet, AdsSnapshot } from "../ads/types";
+import { verifiedPayers } from "../ads/server";
 import { AD_RULES, adVerdict } from "../ads/verdict";
 import { adWindow, dayInZone } from "../ads/window";
 import { ALTI_HELP_TEXT, altiJobs } from "../staff/altiHelp";
@@ -56,23 +57,37 @@ describe("ads: the verdict, from the rules on the screen", () => {
     expect(v({ spendCents: 6_000, results: 0, daysWithSpend: 8 }).reason.code).toBe("no_result_spent");
   });
 
-  it("then at least 10 results before Winner or Looking good", () => {
+  it("at least 10 results before judging traffic alone", () => {
     const out = v({ spendCents: 9_000, results: 9, daysWithSpend: 8 });
     expect(out.verdict).toBe("testing");
     expect(out.reason).toEqual({ code: "testing_results", have: 9, need: 10 });
   });
 
-  it("$25 a result or less: Winner; $45 or less: Looking good", () => {
-    expect(v({ spendCents: 25_000, results: 10, daysWithSpend: 7 }).verdict).toBe("winner");
-    expect(v({ spendCents: 25_010, results: 10, daysWithSpend: 7 }).verdict).toBe("good");
-    expect(v({ spendCents: 45_000, results: 10, daysWithSpend: 7 }).verdict).toBe("good");
+  it("cheap platform results alone never earn a win", () => {
+    const input = { spendCents: 25_000, results: 100, daysWithSpend: 7 };
+    expect(v(input).verdict).toBe("needs_data");
+    expect(v({ ...input, leads: 10, signed: 2 }).verdict).toBe("good");
+    expect(v({ ...input, leads: 10, signed: 3, payers: 1 }).verdict).toBe("good");
   });
 
-  it("2 signed clients at $300 or less each make a winner, whatever the cost per result", () => {
-    const out = v({ spendCents: 60_000, results: 5, leads: 5, signed: 2, daysWithSpend: 10 });
-    expect(out.verdict).toBe("winner");
-    expect(out.reason).toEqual({ code: "signed_winner", signed: 2, costCents: 30_000, limitCents: 30_000 });
-    expect(v({ spendCents: 60_002, results: 5, leads: 5, signed: 2, daysWithSpend: 10 }).verdict).toBe("turn_off");
+  it("requires two signed paying clients and tests cost per payer before rounding", () => {
+    const input = { spendCents: 60_000, results: 5, leads: 5, signed: 3, payers: 2, daysWithSpend: 10 };
+    expect(v(input).verdict).toBe("winner");
+    expect(v(input).reason).toEqual({ code: "paid_winner", payers: 2, costCents: 30_000, limitCents: 30_000 });
+    expect(v({ ...input, spendCents: 60_001 }).verdict).toBe("turn_off");
+    expect(v({ ...input, signed: 1 }).verdict).not.toBe("winner");
+  });
+
+  it("counts each payer once with current payment evidence", () => {
+    const charge = { amount_cents: 100, credit_cents: 0, status: "succeeded", gateway: "nmi", charged_at: NOW.toISOString() };
+    const charges = [
+      { id: "1", user_id: "a" }, { id: "2", user_id: "a" }, { id: "3", user_id: "b", gateway: "sandbox" },
+      { id: "4", user_id: "c", credit_cents: 100 }, { id: "5", user_id: "d", gateway: null },
+      { id: "6", user_id: "e" }, { id: "7", user_id: "f" }, { id: "8", user_id: "g", status: "failed" },
+      { id: "9", user_id: "h", charged_at: "2099-01-01" }, { id: "10", user_id: "i" },
+    ].map((c) => ({ ...charge, ...c }));
+    const paid = verifiedPayers(charges, [{ charge_id: "6" }], [{ charge_id: "7", status: "lost" }, { charge_id: "10", status: "won" }], NOW);
+    expect([...paid.keys()]).toEqual(["a", "i"]);
   });
 
   it("Meta's results when it has them; Credalti's leads when it has none, or counted none while we have leads", () => {
@@ -130,10 +145,10 @@ describe("ads: which ad a lead came from (first touch)", () => {
     ];
     const out = creditLeads(leads, index, (l) => l.createdAt >= "2026-11-01");
     expect(out.ads.get("920")).toMatchObject({ leads: 2, signed: 1, leadIds: ["1", "2"] });
-    expect(out.adsets.get("910")).toEqual({ leads: 3, signed: 1 });
-    expect(out.campaigns.get("900")).toEqual({ leads: 3, signed: 1 });
-    expect(out.metaUnknown).toEqual({ leads: 1, signed: 0 });
-    expect(out.total).toEqual({ leads: 4, signed: 1 });
+    expect(out.adsets.get("910")).toEqual({ leads: 3, signed: 1, payers: 0 });
+    expect(out.campaigns.get("900")).toEqual({ leads: 3, signed: 1, payers: 0 });
+    expect(out.metaUnknown).toEqual({ leads: 1, signed: 0, payers: 0 });
+    expect(out.total).toEqual({ leads: 4, signed: 1, payers: 0 });
   });
 });
 
@@ -301,8 +316,8 @@ describe("ads: the report on the sample account", () => {
 
   it("winners first; an ad marked Turn off that is still on and spending needs a person", () => {
     const r = report(7);
-    expect(r.ads[0]!.verdict.verdict).toBe("winner");
-    expect(r.winners.every((w) => w.verdict.verdict === "winner" || w.verdict.verdict === "good")).toBe(true);
+    expect(report(90).ads[0]!.verdict.verdict).toBe("winner");
+    expect(r.winners.every((w) => w.verdict.verdict === "winner" && w.metrics.payers >= 2)).toBe(true);
     expect(r.needsYou.map((a) => a.ad.name)).toEqual(["Myth: checking hurts · carousel"]);
     // The paused one that was turned off already is not "still spending".
     const paused = report(30).ads.find((a) => a.ad.status === "PAUSED" && a.verdict.verdict === "turn_off")!;
@@ -321,7 +336,7 @@ describe("ads: the report on the sample account", () => {
     expect(codes).toContain("language");
     const format = r.next.find((n) => n.code === "format");
     expect(format).toMatchObject({ format: "video" });
-    expect(whatToMakeNext(r.ads.filter((a) => a.verdict.verdict !== "winner" && a.verdict.verdict !== "good"))).toEqual([{ code: "too_few", winners: 0, need: 2 }]);
+    expect(whatToMakeNext(r.ads.filter((a) => a.verdict.verdict !== "winner"))).toEqual([{ code: "too_few", winners: 0, need: 2 }]);
   });
 
   it("spend per month for the books", () => {

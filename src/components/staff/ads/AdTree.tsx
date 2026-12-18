@@ -35,6 +35,8 @@ function NumberCells({ m }: { m: Metrics }) {
       <td className={`${TD} bg-amber-50/60`}>{num(m.leads)}</td>
       <td className={`${TD} bg-amber-50/60`}>{num(m.signed)}</td>
       <td className={`${TD} bg-amber-50/60`}>{money(m.costPerLeadCents)}</td>
+      <td className={`${TD} bg-amber-50/60`}>{num(m.payers)}</td>
+      <td className={`${TD} bg-amber-50/60 font-semibold`}>{money(m.costPerPayerCents)}</td>
     </>
   );
 }
@@ -92,7 +94,7 @@ export default function AdTree({ campaigns, ads, filter, onFilter, onOpen }: { c
                   <th scope="col" colSpan={4} className="border-l border-slate-200 px-3 py-2 text-center font-semibold">
                     <SourceTag source="meta" />
                   </th>
-                  <th scope="col" colSpan={3} className="border-l border-slate-200 bg-amber-50/60 px-3 py-2 text-center font-semibold">
+                  <th scope="col" colSpan={5} className="border-l border-slate-200 bg-amber-50/60 px-3 py-2 text-center font-semibold">
                     <SourceTag source="credalti" />
                   </th>
                   <th scope="col" className="px-3 py-2 text-left font-semibold">
@@ -110,6 +112,8 @@ export default function AdTree({ campaigns, ads, filter, onFilter, onOpen }: { c
                   <th scope="col" className="bg-amber-50/60 px-3 pb-2 text-right font-semibold">{t("Prospectos", "Leads")}</th>
                   <th scope="col" className="bg-amber-50/60 px-3 pb-2 text-right font-semibold">{t("Firmados", "Signed")}</th>
                   <th scope="col" className="bg-amber-50/60 px-3 pb-2 text-right font-semibold">{t("Por prospecto", "Per lead")}</th>
+                  <th scope="col" className="bg-amber-50/60 px-3 pb-2 text-right font-semibold">{t("Pagaron", "Paid")}</th>
+                  <th scope="col" className="bg-amber-50/60 px-3 pb-2 text-right font-semibold">{t("Por cliente que paga", "Per payer")}</th>
                   <th scope="col" className="px-3 pb-2" />
                 </tr>
               </thead>
@@ -193,6 +197,9 @@ export default function AdTree({ campaigns, ads, filter, onFilter, onOpen }: { c
                               <span className="block text-[14px] font-medium leading-snug text-blue-900 [overflow-wrap:anywhere]">{row.ad.name}</span>
                               <span className="mt-0.5 block text-[12.5px] text-slate-600 tabular-nums">
                                 {money(row.metrics.spendCents)} · {money(row.metrics.costPerResultCents)} {t("por resultado", "per result")} · {num(row.metrics.leads)} {t("prosp.", "leads")}
+                              </span>
+                              <span className="block text-[12.5px] font-semibold text-blue-900 tabular-nums">
+                                {t(`${row.metrics.payers} con pago verificado`, `${row.metrics.payers} verified payers`)} · {money(row.metrics.costPerPayerCents)} {t("por cliente que paga", "per payer")}
                               </span>
                               <span className="mt-1 flex items-center gap-1.5">
                                 <VerdictChip verdict={row.verdict.verdict} />

@@ -69,10 +69,10 @@ export function RulesCard() {
     text.rules.noSpend,
     text.rules.noResult(formatCents(r.noResultCutCents)),
     text.rules.testDays(r.testDays),
-    text.rules.signed(r.winSigned, formatCents(r.winSignedCostCents)),
+    text.rules.signed(r.winPaid, formatCents(r.winPaidCostCents)),
     text.rules.expensive(formatCents(r.okCostCents), formatCents(r.judgeAfterCents)),
     text.rules.testResults(r.testResults),
-    text.rules.winner(formatCents(r.goodCostCents)),
+    text.rules.noSigned,
     text.rules.good(formatCents(r.okCostCents)),
   ];
   return (

@@ -129,11 +129,14 @@ export function buildDemoAds(now: Date): { snapshot: AdsSnapshot; leads: AdLead[
         const at = new Date(Date.parse(`${day}T14:00:00Z`) + Math.floor(noise(`${k}:t${i}`) * 9) * 3_600_000);
         if (at > now) continue;
         const signed = ago >= 3 && noise(`${k}:g${i}`) < p.signRate;
+        const signedAt = new Date(at.getTime() + (1 + Math.floor(noise(`${k}:d${i}`) * 3)) * 86_400_000);
         leads.push({
           id: `demo-ad-lead-${leadNo}`,
           name: `${FIRST[leadNo % FIRST.length]} ${INITIAL[leadNo % INITIAL.length]}.`,
           createdAt: at.toISOString(),
-          signedAt: signed ? new Date(at.getTime() + (1 + Math.floor(noise(`${k}:d${i}`) * 3)) * 86_400_000).toISOString() : null,
+          signedAt: signed && signedAt <= now ? signedAt.toISOString() : null,
+          // Sample only. A payment can follow the signing and first service.
+          paid: signed && signedAt.getTime() + 5 * 86_400_000 < now.getTime() && noise(`${k}:paid${i}`) < 0.85,
           source: p.via === "ctwa" ? "whatsapp" : p.via === "form" ? "highlevel" : "signup_chat",
           utm: p.via === "link" ? { source: "facebook", medium: "paid", campaign: adset.campaignId, content: p.id } : p.via === "form" ? { source: "facebook", content: p.name } : null,
           ad: p.via === "ctwa" ? { adId: p.id, via: "ctwa" } : p.via === "link" ? { adId: p.id, fbclid: true, via: "link" } : { via: "form" },

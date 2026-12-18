@@ -49,8 +49,8 @@ export default function Kpis({ report }: { report: AdsReport }) {
               testId="kpi-leads"
             />
             <Figure label={t("Costo por prospecto", "Cost per lead")} value={moneyShort(m.costPerLeadCents)} />
-            <Figure label={t("Clientes firmados", "Signed clients")} value={num(m.signed)} />
-            <Figure label={t("Costo por cliente firmado", "Cost per signed client")} value={moneyShort(m.costPerSignedCents)} testId="kpi-cost-signed" />
+            <Figure label={t("Pagos verificados (clientes)", "Verified payers")} value={num(m.payers)} hint={t(`${m.signed} firmaron`, `${m.signed} signed`)} />
+            <Figure label={t("Costo por cliente que paga", "Cost per payer")} value={moneyShort(m.costPerPayerCents)} testId="kpi-cost-payer" hint={t(`${moneyShort(m.costPerSignedCents)} por firma`, `${moneyShort(m.costPerSignedCents)} per signature`)} />
           </div>
         </div>
       </div>

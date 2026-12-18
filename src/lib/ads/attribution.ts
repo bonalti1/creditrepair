@@ -110,6 +110,7 @@ export function attributeLead(lead: Pick<AdLead, "utm" | "ad">, index: Attributi
 export interface AttributedCounts {
   leads: number;
   signed: number;
+  payers: number;
 }
 
 export interface FunnelByObject {
@@ -127,34 +128,34 @@ export interface FunnelByObject {
 
 /** The leads in a window, credited to ads, ad sets and campaigns. `inWindow` picks the leads to count (by their day). */
 export function creditLeads(leads: readonly AdLead[], index: AttributionIndex, inWindow: (lead: AdLead) => boolean): FunnelByObject {
-  const out: FunnelByObject = { ads: new Map(), adsets: new Map(), campaigns: new Map(), metaUnknown: { leads: 0, signed: 0 }, total: { leads: 0, signed: 0 } };
-  const bump = (map: Map<string, AttributedCounts>, id: string, signed: boolean) => {
-    const row = map.get(id) ?? { leads: 0, signed: 0 };
-    row.leads += 1;
-    if (signed) row.signed += 1;
-    map.set(id, row);
-  };
+  const empty = () => ({ leads: 0, signed: 0, payers: 0 });
+  const out: FunnelByObject = { ads: new Map(), adsets: new Map(), campaigns: new Map(), metaUnknown: empty(), total: empty() };
   for (const lead of leads) {
     if (!inWindow(lead)) continue;
     const a = attributeLead(lead, index);
     if (a.level === "none") continue;
-    const signed = Boolean(lead.signedAt);
-    out.total.leads += 1;
-    if (signed) out.total.signed += 1;
-    if (a.level === "meta") {
-      out.metaUnknown.leads += 1;
-      if (signed) out.metaUnknown.signed += 1;
-      continue;
-    }
+    const count = (row: AttributedCounts) => {
+      row.leads++;
+      if (lead.signedAt) {
+        row.signed++;
+        if (lead.paid) row.payers++;
+      }
+    };
+    count(out.total);
+    if (a.level === "meta") count(out.metaUnknown);
     if (a.adId) {
-      const row = out.ads.get(a.adId) ?? { leads: 0, signed: 0, leadIds: [] };
-      row.leads += 1;
-      if (signed) row.signed += 1;
+      const row = out.ads.get(a.adId) ?? { ...empty(), leadIds: [] };
+      count(row);
       row.leadIds.push(lead.id);
       out.ads.set(a.adId, row);
     }
-    if (a.adsetId) bump(out.adsets, a.adsetId, signed);
-    if (a.campaignId) bump(out.campaigns, a.campaignId, signed);
+    const bump = (map: Map<string, AttributedCounts>, id: string) => {
+      const row = map.get(id) ?? empty();
+      count(row);
+      map.set(id, row);
+    };
+    if (a.adsetId) bump(out.adsets, a.adsetId);
+    if (a.campaignId) bump(out.campaigns, a.campaignId);
   }
   return out;
 }

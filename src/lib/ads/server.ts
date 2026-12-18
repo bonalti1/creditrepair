@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isTestCharge } from "../accounting/facts";
 import { cleanText, metaAdsConfig, MetaAdsError, readAccount, readInsights, readStructure, type Http } from "./meta";
 import { adsSummary, buildReport, type AdsSummary } from "./report";
 import type { Ad, AdAccount, AdBrief, AdCampaign, AdCreative, AdDay, AdLead, AdSet, AdsPayload, AdsSnapshot, AccountStatus, ResultKind, SyncRun } from "./types";
@@ -147,10 +148,55 @@ export function adLeadFromRow(row: Row): AdLead {
   };
 }
 
+// Chargebacks and refunds are each unique per charge. Read small batches by
+// charge ID so a REST row cap cannot hide a reversal. All reads use the
+// administrator's own connection. Neither client IDs nor money are returned.
+export function verifiedPayers(charges: Row[], refunds: Row[], disputes: Row[], now: Date): Map<string, number> {
+  const excluded = new Set([
+    ...refunds.map((r) => r.charge_id),
+    ...disputes.filter((r) => r.status !== "won").map((r) => r.charge_id),
+  ]);
+  const latest = new Map<string, number>();
+  for (const c of charges) {
+    const gateway = str(c.gateway)?.trim();
+    const user = str(c.user_id);
+    const at = iso(c.charged_at);
+    if (!gateway || isTestCharge({ gateway, reference: null }) || c.status !== "succeeded" || !user || !at) continue;
+    if (excluded.has(c.id) || num(c.amount_cents) <= num(c.credit_cents) || Date.parse(at) > now.getTime()) continue;
+    latest.set(user, Math.max(latest.get(user) ?? 0, Date.parse(at)));
+  }
+  return latest;
+}
+
 /** The leads that arrived from `sinceIso` on, through the member's own connection (the lead inbox's policies). */
-export async function loadAdLeads(reader: SupabaseClient, sinceIso: string): Promise<AdLead[]> {
-  const list = await rows(reader.from("leads").select("id, display_name, created_at, signed_at, source, first_touch").gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(20_000), "leads");
-  return list.map(adLeadFromRow);
+export async function loadAdLeads(reader: SupabaseClient, sinceIso: string, now = new Date()): Promise<AdLead[]> {
+  const list = await rows(reader.from("leads").select("id, display_name, created_at, signed_at, source, first_touch, client_user_id").gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(20_000), "leads");
+  const leads = list.map(adLeadFromRow);
+  const firstSigned = new Map<string, AdLead>();
+  for (const [i, lead] of leads.entries()) {
+    const client = str(list[i]!.client_user_id);
+    if (!client || !lead.signedAt || lead.signedAt < lead.createdAt || Date.parse(lead.signedAt) > now.getTime()) continue;
+    const first = firstSigned.get(client);
+    if (!first || first.createdAt > lead.createdAt) firstSigned.set(client, lead);
+  }
+  const users = [...firstSigned.keys()];
+  for (let i = 0; i < users.length; i += 50) {
+    const charges = await rows(reader.from("charges").select("id, user_id, gateway, charged_at, status, amount_cents, credit_cents")
+      .in("user_id", users.slice(i, i + 50)).eq("status", "succeeded").gte("charged_at", sinceIso), "charges");
+    for (let j = 0; j < charges.length; j += 50) {
+      const batch = charges.slice(j, j + 50);
+      const ids = batch.map((c) => String(c.id));
+      const [refunds, disputes] = await Promise.all([
+        rows(reader.from("refunds").select("charge_id").in("charge_id", ids), "refunds"),
+        rows(reader.from("chargebacks").select("charge_id, status").in("charge_id", ids), "chargebacks"),
+      ]);
+      for (const [id, paidAt] of verifiedPayers(batch, refunds, disputes, now)) {
+        const lead = firstSigned.get(id);
+        if (lead?.signedAt && paidAt >= Date.parse(lead.signedAt)) lead.paid = true;
+      }
+    }
+  }
+  return leads;
 }
 
 // ── Video briefs ────────────────────────────────────────────────────────
@@ -194,7 +240,7 @@ export async function loadAdsPayload(
   });
   const monthStart = `${addDays(dayInZone(now, snapshot.account?.timeZone ?? "America/Chicago"), -400).slice(0, 7)}-01`;
   const [leads, monthly, briefs] = await Promise.all([
-    loadAdLeads(reader, new Date(Date.parse(`${window.since}T00:00:00Z`) - 86_400_000).toISOString()),
+    loadAdLeads(reader, new Date(Date.parse(`${window.since}T00:00:00Z`) - 86_400_000).toISOString(), now),
     loadMonthlySpend(reader, monthStart),
     options.briefs === false ? Promise.resolve([] as AdBrief[]) : loadBriefs(reader),
   ]);

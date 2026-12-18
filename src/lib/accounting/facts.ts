@@ -32,7 +32,7 @@ export interface ChargeFact {
 export const TEST_GATEWAYS: readonly string[] = ["demo", "test", "sandbox"];
 
 export function isTestCharge(meta: ChargeMeta | undefined): boolean {
-  return Boolean(meta?.gateway && TEST_GATEWAYS.includes(meta.gateway.toLowerCase()));
+  return Boolean(meta?.gateway && TEST_GATEWAYS.includes(meta.gateway.trim().toLowerCase()));
 }
 
 export function chargeFacts(clients: readonly StaffClient[], meta: Record<string, ChargeMeta> = {}): ChargeFact[] {
@@ -51,7 +51,7 @@ export function chargeFacts(clients: readonly StaffClient[], meta: Record<string
         method: charge.methodKind ?? client.billing.paymentMethod?.kind ?? "card",
         gateway: m?.gateway ?? null,
         reference: m?.reference ?? null,
-        test: isTestCharge(m),
+        test: charge.test === true || isTestCharge(m),
         charge,
       };
     }),

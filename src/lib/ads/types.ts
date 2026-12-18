@@ -143,6 +143,8 @@ export interface AdLead {
   createdAt: string;
   /** The service agreement was signed: a verified signed client. */
   signedAt: string | null;
+  /** One signed first touch per verified payer. No billing details leave the server. */
+  paid?: boolean;
   source: string;
   utm: AttributionUtm | null;
   ad: AdTouch | null;

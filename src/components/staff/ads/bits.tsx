@@ -107,10 +107,10 @@ export function useReason() {
         return t.reason.too_expensive(formatCents(r.costCents), formatCents(r.limitCents));
       case "testing_results":
         return t.reason.testing_results(r.have, r.need);
-      case "signed_winner":
-        return t.reason.signed_winner(r.signed, formatCents(r.costCents), formatCents(r.limitCents));
-      case "cheap":
-        return t.reason.cheap(formatCents(r.costCents), formatCents(r.limitCents));
+      case "paid_winner":
+        return t.reason.paid_winner(r.payers, formatCents(r.costCents), formatCents(r.limitCents));
+      case "no_signed":
+        return t.reason.no_signed;
       case "ok":
         return t.reason.ok(formatCents(r.costCents), formatCents(r.limitCents));
       case "expensive":
