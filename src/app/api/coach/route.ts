@@ -1,10 +1,10 @@
+import { hasPrivateNumber } from "@/lib/coach/clientGuidance";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import Anthropic from "@anthropic-ai/sdk";
 import { COACH_SAFE_FALLBACK, replyLanguage } from "@/lib/coach/language";
 import { coachSystemPrompt, replyLanguageLine } from "@/lib/coach/systemPrompt";
 import { diyOffered } from "@/lib/service/diyLaunchServer";
-import { containsTaxpayerNumber } from "@/lib/aftercare/itin";
 import { checkClaimGuardrails } from "@/lib/compliance/guardrails";
 import { DEMO_SAVED_ANSWERS, libraryReplyFor, libraryReplyText, type SavedAnswer } from "@/lib/staff/answers";
 import { loadApprovedAnswers } from "@/lib/staff/answersServer";
@@ -55,6 +55,9 @@ export async function POST(req: Request) {
   if (!body.ok) return NextResponse.json({ error: "Invalid request body" }, { status: body.status });
   const parsed = bodySchema.safeParse(body.data);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  if (parsed.data.messages.some((m) => hasPrivateNumber(m.content))) {
+    return NextResponse.json({ error: "private_number" }, { status: 400 });
+  }
 
   const messages = parsed.data.messages;
   const question = messages[messages.length - 1]!;
@@ -70,7 +73,7 @@ export async function POST(req: Request) {
   if (fromLibrary && replyLanguage(fromLibrary.answer.answer, language) === language) {
     const reply = libraryReplyText(fromLibrary, language);
     // Checked once more as the exact words that go out.
-    if (checkClaimGuardrails(reply).length === 0) {
+    if (!hasPrivateNumber(reply) && checkClaimGuardrails(reply).length === 0) {
       const stored = await storeExchange(question.content, reply);
       return NextResponse.json({ reply, stored, source: "saved_answer", savedAnswerId: fromLibrary.answer.id });
     }
@@ -110,7 +113,7 @@ export async function POST(req: Request) {
 
   const violations = checkClaimGuardrails(reply, mode);
   // Never a full Social Security number or ITIN in a reply (src/lib/aftercare/itin.ts).
-  if (violations.length > 0 || !reply || containsTaxpayerNumber(reply)) {
+  if (violations.length > 0 || !reply || hasPrivateNumber(reply)) {
     console.warn("Coach guardrail violation, replacing reply:", violations.map((v) => v.rule));
     reply = COACH_SAFE_FALLBACK[language];
   }

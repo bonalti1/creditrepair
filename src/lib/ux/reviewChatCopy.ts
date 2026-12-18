@@ -63,6 +63,6 @@ export function reviewFinishedLine(mode: ServiceMode): ChatLine {
 
 /** The second message of a new thread, when the letters are already out. The same in both modes. */
 export const LETTERS_OUT_LINE: ChatLine = {
-  es: "Tus cartas van en camino. Los burós tienen ~30 días para responder y yo te aviso aquí con cualquier novedad. ¿Tienes preguntas mientras tanto?",
-  en: "Your letters are on their way. Bureaus have ~30 days to respond and I'll message you here with any news. Any questions meanwhile?",
+  es: "Se registró el envío de tus cartas. En «Mi caso» puedes consultar las fechas estimadas y las novedades.",
+  en: "The mailing of your letters was recorded. Open “My Case” to see estimated dates and updates.",
 };

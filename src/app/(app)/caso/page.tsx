@@ -81,7 +81,7 @@ export default function CasoPage() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => reload(view.example ? clearDemoCase : () => loadExampleCase())}
+            onClick={() => reload(view.example ? clearDemoCase : () => loadExampleCase(new Date(), locale))}
             className="pressable mt-3 flex h-12 w-full items-center justify-center rounded-full bg-slate-100 px-5 text-[16px] font-semibold text-slate-900 hover:bg-slate-200"
             data-testid={view.example ? "case-demo-clear" : "case-demo-load"}
           >

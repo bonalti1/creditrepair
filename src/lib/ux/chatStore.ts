@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isDemoMode } from "../supabase/config";
 import { fromServerTurn, readStoredThread, type ChatMsg, type ServerTurn } from "./chatMessages";
 
 // The thread with the assistant. Signed in: the server copy (chat_messages via
@@ -10,7 +11,7 @@ import { fromServerTurn, readStoredThread, type ChatMsg, type ServerTurn } from 
 
 export { messageText, type ChatMsg } from "./chatMessages";
 
-const STORAGE_KEY = "bonalti.chat.v1";
+const STORAGE_KEY = "credalti.demo.chat.v2";
 const MAX_LOCAL = 200;
 
 function loadLocal(): ChatMsg[] {
@@ -39,7 +40,18 @@ export function useChatThread() {
 
   useEffect(() => {
     let cancelled = false;
-    const local = loadLocal();
+    // A previous version kept every client's conversation in one browser key.
+    // A real account always reads its own server history, including on shared devices.
+    try {
+      window.localStorage.removeItem("bonalti.chat.v1");
+    } catch {
+      // Storage may be disabled.
+    }
+    if (isDemoMode()) {
+      setMessages(loadLocal());
+      setHydrated(true);
+      return;
+    }
     fetch("/api/chat")
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { authenticated: boolean; messages: ServerTurn[] } | null) => {
@@ -47,24 +59,11 @@ export function useChatThread() {
         if (data?.authenticated) {
           synced.current = true;
           setSignedIn(true);
-          // The server keeps only the text. Where this browser still holds the
-          // other-language version of the same line, put it back.
-          const known = new Map(local.filter((m) => m.alt && !m.author).map((m) => [`${m.role}|${m.text}`, m]));
-          const thread = data.messages.map((turn): ChatMsg => {
-            // A teammate's message (source "human") keeps its author and is never a scripted line.
-            const m = fromServerTurn(turn);
-            if (m.author) return m;
-            const mine = known.get(`${m.role}|${m.text}`);
-            return mine ? { ...m, lang: mine.lang, alt: mine.alt } : m;
-          });
-          setMessages(thread);
-          saveLocal(thread);
-        } else {
-          setMessages(local);
+          setMessages(data.messages.map(fromServerTurn));
         }
       })
       .catch(() => {
-        if (!cancelled) setMessages(local);
+        // No cross-account local fallback. This visit can continue in memory.
       })
       .finally(() => {
         if (!cancelled) setHydrated(true);
@@ -82,7 +81,7 @@ export function useChatThread() {
     if (added.length === 0) return;
     setMessages((prev) => {
       const next = [...prev, ...added];
-      saveLocal(next);
+      if (isDemoMode()) saveLocal(next);
       return next;
     });
     if (synced.current && options?.remote !== false) {
@@ -94,5 +93,5 @@ export function useChatThread() {
     }
   }, []);
 
-  return { messages, append, hydrated, signedIn };
+  return { messages, append, hydrated, signedIn, unavailable: hydrated && !isDemoMode() && !signedIn };
 }

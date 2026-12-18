@@ -2,16 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useClientReport } from "@/lib/ux/reportStore";
+import { useClientReport, withReport } from "@/lib/ux/reportStore";
 import ReportPending from "@/components/ReportPending";
 import { ATTESTATION_TEXT } from "@/lib/compliance/attestation";
 import { getCategoryExplainers } from "@/lib/ux/explainers";
 import { crossBureauNote, differingAnswerLine } from "@/lib/ux/crossBureau";
 import { useFlags, type FlagsMap } from "@/lib/ux/flagsStore";
 import { useChatThread, type ChatMsg } from "@/lib/ux/chatStore";
-import { contextText, messageText, messageVoice } from "@/lib/ux/chatMessages";
+import { messageText, messageVoice } from "@/lib/ux/chatMessages";
 import { HUMAN_HELP, humanHelpHref } from "@/lib/ux/humanHelp";
-import { itemCheckHints, itemFacts, itemKindLine, itemLabel, itemReadAloud, itemTitle } from "@/lib/ux/itemDisplay";
+import { itemCheckHints, itemKindLine, itemReadAloud, itemTitle } from "@/lib/ux/itemDisplay";
 import { approvedMessage, letterCoverageRows, waitingNote } from "@/lib/ux/roundCopy";
 import { canConfirmDispute, includedCheckIds, reasonLabel } from "@/lib/ux/disputeReason";
 import type { DisputeReasonCode } from "@/lib/letters/reasons";
@@ -21,7 +21,11 @@ import { useServiceOption } from "@/lib/service/useServiceOption";
 import { useLocale } from "@/lib/i18n";
 import { DICTS } from "@/lib/i18n/dictionaries";
 import DisputeFields, { EMPTY_DRAFT } from "@/components/DisputeFields";
-import DataChecks from "@/components/DataChecks";
+import CreditReview from "@/components/CreditReview";
+import { ClientLoading, ReviewStatus, ReviewUnavailable } from "@/components/ReviewStatus";
+import { CHAT_PRIVACY, CHAT_BLOCKED, hasPrivateNumber, requestsTeammate } from "@/lib/coach/clientGuidance";
+import { useAgreement } from "@/lib/ux/agreementStore";
+import { nextAction, sessionJourneyState } from "@/lib/ux/journey";
 import { checksForItem, checksReadAloud, dataChecks } from "@/lib/domain/checks";
 import ItemFacts from "@/components/ItemFacts";
 import SpeakButton from "@/components/SpeakButton";
@@ -69,10 +73,15 @@ const plain = (label: string) => label.replace(/^[^\p{L}]+/u, "");
 export default function Asistente() {
   const { locale, d } = useLocale();
   const es = locale === "es";
-  const { flags, review, roundApproved, hydrated } = useFlags();
-  const { messages, append, hydrated: chatHydrated, signedIn } = useChatThread();
+  const { flags, review, roundApproved, roundMailedAt, roundSchedule, hydrated, unavailable, saving, saveFailed } = useFlags();
+  const { messages, append, hydrated: chatHydrated, signedIn, unavailable: chatUnavailable } = useChatThread();
   // The client's option (Credalti Complete or Credalti DIY): what Alti says after the review, and whether there is anything to approve.
-  const { option: SERVICE_MODE } = useServiceOption();
+  const { option: SERVICE_MODE, hydrated: optionReady } = useServiceOption();
+  const { agreement, hydrated: agreementReady, unavailable: agreementUnavailable } = useAgreement();
+  // Only typed exchanges from this visit are ever sent for follow-up questions.
+  // Saved team messages and scripted review lines can contain personal information.
+  const coachContext = useRef<Array<{ role: "user" | "assistant"; content: string }>>([]);
+  const [showStep, setShowStep] = useState(false);
   const isFullService = SERVICE_MODE === "full_service";
   const seeded = useRef(false);
   const [input, setInput] = useState("");
@@ -92,8 +101,11 @@ export default function Asistente() {
   const items = view.items;
   const pending = useMemo(() => items.filter((i) => !flags[i.fingerprint]), [items, flags]);
   const current = pending[0];
-  const negatives = items.filter((i) => i.negative).length;
   const humanHref = humanHelpHref(locale);
+  const humanUnavailable = view.live ? {
+    es: "El contacto por WhatsApp no está disponible en este momento. No se envió ninguna solicitud.",
+    en: "Team contact by WhatsApp is unavailable right now. No request was sent.",
+  } : HUMAN_HELP.demoChat;
 
   const session = useMemo(() => sessionPlan(items, flags, view.report.pulledAt), [items, flags, view.report.pulledAt]);
   // What the report's own data shows (domain/checks.ts). Shown on the item; never applied.
@@ -136,15 +148,15 @@ export default function Asistente() {
   // thread is shown as it was left: nothing is added on a return visit.
   useEffect(() => {
     // With a database the thread opens only once the client's own report is known (and there is one).
-    if (!hydrated || !chatHydrated || !view.ready || view.waiting || seeded.current) return;
+    if (!hydrated || !chatHydrated || chatUnavailable || !view.ready || !optionReady || unavailable || view.waiting || seeded.current) return;
     seeded.current = true;
     if (messages.length > 0) return;
     freshThread.current = true;
     const opening: Msg[] = [
       line(
         "assistant",
-        `Hola 👋 Soy ${ASSISTANT_NAME}, tu asistente de crédito con IA: soy una inteligencia artificial, no una persona. Ya importé tu reporte de los 3 burós: ${DICTS.es.dashboard.items(items.length)}, ${DICTS.es.dashboard.negatives(negatives)}.`,
-        `Hi 👋 I'm ${ASSISTANT_NAME}, your AI credit assistant: I'm artificial intelligence, not a person. I already imported your 3-bureau report: ${DICTS.en.dashboard.items(items.length)}, ${DICTS.en.dashboard.negatives(negatives)}.`,
+        `Hola, soy ${ASSISTANT_NAME}, tu asistente de crédito con IA. Tu reporte contiene ${DICTS.es.dashboard.items(items.length)}. Puedo ayudarte a entender los datos. Tú decides qué es correcto.`,
+        `Hi, I'm ${ASSISTANT_NAME}, your AI credit assistant. Your report has ${DICTS.en.dashboard.items(items.length)}. I can help explain the details. You decide what's accurate.`,
       ),
     ];
     // What follows the review is said in the words of the service mode (reviewChatCopy.ts).
@@ -159,7 +171,7 @@ export default function Asistente() {
     if (second) opening.push(line("assistant", second.es, second.en));
     append(opening);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, chatHydrated, view.ready]);
+  }, [hydrated, chatHydrated, chatUnavailable, view.ready, optionReady, unavailable]);
 
   /**
    * Bring the newest message into view. It goes to the top of the view, or the
@@ -235,13 +247,22 @@ export default function Asistente() {
     }
   };
 
-  const decideCorrect = () => {
-    if (!current) return;
+  // A personal detail (address, date of birth, etc.) belongs on the review
+  // card. A category label and bureau are enough for the saved conversation.
+  const decisionLabel = (lang: "es" | "en") => {
+    if (!current) return "";
+    const name = current.category === "personal_info"
+      ? itemTitle(current, lang).kicker ?? (lang === "es" ? "Dato personal" : "Personal detail")
+      : current.name;
+    return `${name} · ${BUREAU_LABEL[current.bureau]}`;
+  };
+
+  const decideCorrect = async () => {
+    if (!current || !(await review(current.fingerprint, "correct"))) return;
     youSay(
-      `${itemLabel(current, "es")}\n${plain(DICTS.es.items.looksCorrect)}`,
-      `${itemLabel(current, "en")}\n${plain(DICTS.en.items.looksCorrect)}`,
+      `${decisionLabel("es")}\n${plain(DICTS.es.items.looksCorrect)}`,
+      `${decisionLabel("en")}\n${plain(DICTS.en.items.looksCorrect)}`,
     );
-    review(current.fingerprint, "correct");
     setDraft(EMPTY_DRAFT);
     afterDecision(confirmedCount, { ...flags, [current.fingerprint]: { state: "correct" } });
   };
@@ -249,19 +270,19 @@ export default function Asistente() {
   /** A reason, the customer's words when the reason is "other", and the attestation checkbox. */
   const canConfirm = current ? canConfirmDispute(current.category, draft) : false;
 
-  const confirmFlag = () => {
+  const confirmFlag = async () => {
     if (!current || !canConfirm) return;
     const reasonCode = draft.reasonCode as DisputeReasonCode;
     const reason = draft.note.trim();
-    youSay(
-      `${itemLabel(current, "es")}\n${DICTS.es.items.reasonOf(reasonLabel(reasonCode, "es") ?? "")}\n${ATTESTATION_TEXT.es}`,
-      `${itemLabel(current, "en")}\n${DICTS.en.items.reasonOf(reasonLabel(reasonCode, "en") ?? "")}\n${ATTESTATION_TEXT.en}`,
-    );
     const attestedAt = new Date().toISOString();
     // Only the facts the customer ticked "include" for, for the reason they picked.
     const checkIds = includedCheckIds(currentChecks, current.fingerprint, draft);
     const extra = checkIds.length > 0 ? { checkIds } : {};
-    review(current.fingerprint, "attested", { reason, reasonCode, attestedAt, ...extra });
+    if (!(await review(current.fingerprint, "attested", { reason, reasonCode, attestedAt, ...extra }))) return;
+    youSay(
+      `${decisionLabel("es")}\n${DICTS.es.items.reasonOf(reasonLabel(reasonCode, "es") ?? "")}\n${ATTESTATION_TEXT.es}`,
+      `${decisionLabel("en")}\n${DICTS.en.items.reasonOf(reasonLabel(reasonCode, "en") ?? "")}\n${ATTESTATION_TEXT.en}`,
+    );
     setFlagging(false);
     setDraft(EMPTY_DRAFT);
     afterDecision(confirmedCount + 1, {
@@ -282,11 +303,11 @@ export default function Asistente() {
     window.location.assign("/attack");
   };
 
-  /** Demo only (no WhatsApp number): say plainly that nobody is online. No coach call. */
+  /** Explain an unavailable channel without sending a request. */
   const explainNoHuman = () => {
     const last = messages[messages.length - 1];
-    if (last && (last.text === HUMAN_HELP.demoChat.es || last.text === HUMAN_HELP.demoChat.en)) return;
-    say(HUMAN_HELP.demoChat.es, HUMAN_HELP.demoChat.en);
+    if (last && (last.text === humanUnavailable.es || last.text === humanUnavailable.en)) return;
+    say(humanUnavailable.es, humanUnavailable.en);
   };
 
   /** Record an exchange the coach endpoint did not store. Nothing is sent when signed out. */
@@ -306,29 +327,27 @@ export default function Asistente() {
 
   const ask = async (text: string) => {
     const q = text.trim();
-    if (!q || busy) return;
-    // The coach gets the recent thread as context, starting at a client turn.
-    const recent = messages.slice(-12);
-    const firstUser = recent.findIndex((m) => m.role === "user");
-    const context = (firstUser === -1 ? [] : recent.slice(firstUser)).map((m) => ({
-      role: m.role,
-      // A teammate's line is marked, so the coach does not take it for its own.
-      content: contextText(m).slice(0, 4000),
-    }));
+    if (!q || busy || hasPrivateNumber(q)) return;
+    if (requestsTeammate(q)) {
+      setInput("");
+      const human = humanHref ? HUMAN_HELP.liveChat : humanUnavailable;
+      append([line("assistant", human.es, human.en)], { remote: false });
+      return;
+    }
+    if (/^(?:what(?:'s| is) (?:my )?next(?: step)?|what (?:can|should|do) i do next|qu[eé] sigue|cu[aá]l es mi siguiente paso|qu[eé] debo hacer ahora)[?!. ]*$/i.test(q.replace(/^¿/, ""))) {
+      setInput("");
+      setShowStep(true);
+      return;
+    }
+    const turns = [...coachContext.current, { role: "user" as const, content: q }];
     // Shown now; the server records coach exchanges itself (remote: false).
     append([{ role: "user", text: q }], { remote: false });
     setInput("");
     setBusy(true);
-    // Shown when the coach cannot answer (always, in the demo). A person is
-    // only offered where there is one to reach.
-    const wantsHuman = /persona|humano|alguien|person|human/i.test(q);
-    const human = humanHref ? HUMAN_HELP.liveChat : HUMAN_HELP.demoChat;
-    const fallback = wantsHuman
-      ? human
-      : {
-          es: `Buena pregunta. El coach completo se activa al conectar tu cuenta. Mientras tanto, revisa las explicaciones junto a cada elemento${humanHref ? ", o toca «Persona» para hablar con alguien del equipo" : ""}.`,
-          en: `Good question. The full coach activates once your account is connected. Meanwhile, check the explanations next to each item${humanHref ? ", or tap “Person” to talk to someone on our team" : ""}.`,
-        };
+    const fallback = {
+      es: "No pude responder ahora. «Mi siguiente paso» muestra qué hacer. En «Mi caso» puedes consultar el estado de tu caso.",
+      en: "I couldn't answer just now. Open “My next step” to see what to do, or “My Case” to check your status.",
+    };
     const replyWithFallback = () => {
       append([line("assistant", fallback.es, fallback.en)], { remote: false });
       saveExchange(q, fallback[locale]);
@@ -338,11 +357,12 @@ export default function Asistente() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The app's language: Alti answers in the language of the question, else in this one.
-        body: JSON.stringify({ messages: [...context, { role: "user", content: q.slice(0, 4000) }], locale }),
+        body: JSON.stringify({ messages: turns, locale, option: SERVICE_MODE }),
       });
       if (res.ok) {
         const { reply, stored } = (await res.json()) as { reply: string | null; stored?: boolean };
         if (typeof reply === "string" && reply) {
+          coachContext.current = [...turns.slice(-11), { role: "assistant", content: reply }];
           append([{ role: "assistant", text: reply }], { remote: false });
           // Signed in but the server could not record it: save both lines the
           // ordinary way so the thread is still complete on other devices.
@@ -361,17 +381,23 @@ export default function Asistente() {
     }
   };
 
-  if (!hydrated || !chatHydrated || !view.ready) return null;
+  if (!hydrated || !chatHydrated || !view.ready || !agreementReady || !optionReady) return <ClientLoading />;
+  if (unavailable || view.unavailable) return <ReviewUnavailable />;
+  const step = nextAction(withReport(sessionJourneyState(items, flags, roundApproved, agreement), view, roundMailedAt, roundSchedule), locale, { mode: SERVICE_MODE });
   if (view.waiting) {
     return (
       <main className="animate-rise space-y-5">
         <ReportPending />
+        {humanHref ? (
+          <a href={humanHref} target="_blank" rel="noopener noreferrer" className="card flex items-center gap-2 p-4 font-semibold text-blue-700">
+            <Icon name="person" size={19} />{es ? "Hablar con el equipo por WhatsApp" : "Talk to the team on WhatsApp"}
+          </a>
+        ) : <p className="text-sm text-slate-600">{view.live ? humanUnavailable[locale] : HUMAN_HELP.demoRow[locale]}</p>}
       </main>
     );
   }
   const explainer = current ? getCategoryExplainers(locale)[current.category] : null;
   const heading = current ? itemTitle(current, locale) : null;
-  const facts = current ? itemFacts(current, locale) : [];
   const kindLine = current ? itemKindLine(current, locale) : "";
   const hints = current ? itemCheckHints(current, locale, 3) : [];
   const otherBureaus = current ? crossBureauNote(current, items, flags, locale) : null;
@@ -388,7 +414,7 @@ export default function Asistente() {
   );
 
   return (
-    <main className="card animate-rise -mt-1 flex h-[calc(100dvh-9.75rem)] flex-col overflow-hidden sm:h-[calc(100dvh-8.5rem)]">
+    <main className="card animate-rise -mt-1 flex h-[calc(100dvh-9.5rem-env(safe-area-inset-bottom))] min-h-96 flex-col overflow-hidden lg:h-[calc(100dvh-8.5rem)]">
       <header className="flex items-center gap-3 border-b hairline px-4 py-3">
         <CharacterAvatar character="assistant" size={44} decorative />
         <span className="min-w-0 flex-1">
@@ -398,7 +424,6 @@ export default function Asistente() {
             <span className="rounded-full bg-amber-100 px-2 py-px text-[12px] font-semibold text-blue-900">{BRAND.aiLabel[locale]}</span>
           </span>
           <span className="flex items-center gap-1.5 text-xs text-slate-500">
-            <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
             {es ? "Inteligencia artificial, no una persona" : "Artificial intelligence, not a person"}
           </span>
         </span>
@@ -424,7 +449,30 @@ export default function Asistente() {
         )}
       </header>
 
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b hairline px-4 text-sm font-semibold text-blue-700">
+        <button className="flex min-h-11 items-center gap-1" aria-expanded={showStep} onClick={() => setShowStep(!showStep)}>
+          {es ? "Mi siguiente paso" : "My next step"}
+          <Icon name="chevron" size={15} className={showStep ? "-rotate-90" : "rotate-90"} />
+        </button>
+        <Link href="/caso" className="inline-flex min-h-11 items-center">{es ? "Mi caso" : "My Case"}</Link>
+      </div>
+      {showStep && (
+        <section className="max-h-[30dvh] overflow-y-auto border-b hairline bg-blue-50 p-4 text-sm text-blue-900">
+          {agreementUnavailable ? <ReviewUnavailable /> : (
+            <>
+              <h2 className="font-semibold">{step.title}</h2>
+              <p className="mt-1">{step.description}</p>
+              <Link className="inline-flex min-h-11 items-center font-semibold underline" href={step.key === "review" ? "/items" : step.href}>{step.cta}</Link>
+            </>
+          )}
+        </section>
+      )}
       <div ref={threadRef} className="flex-1 space-y-2 overflow-y-auto px-3 py-4">
+        {chatUnavailable && (
+          <p role="alert" className="rounded-xl bg-slate-100 p-3 text-sm text-slate-700">
+            {es ? "No se pudo cargar el historial. Tus mensajes de esta visita podrían no guardarse." : "Chat history couldn't load. Messages from this visit may not be saved."}
+          </p>
+        )}
         {messages.map((m, i) => {
           const shown = messageText(m, locale);
           const voice = messageVoice(m, locale);
@@ -474,7 +522,7 @@ export default function Asistente() {
         })}
 
         {phase === "review" && current && heading && (
-          <div className="animate-rise mt-3 rounded-3xl border hairline bg-white p-5 shadow-[0_8px_24px_-14px_rgba(0,0,0,0.25)]">
+          <div key={current.fingerprint} className="animate-rise mt-3 rounded-3xl border hairline bg-white p-3 shadow-[0_8px_24px_-14px_rgba(0,0,0,0.25)]">
             <div className="flex items-start justify-between gap-2">
               <p className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center content-center gap-x-2 gap-y-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <span>{BUREAU_LABEL[current.bureau]}</span>
@@ -490,69 +538,67 @@ export default function Asistente() {
             <p className={`break-words text-[22px] font-semibold leading-tight text-slate-900 ${heading.kicker ? "mt-0.5" : "mt-2"}`}>
               {heading.title}
             </p>
-            <p className="mt-2 text-[15px] leading-relaxed text-slate-600">{kindLine}</p>
-            <ItemFacts facts={facts} heading={d.items.reportSays} className="mt-3" />
-            {otherBureaus && (
-              <InfoNote testId="cross-bureau-note" className="mt-3">
-                {otherBureaus.text}
-              </InfoNote>
-            )}
-            <DataChecks checks={currentChecks} category={current.category} locale={locale} className="mt-3" />
             {roundApproved && (
               <InfoNote testId="after-mailed-note" className="mt-3">
                 {d.items.afterMailedCard}
               </InfoNote>
             )}
-            {hints.length > 0 && (
-              <ul className="mt-3 space-y-2">
-                {hints.map((h, i) => (
-                  <li key={i} className="flex gap-2 text-[14px] leading-snug text-slate-600">
-                    <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300" />
-                    {h}
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {!flagging ? (
-              <div className="mt-5 grid gap-2.5">
-                <button
-                  onClick={decideCorrect}
-                  className="pressable flex h-[52px] items-center justify-center gap-2 rounded-full bg-slate-100 text-[16px] font-semibold text-slate-900"
-                >
-                  <Icon name="check" size={18} className="text-green-600" strokeWidth={2.25} />
-                  {plain(d.items.looksCorrect)}
-                </button>
-                <button
-                  onClick={() => setFlagging(true)}
-                  className="pressable flex h-[52px] items-center justify-center rounded-full bg-blue-50 text-[16px] font-semibold text-blue-700"
-                >
-                  {plain(d.items.looksWrong)}
-                </button>
-              </div>
-            ) : (
-              <div ref={flagFormRef} className="mt-5 border-t hairline pt-5">
-                <DisputeFields category={current.category} draft={draft} onChange={setDraft} checks={currentChecks} fingerprint={current.fingerprint} />
-                <div className="mt-3 grid grid-cols-[1fr_auto] gap-2.5">
+            <CreditReview item={current} items={items} checks={currentChecks} locale={locale} otherBureaus={otherBureaus?.text ?? null}>
+              <p className="mt-2 text-[15px] leading-relaxed text-slate-600">{kindLine}</p>
+              <p className="mt-2 text-[15px] leading-relaxed text-slate-600">{explainer?.whyItMatters}</p>
+              {hints.length > 0 && (
+                <ul className="mt-3 space-y-2">
+                  {hints.map((h, i) => (
+                    <li key={i} className="flex gap-2 text-[14px] leading-snug text-slate-600">
+                      <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300" />
+                      {h}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CreditReview>
+            <fieldset className="min-w-0" disabled={saving}>
+              <legend className="sr-only">{es ? "Tu respuesta" : "Your answer"}</legend>
+              {!flagging ? (
+                <div className="mt-2 grid gap-2">
                   <button
-                    onClick={confirmFlag}
-                    disabled={!canConfirm}
-                    className="pressable h-[52px] rounded-full bg-amber-400 text-[16px] font-semibold text-blue-900 disabled:bg-slate-200 disabled:text-slate-500"
+                    onClick={decideCorrect}
+                    className="pressable flex h-[52px] items-center justify-center rounded-full bg-blue-50 text-center text-[16px] font-semibold text-blue-700"
                   >
-                    {d.items.confirm}
+                    {plain(d.items.looksCorrect)}
                   </button>
                   <button
-                    onClick={() => {
-                      setFlagging(false);
-                      setDraft({ ...draft, attested: false });
-                    }}
-                    className="pressable h-[52px] rounded-full bg-slate-100 px-5 text-[16px] font-medium text-slate-700"
+                    onClick={() => setFlagging(true)}
+                    className="pressable flex h-[52px] items-center justify-center rounded-full bg-blue-50 text-[16px] font-semibold text-blue-700"
                   >
-                    {d.items.back}
+                    {plain(d.items.looksWrong)}
                   </button>
                 </div>
-              </div>
-            )}
+              ) : (
+                <div ref={flagFormRef} className="mt-5 border-t hairline pt-5">
+                  <DisputeFields category={current.category} draft={draft} onChange={setDraft} checks={currentChecks} fingerprint={current.fingerprint} />
+                  <div className="mt-3 grid grid-cols-[1fr_auto] gap-2.5">
+                    <button
+                      onClick={confirmFlag}
+                      disabled={!canConfirm}
+                      className="pressable h-[52px] rounded-full bg-amber-400 text-[16px] font-semibold text-blue-900 disabled:bg-slate-200 disabled:text-slate-500"
+                    >
+                      {d.items.confirm}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setFlagging(false);
+                        setDraft({ ...draft, attested: false });
+                      }}
+                      className="pressable h-[52px] rounded-full bg-slate-100 px-5 text-[16px] font-medium text-slate-700"
+                    >
+                      {d.items.back}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </fieldset>
+            <ReviewStatus saving={saving} failed={saveFailed} />
           </div>
         )}
 
@@ -633,6 +679,9 @@ export default function Asistente() {
         )}
       </div>
 
+      <p role="status" id="chat-privacy" className="px-4 py-1 text-xs leading-snug text-slate-600">
+        {hasPrivateNumber(input) ? CHAT_BLOCKED[locale] : CHAT_PRIVACY[locale]}
+      </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -642,14 +691,16 @@ export default function Asistente() {
       >
         <input
           value={input}
+          aria-describedby="chat-privacy"
+          maxLength={4000}
           onChange={(e) => setInput(e.target.value)}
           placeholder={es ? "Pregúntame lo que sea" : "Ask me anything"}
           aria-label={es ? "Escribe tu mensaje" : "Type your message"}
-          className="h-11 flex-1 rounded-full bg-slate-100 px-5 text-[16px] outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-blue-300"
+          className="h-11 min-w-0 flex-1 rounded-full bg-slate-100 px-5 text-[16px] outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-blue-300"
         />
         <button
           type="submit"
-          disabled={busy || !input.trim()}
+          disabled={busy || !input.trim() || hasPrivateNumber(input)}
           aria-label={es ? "Enviar" : "Send"}
           className="pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-400 text-blue-900 disabled:bg-slate-200 disabled:text-slate-400"
         >

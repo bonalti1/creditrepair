@@ -194,7 +194,7 @@ export function formatDate(value: unknown, locale: Locale): string {
   return raw;
 }
 
-const LABELS = {
+export const ITEM_FACT_LABELS = {
   es: {
     accountType: "Tipo de cuenta",
     accountNumber: "Número de cuenta",
@@ -264,7 +264,7 @@ export function itemLabel(item: ReportItem, locale: Locale): string {
 /** The facts the report states about this item, in reading order. */
 export function itemFacts(item: ReportItem, locale: Locale): ItemFact[] {
   const data = item.data;
-  const label = LABELS[locale];
+  const label = ITEM_FACT_LABELS[locale];
   const facts: ItemFact[] = [];
   const add = (name: string, value: string) => {
     if (value) facts.push({ label: name, value });
@@ -386,7 +386,7 @@ export function itemKindLine(item: ReportItem, locale: Locale): string {
  * read out the asterisks.
  */
 export function itemReadAloud(item: ReportItem, locale: Locale): string {
-  const accountLabel = LABELS[locale].accountNumber;
+  const accountLabel = ITEM_FACT_LABELS[locale].accountNumber;
   const facts = itemFacts(item, locale).map((f) => {
     if (f.label !== accountLabel) return `${f.label}: ${f.value}.`;
     const visible = f.value.replace(/^[^\p{L}\p{N}]+/u, "");

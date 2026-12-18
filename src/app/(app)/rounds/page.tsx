@@ -14,7 +14,7 @@ import { letterCoverage, waitingListNote } from "@/lib/ux/roundCopy";
 import { sessionPlan } from "@/lib/ux/sessionPlan";
 import { roundMailedDate, teamRoundStatus } from "@/lib/ux/teamRound";
 import { nextRoundDue } from "@/lib/rounds/timing";
-import { clientLetterMail, clientResponseWindowStart, letterCameBack, letterMailLine } from "@/lib/mail/clientView";
+import { clientLetterMail, letterCameBack, letterMailLine } from "@/lib/mail/clientView";
 import { letterMailKey, useLetterMail } from "@/lib/ux/letterMail";
 import { useServiceOption } from "@/lib/service/useServiceOption";
 import UpgradeOffer from "@/components/service/UpgradeOffer";
@@ -52,7 +52,7 @@ const BUREAU_LABEL: Record<string, string> = {
 
 export default function Rounds() {
   const { locale, d } = useLocale();
-  const { flags, roundFlags, roundApproved, roundMailedAt, hydrated } = useFlags();
+  const { flags, roundFlags, roundApproved, roundMailedAt, roundSchedule, hydrated } = useFlags();
   // The agreement is part of the next step, so every screen reads the same one Home does.
   const { agreement } = useAgreement();
   // The sample report in the demo; the client's own with a database (lib/ux/reportStore.ts).
@@ -97,15 +97,11 @@ export default function Rounds() {
   const letterMail = plan.letters.map((l) =>
     clientLetterMail({ templateKey: l.templateKey, targetType: l.target.type }, sent ? mailedAt.toISOString() : null, savedMail[letterMailKey(l.target.key, l.templateKey)]),
   );
-  // The bureaus' 30 days run from receipt: a certified letter's delivery date when the post office
-  // recorded one, else the mailing date (mail/clientView.ts: clientResponseWindowStart).
-  const windowStart = new Date(clientResponseWindowStart(mailedAt.toISOString(), letterMail));
-  const windowDays = Math.max(0, Math.floor((Date.now() - windowStart.getTime()) / DAY_MS));
-  const daysLeft = Math.max(0, RESPONSE_WINDOW_DAYS - windowDays);
-  const responseDue = new Date(windowStart.getTime() + RESPONSE_WINDOW_DAYS * DAY_MS);
-  // The next round's date, from the same evidence (rounds/timing.ts): 30 days from receipt (a
-  // certified delivery scan, else mailing + 5 days), plus 5 for the answer; at most 45 from mailing.
-  const nextRoundAt = new Date(nextRoundDue({ mailedAt: mailedAt.toISOString() }, letterMail)!.dueAt);
+  // The live schedule includes every posted letter, even one no longer on the report.
+  const schedule = roundSchedule ?? nextRoundDue({ mailedAt: mailedAt.toISOString() }, letterMail)!;
+  const responseDue = new Date(schedule.windowEndsAt);
+  const daysLeft = Math.max(0, Math.ceil((responseDue.getTime() - Date.now()) / DAY_MS));
+  const nextRoundAt = new Date(schedule.dueAt);
   const cycleDays = Math.max(1, Math.round((nextRoundAt.getTime() - mailedAt.getTime()) / DAY_MS));
 
   // The items in this round's letters: the ones a bureau response will be about.
@@ -116,7 +112,7 @@ export default function Rounds() {
   const waitingItems = items.filter((i) => confirmedFps.has(i.fingerprint) && !inRound.has(i.fingerprint));
 
   // Nothing mailed: the one next step, the same one Home shows.
-  const step = nextAction(withReport(sessionJourneyState(items, flags, sent, agreement), view, roundMailedAt), locale);
+  const step = nextAction(withReport(sessionJourneyState(items, flags, sent, agreement), view, roundMailedAt, schedule), locale);
 
   return (
     <main className="animate-rise space-y-5">

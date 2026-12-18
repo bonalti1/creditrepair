@@ -43,6 +43,7 @@ export interface JourneyState {
    * caller knows its letters' tracking. Missing: worked out from the mailing date alone.
    */
   nextRoundDueAt?: string | null;
+  responseDueAt?: string | null;
   /** Full service: the client's agreement as on record. Null or missing means none. */
   agreement?: AgreementRecord | null;
   /**
@@ -94,8 +95,8 @@ const COPY = {
       title: "Tus cartas van en camino 📬",
       description:
         daysLeft > 0
-          ? `Los burós tienen ~${RESPONSE_WINDOW_DAYS} días para responder (quedan ~${daysLeft}). Te avisamos por WhatsApp con cualquier novedad — no tienes que hacer nada.`
-          : "La ventana de respuesta de los burós ya pasó. En cuanto tu reporte se actualice, comparamos y te mostramos qué cambió.",
+          ? `Faltan unos ${daysLeft} días para la fecha estimada de respuesta. Te avisamos por WhatsApp con cualquier novedad — no tienes que hacer nada.`
+          : "Ya pasó la fecha estimada de respuesta. En cuanto tu reporte se actualice, comparamos y te mostramos qué cambió.",
       cta: "Ver mis rondas",
     }),
     nextRound: {
@@ -150,8 +151,8 @@ const COPY = {
         title: "Tus cartas van en camino 📬",
         description:
           daysLeft > 0
-            ? `Tu equipo ya las envió. Los burós tienen ~${RESPONSE_WINDOW_DAYS} días para responder (quedan ~${daysLeft}). Te avisamos por WhatsApp con cualquier novedad — no tienes que hacer nada.`
-            : "La ventana de respuesta de los burós ya pasó. En cuanto tu reporte se actualice, lo comparamos con el anterior y te mostramos qué cambió.",
+            ? `Tu equipo ya las envió. Faltan unos ${daysLeft} días para la fecha estimada de respuesta. Te avisamos por WhatsApp con cualquier novedad — no tienes que hacer nada.`
+            : "Ya pasó la fecha estimada de respuesta. En cuanto tu reporte se actualice, lo comparamos con el anterior y te mostramos qué cambió.",
         cta: "Ver mis rondas",
       }),
       paymentMethod: {
@@ -161,9 +162,9 @@ const COPY = {
         cta: "Agregar método de pago",
       },
       nextRound: {
-        title: "Tu equipo prepara la siguiente ronda",
+        title: "Tu equipo revisa tu reporte",
         description:
-          "Volvemos a importar tu reporte y lo comparamos con el anterior. Tu equipo prepara y envía la siguiente ronda de cartas sobre los puntos que confirmaste. No tienes que hacer nada.",
+          "Tu equipo revisa los cambios y las respuestas antes de decidir si hacen falta más cartas. Te avisamos si necesitamos tu ayuda.",
         cta: "Ver mis rondas",
       },
     },
@@ -195,8 +196,8 @@ const COPY = {
       title: "Your letters are on their way 📬",
       description:
         daysLeft > 0
-          ? `Bureaus have ~${RESPONSE_WINDOW_DAYS} days to respond (~${daysLeft} left). We'll message you on WhatsApp with any news — nothing to do.`
-          : "The bureaus' response window has passed. As soon as your report refreshes, we compare and show you what changed.",
+          ? `The estimated response date is in about ${daysLeft} days. We'll message you on WhatsApp with any news — nothing to do.`
+          : "The estimated response date has passed. As soon as your report refreshes, we compare and show you what changed.",
       cta: "See my rounds",
     }),
     nextRound: {
@@ -250,8 +251,8 @@ const COPY = {
         title: "Your letters are on their way 📬",
         description:
           daysLeft > 0
-            ? `Your team already mailed them. Bureaus have ~${RESPONSE_WINDOW_DAYS} days to respond (~${daysLeft} left). You'll get a WhatsApp message with any news — nothing to do.`
-            : "The bureaus' response window has passed. As soon as your report refreshes, it is compared with the last one and you see what changed.",
+            ? `Your team already mailed them. The estimated response date is in about ${daysLeft} days. You'll get a WhatsApp message with any news — nothing to do.`
+            : "The estimated response date has passed. As soon as your report refreshes, it is compared with the last one and you see what changed.",
         cta: "See my rounds",
       }),
       paymentMethod: {
@@ -261,9 +262,9 @@ const COPY = {
         cta: "Add payment method",
       },
       nextRound: {
-        title: "Your team is preparing the next round",
+        title: "Your team reviews your report",
         description:
-          "Your report is imported again and compared with the last one. Your team prepares and mails the next round of letters on the items you confirmed. Nothing to do.",
+          "Your team checks for changes and replies before deciding if another letter is needed. We will let you know if we need your help.",
         cta: "See my rounds",
       },
     },
@@ -313,8 +314,9 @@ export function nextAction(s: JourneyState, locale: Locale = "en", options: Jour
 
 function roundTiming(s: JourneyState, now: Date): { beforeNextRound: boolean; daysLeft: number } {
   const mailed = s.mailedAt ? new Date(s.mailedAt) : now;
-  const nextRound = new Date(s.nextRoundDueAt ?? nextRoundDue({ mailedAt: mailed.toISOString() })!.dueAt);
-  const responseDue = new Date(mailed.getTime() + RESPONSE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const schedule = nextRoundDue({ mailedAt: mailed.toISOString() })!;
+  const nextRound = new Date(s.nextRoundDueAt ?? schedule.dueAt);
+  const responseDue = new Date(s.responseDueAt ?? schedule.windowEndsAt);
   return {
     beforeNextRound: now < nextRound,
     daysLeft: Math.max(0, Math.ceil((responseDue.getTime() - now.getTime()) / (24 * 60 * 60 * 1000))),
@@ -343,8 +345,8 @@ const DIY_COPY = {
       title: "Your letters are on their way 📬",
       description:
         daysLeft > 0
-          ? `You mailed them. Bureaus have ~${RESPONSE_WINDOW_DAYS} days to respond (~${daysLeft} left). Alti tells you when your next round is due.`
-          : "The bureaus' response window has passed. When your report refreshes, Alti shows you what changed and prepares your next round.",
+          ? `You mailed them. The estimated response date is in about ${daysLeft} days. Alti tells you when your next round is due.`
+          : "The estimated response date has passed. When your report refreshes, Alti shows you what changed and prepares your next round.",
       cta: "See my rounds",
     }),
     nextRound: {
@@ -374,8 +376,8 @@ const DIY_COPY = {
       title: "Tus cartas van en camino 📬",
       description:
         daysLeft > 0
-          ? `Ya las enviaste. Los burós tienen ~${RESPONSE_WINDOW_DAYS} días para responder (quedan ~${daysLeft}). Alti te avisa cuándo toca tu siguiente ronda.`
-          : "La ventana de respuesta de los burós ya pasó. Cuando tu reporte se actualice, Alti te muestra qué cambió y prepara tu siguiente ronda.",
+          ? `Ya las enviaste. Faltan unos ${daysLeft} días para la fecha estimada de respuesta. Alti te avisa cuándo toca tu siguiente ronda.`
+          : "Ya pasó la fecha estimada de respuesta. Cuando tu reporte se actualice, Alti te muestra qué cambió y prepara tu siguiente ronda.",
       cta: "Ver mis rondas",
     }),
     nextRound: {

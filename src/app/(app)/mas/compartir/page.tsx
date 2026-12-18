@@ -23,13 +23,15 @@ import ShareChoice, { PartnerBadge, type SaveResult } from "@/components/partner
 export default function CompartirPage() {
   const { locale } = useLocale();
   const c = CLIENT_SHARING_COPY[locale];
-  const { demo, state, failed, save, lookup } = useClientSharing();
+  const { demo, state, failed, save, lookup, dismissRequest, reload } = useClientSharing();
   const kase = useCase(locale);
   const [now, setNow] = useState<Date | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [found, setFound] = useState<Omit<ClientPartner, "status" | "referred" | "level" | "how"> | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ id: string; ok: boolean } | null>(null);
 
   useEffect(() => setNow(new Date()), []);
   const [autoOpened, setAutoOpened] = useState(false);
@@ -42,7 +44,12 @@ export default function CompartirPage() {
     else if (state.partners.length === 1) setOpen(state.partners[0]!.id);
   }, [state, autoOpened]);
 
-  if (failed) return <p className="card p-5 text-[15px] text-slate-600">{c.error}</p>;
+  if (failed) return (
+    <div className="card p-5 text-[15px] text-slate-600" role="alert">
+      {locale === "es" ? "No pudimos confirmar tus permisos actuales." : "We couldn’t confirm your current sharing settings."}
+      <button type="button" className="ml-2 min-h-11 font-semibold text-blue-700" onClick={() => void reload()}>{c.retry}</button>
+    </div>
+  );
   if (!state || !now) return null;
   const request = openShareRequest(
     state.requests ?? [],
@@ -55,15 +62,40 @@ export default function CompartirPage() {
   const preview = (level: SharingLevel) =>
     progressFromCaseFacts(kase.facts, { name: state.me.name || "—", goal: state.me.goal, level, sharedAt: now.toISOString(), counts: state.counts ?? undefined });
   const saveFor = (target: { partnerId?: string; code?: string }) => async (level: ShareLevel, hash: string): Promise<SaveResult> => {
+    setBusy(true);
+    setNotice(null);
     const result = await save(target, level, hash, locale);
+    setBusy(false);
     if (result.ok) return result;
     return { ok: false, message: result.code === "text_changed" || result.code === "version_changed" ? c.stale : c.error };
   };
 
+  const stop = async (id: string) => {
+    if (busy) return;
+    // Revocation is valid even if an older grant's consent wording changed.
+    const result = await saveFor({ partnerId: id })("none", "");
+    if (result.ok) setOpen(null);
+    setNotice({ id, ok: result.ok });
+  };
+
+  const dismiss = async (id: string, partnerId: string) => {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    const ok = await dismissRequest(id);
+    if (ok) setOpen(null);
+    else setNotice({ id: partnerId, ok: false });
+    setBusy(false);
+  };
+
   const find = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     setNotFound(false);
-    const partner = await lookup(code);
+    setFound(null);
+    const partner = await lookup(code).catch(() => null);
+    setBusy(false);
     if (!partner || state.partners.some((p) => p.id === partner.id)) {
       if (partner) setOpen(partner.id);
       setFound(null);
@@ -90,10 +122,15 @@ export default function CompartirPage() {
       {state.partners.map((p) => (
         <section key={p.id} className="space-y-3" data-testid="sharing-partner">
           {request?.partnerId === p.id && (
-            <p className="flex gap-2.5 rounded-2xl bg-amber-50 px-4 py-3 text-[14.5px] leading-snug text-blue-900" data-testid="share-request-note">
+            <div className="flex gap-2.5 rounded-2xl bg-amber-50 px-4 py-3 text-[14.5px] leading-snug text-blue-900" data-testid="share-request-note">
               <Icon name="info" size={18} className="mt-0.5 shrink-0 text-amber-700" />
-              <span>{SHARE_REQUEST_CARD[locale].asked(p.name, caseDay(request.at, locale))}</span>
-            </p>
+              <div>
+                <p>{SHARE_REQUEST_CARD[locale].asked(p.name, caseDay(request.at, locale))}</p>
+                <button type="button" disabled={busy} className="min-h-11 font-semibold underline" onClick={() => void dismiss(request.id, p.id)}>
+                  {SHARE_REQUEST_CARD[locale].later}
+                </button>
+              </div>
+            </div>
           )}
           <div className="card p-4">
             <PartnerBadge partner={p} line={p.referred ? (locale === "es" ? "Te recomendó" : "Referred you") : c.addedByYou} />
@@ -101,13 +138,26 @@ export default function CompartirPage() {
               <span className="text-[15px] text-slate-700">
                 {SHARE_LEVEL_LABEL[locale][p.level]}
               </span>
-              <button type="button" className="inline-flex min-h-11 items-center text-[15px] font-semibold text-blue-700" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
+              <button type="button" className="inline-flex min-h-11 items-center text-[15px] font-semibold text-blue-700" disabled={busy} onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
                 {open === p.id ? (locale === "es" ? "Cerrar" : "Close") : locale === "es" ? "Cambiar" : "Change"}
               </button>
             </div>
+            {p.referred && <p className="mb-2 text-[13px] leading-relaxed text-slate-600">{c.referredInfo}</p>}
+            {p.level !== "none" && (
+              <>
+                {state.history.find((h) => h.partnerId === p.id)?.homeReady && (
+                  <p className="mb-2 text-[13px] leading-relaxed text-slate-600">{c.sharingHome}</p>
+                )}
+                <button type="button" data-testid="stop-sharing" disabled={busy} onClick={() => void stop(p.id)}
+                  className="min-h-11 w-full rounded-full border border-red-200 px-3 text-[15px] font-semibold text-red-700 disabled:opacity-50">
+                  {c.stop}
+                </button>
+              </>
+            )}
+            {notice?.id === p.id && <p role="status" className={`mt-2 text-[14px] ${notice.ok ? "text-green-700" : "text-red-700"}`}>{notice.ok ? c.stopped : c.error}</p>}
             {p.status !== "approved" && <p className="mt-2 text-[13px] text-amber-700">{c.suspended}</p>}
           </div>
-          {open === p.id && <ShareChoice partner={p} current={p.level} locale={locale} now={now} preview={preview} onSave={saveFor({ partnerId: p.id })} />}
+          {open === p.id && <ShareChoice locked={busy} partner={p} current={p.level} locale={locale} now={now} preview={preview} onSave={saveFor({ partnerId: p.id })} />}
         </section>
       ))}
 
@@ -150,12 +200,13 @@ export default function CompartirPage() {
             <input
               aria-label={c.addTitle}
               value={code}
-              onChange={(e) => setCode(e.target.value)}
+              disabled={busy}
+              onChange={(e) => { setCode(e.target.value); setFound(null); setNotFound(false); }}
               placeholder={c.addPlaceholder}
               className="h-11 min-w-0 flex-1 rounded-2xl bg-white px-4 text-[16px] shadow-[0_0_0_1px_rgba(0,0,0,0.1)] outline-none focus:ring-2 focus:ring-blue-300"
               autoCapitalize="none"
             />
-            <button type="submit" className="pressable h-11 shrink-0 rounded-full bg-slate-900 px-5 text-[15px] font-semibold text-white">{c.find}</button>
+            <button type="submit" disabled={busy || !code.trim()} className="pressable h-11 shrink-0 rounded-full bg-slate-900 px-5 text-[15px] font-semibold text-white">{c.find}</button>
           </div>
           {notFound && <p className="text-[14px] text-red-600">{c.notFound}</p>}
         </form>
@@ -164,7 +215,7 @@ export default function CompartirPage() {
             <div className="card p-4">
               <PartnerBadge partner={found} line={partnerDisplay(found)} />
             </div>
-            <ShareChoice partner={found} current="none" locale={locale} now={now} preview={preview} onSave={async (level, hash) => {
+            <ShareChoice key={found.id} locked={busy} partner={found} current="none" locale={locale} now={now} preview={preview} onSave={async (level, hash) => {
                 const result = await saveFor({ code: code.trim().toLowerCase() })(level, hash);
                 if (result.ok && level !== "none") {
                   setOpen(found.id);

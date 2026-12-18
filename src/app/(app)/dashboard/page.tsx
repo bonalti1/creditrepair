@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { demoImportedAt } from "@/lib/demo";
 import { useAgreement } from "@/lib/ux/agreementStore";
+import { useServiceOption } from "@/lib/service/useServiceOption";
+import { ClientLoading, ReviewUnavailable } from "@/components/ReviewStatus";
 import { useFlags } from "@/lib/ux/flagsStore";
 import { nextAction, sessionJourneyState } from "@/lib/ux/journey";
 import { useClientReport, withReport } from "@/lib/ux/reportStore";
@@ -38,9 +40,10 @@ const BUREAUS = [
 ] as const;
 
 export default function Home() {
-  const { flags, roundApproved, roundMailedAt, hydrated } = useFlags();
+  const { flags, roundApproved, roundMailedAt, roundSchedule, hydrated, unavailable } = useFlags();
   // The agreement comes first in the journey, so Home waits for it too.
-  const { agreement, hydrated: agreementReady } = useAgreement();
+  const { agreement, hydrated: agreementReady, unavailable: agreementUnavailable } = useAgreement();
+  const { option, hydrated: optionReady } = useServiceOption();
   const { locale, d } = useLocale();
   const es = locale === "es";
   // The sample report in the demo; the client's own with a database (lib/ux/reportStore.ts).
@@ -57,10 +60,13 @@ export default function Home() {
   const pulledAt = view.live ? view.report.pulledAt : null;
   useEffect(() => setImportedAt(pulledAt === null ? demoImportedAt() : pulledAt ? new Date(pulledAt) : null), [pulledAt]);
 
-  if (!hydrated || !agreementReady || !view.ready || !caseView.ready) return null;
+  if (!hydrated || !optionReady || !agreementReady || !view.ready || !caseView.ready) return <ClientLoading />;
+  if (unavailable || agreementUnavailable || view.unavailable) return <ReviewUnavailable />;
 
   // Built by the shared helper so Home, Review, Audit and Rounds agree on the next step.
-  const step = nextAction(withReport(sessionJourneyState(items, flags, roundApproved, agreement), view, roundMailedAt), locale);
+  const journey = withReport(sessionJourneyState(items, flags, roundApproved, agreement), view, roundMailedAt, roundSchedule);
+  const step = nextAction(journey, locale, { mode: option });
+  const destination = step.key === "review" ? "/items" : step.href;
   const fmtDate = importedAt ? importedAt.toLocaleDateString(es ? "es-MX" : "en-US") : "";
 
   const shortcuts: Array<{ href: string; icon: IconName; label: string }> = [
@@ -74,7 +80,7 @@ export default function Home() {
     <main className="animate-rise space-y-5">
       <CaseStatus view={caseView} />
 
-      <section className="card px-6 pb-6 pt-6" data-testid="next-step">
+      <section className="card px-5 py-5" data-testid="next-step">
         <p className="text-[13px] font-semibold uppercase tracking-wide text-blue-700">
           {es ? `Tu siguiente paso · ${step.step} de ${step.totalSteps}` : `Your next step · ${step.step} of ${step.totalSteps}`}
         </p>
@@ -82,20 +88,20 @@ export default function Home() {
         <p className="mt-2 text-[15px] leading-relaxed text-slate-600">{step.description}</p>
 
         <Link
-          href={step.href}
+          href={destination}
           className="pressable mt-5 flex h-14 items-center justify-center rounded-full bg-amber-400 text-[17px] font-semibold text-blue-900 hover:bg-amber-500"
         >
           {step.cta}
         </Link>
 
-        <div className="mt-4 flex justify-center gap-1.5" aria-hidden="true">
-          {Array.from({ length: step.totalSteps }, (_, i) => (
-            <span
-              key={i}
-              className={`h-1.5 rounded-full ${i < step.step ? "w-6 bg-blue-700" : "w-1.5 bg-slate-300"}`}
-            />
-          ))}
-        </div>
+        {step.key === "review" && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 text-sm text-slate-600">
+            <span>{d.items.reviewed(journey.reviewedCount, items.length)}</span>
+            <Link href="/asistente" className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-blue-700">
+              <Icon name="chat" size={17} />{es ? "Revisar con Alti · IA" : "Review with Alti · AI"}
+            </Link>
+          </div>
+        )}
       </section>
 
       {/* A partner who referred the client asked to follow their progress (migration 0033): the client decides. */}
@@ -103,7 +109,26 @@ export default function Home() {
 
       <Pulse state={caseView.timeline.state} facts={caseView.facts} />
 
-      <CaseCard view={caseView} />
+      {!view.waiting && (
+        <section aria-label={es ? "Accesos rápidos" : "Quick links"} className="card flex divide-x divide-slate-100 overflow-hidden py-2">
+          {shortcuts.filter((s) => s.href !== destination).map((s) => (
+            <Link key={s.href} href={s.href} className="pressable flex min-w-0 flex-1 flex-col items-center gap-1 px-1 py-2 hover:bg-blue-50">
+              <span className="flex h-7 w-7 items-center justify-center text-blue-700">
+                <Icon name={s.icon} size={22} />
+              </span>
+              <span className="text-[13px] font-medium text-slate-700">{s.label}</span>
+            </Link>
+          ))}
+        </section>
+      )}
+
+      <details className="group">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-1 font-semibold text-blue-700">
+          {es ? "Actividad reciente de mi caso" : "Recent case activity"}
+          <Icon name="chevron" className="group-open:rotate-90" size={18} />
+        </summary>
+        <CaseCard view={caseView} />
+      </details>
 
       {/* After-care for every client, from day one (src/lib/aftercare/plan.ts). */}
       <Link href="/construir" className="card pressable flex items-center gap-3.5 px-4 py-4" data-testid="home-build">
@@ -118,17 +143,6 @@ export default function Home() {
         </span>
         <Icon name="chevron" size={18} className="shrink-0 text-slate-400" />
       </Link>
-
-      <section className="grid grid-cols-4 gap-3">
-        {shortcuts.map((s) => (
-          <Link key={s.href} href={s.href} className="card pressable flex flex-col items-center gap-2 px-2 py-4">
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-900">
-              <Icon name={s.icon} size={22} />
-            </span>
-            <span className="text-xs font-medium text-slate-700">{s.label}</span>
-          </Link>
-        ))}
-      </section>
 
       {view.waiting && <ReportPending compact showLink={false} />}
 
