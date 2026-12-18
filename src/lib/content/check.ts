@@ -1,3 +1,5 @@
+import { META_AD_TEMPLATE, metaAudienceIssues, REQUIRED_DISCLOSURE } from "../ads/creative";
+import { hasPrivateDetails, selfServiceOffer } from "./positioning";
 import { BRAND } from "../brand";
 import { checkClaimGuardrails, checkMarketingCopy } from "../compliance/guardrails";
 import type { ServiceMode } from "../service/mode";
@@ -48,6 +50,10 @@ export interface ContentIssue {
 }
 
 const RULE_TEXT: Record<string, { explain: Bilingual; fix: Bilingual }> = {
+  "private-details": {
+    explain: { en: "This looks like personal contact or account information.", es: "Parece información personal de contacto o de una cuenta." },
+    fix: { en: "Remove personal details and use fictional examples.", es: "Quita los datos personales y usa ejemplos ficticios." },
+  },
   "no-guaranteed-deletions": {
     explain: { en: "It promises that something will come off a report. Nobody can promise that: the bureaus decide.", es: "Promete que algo saldrá de un reporte. Nadie puede prometerlo: deciden los burós." },
     fix: { en: "Say what we do (prepare and mail letters) and that results vary.", es: "Di lo que hacemos (preparar y enviar cartas) y que los resultados varían." },
@@ -156,9 +162,13 @@ const RULE_TEXT: Record<string, { explain: Bilingual; fix: Bilingual }> = {
     explain: { en: "An image has no description for people who cannot see it.", es: "Una imagen no tiene descripción para quien no puede verla." },
     fix: { en: "Describe what the picture shows in one sentence.", es: "Describe en una oración lo que muestra la imagen." },
   },
+  "complete-only": {
+    explain: { en: "Credalti offers Complete. Clients identify errors and our team prepares and mails the letters.", es: "Credalti ofrece Complete. El cliente indica los errores y nuestro equipo prepara y envía las cartas." },
+    fix: { en: "Remove the self-service offer. Keep the right to dispute independently clear.", es: "Quita la oferta de autoservicio. Conserva la explicación del derecho a disputar por cuenta propia." },
+  },
   "old-positioning": {
-    explain: { en: "\"Do it yourself\" and \"Spanish-first\" describe the old product (the package's own name, Credalti DIY, is fine). Say \"in English or Spanish\".", es: "\"Hazlo tú mismo\" y \"español primero\" describen el producto anterior (el nombre del paquete, Credalti DIY, sí se puede usar). Di \"en inglés o en español\"." },
-    fix: { en: "Use today's wording.", es: "Usa la forma de hoy." },
+    explain: { en: "Credalti serves clients in English and Spanish.", es: "Credalti atiende en inglés y español." },
+    fix: { en: "Say English or Spanish.", es: "Di en inglés o español." },
   },
 };
 
@@ -199,7 +209,7 @@ const TEXT_RULES: TextRule[] = [
     pattern:
       /\b(act\s+now|limited\s+time|only\s+today|today\s+only|last\s+chance|hurry|don['’]t\s+wait|spots?\s+left|before\s+it['’]s\s+too\s+late|ends\s+tonight|ahora\s+mismo|solo\s+hoy|s[oó]lo\s+por\s+hoy|[uú]ltima\s+oportunidad|por\s+tiempo\s+limitado|no\s+esperes|date\s+prisa|ap[uú]rate|quedan\s+pocos|antes\s+de\s+que\s+sea\s+tarde)\b/i,
   },
-  { rule: "old-positioning", severity: "warn", pattern: /(?<!Credalti\s)\bDIY\b|do.it.yourself|hazlo\s+t[uú]\s+mismo|Spanish-first|espa[nñ]ol\s+primero/i },
+  { rule: "old-positioning", severity: "warn", pattern: /Spanish-first|espa[nñ]ol\s+primero/i },
 ];
 
 const ALTI = new RegExp(`\\b${BRAND.assistant}\\b`);
@@ -212,8 +222,8 @@ const RESULTS_VARY = { en: /results\s+(may\s+)?vary/i, es: /resultados\s+(pueden
 const MONITORING = /\bmonitor(ing)?\b|monitoreo/i;
 const COMMISSION = { en: /commission/i, es: /comisi[oó]n/i } as const;
 const PARTNER_PAID = {
-  en: /referral\s+fees?|paid\s+(for\s+)?referrals?|paid\s+partner|compensat/i,
-  es: /comisi[oó]n(es)?\s+por\s+referid|honorarios?\s+por\s+referid|pago\s+por\s+referid|no\s+paga\s+comisiones/i,
+  en: /\b(?:no|never pays?|does(?:n't| not) pay|do(?:n't| not) pay)\s+(?:any )?referral fees?\b|\bno compensation for referrals\b/i,
+  es: /\b(?:no (?:paga(?:mos)?|hay|se pagan?)|sin) (?:comisi[oó]n(?:es)?|honorarios?|pagos?) por referid/i,
 } as const;
 const NUMBERS = /\d+(?:[.,]\d+)?/g;
 
@@ -237,6 +247,8 @@ export function checkText(text: string, field: CopyField, lang: CopyLang, mode?:
       out.push(i);
     }
   };
+  if (hasPrivateDetails(text)) add(issue("private-details", "block", field, lang, null));
+  if (selfServiceOffer(text)) add(issue("complete-only", "block", field, lang, null));
   for (const v of [...checkMarketingCopy(text, mode), ...checkClaimGuardrails(text, mode)]) add(issue(v.rule, "block", field, lang, v.match));
   for (const r of TEXT_RULES) {
     const m = text.match(r.pattern);
@@ -251,23 +263,42 @@ export function checkText(text: string, field: CopyField, lang: CopyLang, mode?:
   return out;
 }
 
+/** These disclosures must appear in the same language as the claim. */
+export function disclosureIssues(all: string, lang: CopyLang, altiShown = false, partner = false): ContentIssue[] {
+  const out: ContentIssue[] = [];
+  if ((altiShown || ALTI.test(all)) && all && !AI_WORDS.test(all)) out.push(issue("alti-label", "block", "piece", lang, null));
+  if (MONITORING.test(all) && !COMMISSION[lang].test(all)) out.push(issue("monitoring-disclosure", "block", "piece", lang, null));
+  if (partner && all && !PARTNER_PAID[lang].test(all)) out.push(issue("partner-paid", "block", "piece", lang, null));
+  return out;
+}
+
 /** Every issue on a piece, blocking first. */
 export function checkPiece(piece: ContentPiece, mode?: ServiceMode): ContentIssue[] {
   const out: ContentIssue[] = [];
   const langs = languagesOf(piece.language);
+  const paidAd = piece.templateId === META_AD_TEMPLATE;
+  // Upload descriptions may be sent to the platform as accessible copy.
+  for (const asset of piece.assets) {
+    const assetIssues = checkText(asset.altText, "onScreen", langs[0]!, mode);
+    if (paidAd) assetIssues.push(...metaAudienceIssues(asset.altText, "onScreen", langs[0]!));
+    for (const found of assetIssues) {
+      if (found.severity === "block") out.push({ ...found, field: "assets", id: `assets.${asset.id}.${found.rule}` });
+    }
+  }
   for (const lang of langs) {
     const texts = textsOf(piece, lang);
-    for (const [field, text] of texts) out.push(...checkText(text, field, lang, mode));
+    for (const [field, text] of texts) {
+      out.push(...checkText(text, field, lang, mode));
+      if (paidAd) out.push(...metaAudienceIssues(text, field, lang));
+    }
     const all = texts.map(([, t]) => t).join("\n");
+    if (selfServiceOffer(all) && !out.some((i) => i.rule === "complete-only" && i.lang === lang)) {
+      out.push(issue("complete-only", "block", "piece", lang, null));
+    }
     if (!piece.copy.hook[lang].trim() && !piece.copy.caption[lang].trim()) out.push(issue("empty", "block", "piece", lang, null));
-    // Alti looks like a person: if he appears in the words or the visuals, the piece says he is AI.
-    const altiShown = piece.characters.includes("alti") || ALTI.test(all);
-    if (altiShown && all.length > 0 && !AI_WORDS.test(all)) out.push(issue("alti-label", "block", "piece", lang, null));
-    // Consumer pieces about credit say results vary; partner material too when it talks about the work.
-    if (CREDIT_TALK.test(all) && !RESULTS_VARY[lang].test(all)) out.push(issue("results-vary", "block", "piece", lang, null));
-    if (MONITORING.test(all) && !COMMISSION[lang].test(all)) out.push(issue("monitoring-disclosure", "block", "piece", lang, null));
-    if ((piece.audience === "partners" || piece.type === "partner") && all.length > 0 && !PARTNER_PAID[lang].test(all)) {
-      out.push(issue("partner-paid", "block", "piece", lang, null));
+    out.push(...disclosureIssues(all, lang, piece.characters.includes("alti"), piece.audience === "partners" || piece.type === "partner"));
+    if (paidAd ? !REQUIRED_DISCLOSURE[lang].test(piece.copy.caption[lang]) : CREDIT_TALK.test(all) && !RESULTS_VARY[lang].test(all)) {
+      out.push(issue("results-vary", "block", paidAd ? "caption" : "piece", lang, null));
     }
   }
   if (piece.language === "both") {
@@ -392,7 +423,7 @@ export function checklistFor(piece: ContentPiece, issues: ContentIssue[] = check
     fonts: true,
     altiLabel: piece.characters.includes("alti") || ALTI.test(allText),
     altibotCameo: piece.characters.includes("altibot"),
-    resultsVary: CREDIT_TALK.test(allText),
+    resultsVary: piece.templateId === META_AD_TEMPLATE || CREDIT_TALK.test(allText),
     monitoringDisclosure: MONITORING.test(allText),
     partnerPaid: isPartner,
     languagesMatch: piece.language === "both",

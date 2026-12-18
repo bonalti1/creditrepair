@@ -328,6 +328,8 @@ export interface AdsSummary {
   spend7dCents: number | null;
   leads7d: number | null;
   signed7d: number | null;
+  payers7d: number | null;
+  costPerPayer7dCents: number | null;
   costPerLead7dCents: number | null;
   /** Ads marked "Turn off" that are still spending. */
   turnOff: number | null;
@@ -335,12 +337,14 @@ export interface AdsSummary {
 }
 
 export function adsSummary(report: AdsReport | null, input: { connected: boolean; sample: boolean; syncedAt: string | null }): AdsSummary {
-  if (!report) return { ...input, spend7dCents: null, leads7d: null, signed7d: null, costPerLead7dCents: null, turnOff: null };
+  if (!report) return { ...input, spend7dCents: null, leads7d: null, signed7d: null, payers7d: null, costPerPayer7dCents: null, costPerLead7dCents: null, turnOff: null };
   return {
     ...input,
     spend7dCents: report.totals.spendCents,
     leads7d: report.totals.leads,
     signed7d: report.totals.signed,
+    payers7d: report.totals.payers,
+    costPerPayer7dCents: report.totals.costPerPayerCents,
     costPerLead7dCents: report.totals.costPerLeadCents,
     turnOff: report.needsYou.length,
   };

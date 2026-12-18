@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Bilingual } from "../content/types";
 import { isSupabaseConfigured } from "../supabase/config";
 import { can, deniedReason, type Viewer } from "../staff/permissions";
-import { checkAdDraft, draftAdCopy, type AdCopyOutput, type AdCopyRequest, type AdCopyResult, type AdFormat, type AdGoal, type AdLanguage } from "./copy";
+import { checkAdDraft, checkAdText, draftAdCopy, parseAdCopy, selectedAdCopy, type AdCopyOutput, type AdCopyRequest, type AdCopyResult, type AdFormat, type AdGoal, type AdLanguage } from "./copy";
 import { buildDemoAds } from "./demo";
 import { adsSummary, buildReport, spendByMonth, type AdsSummary } from "./report";
 import { META_ADS_ENV, type AdBrief, type AdsPayload } from "./types";
@@ -28,7 +28,7 @@ const msg = (en: string, es: string): Bilingual => ({ en, es });
 function readDemoBriefs(): AdBrief[] {
   try {
     const list = JSON.parse(window.localStorage.getItem(BRIEFS_KEY) ?? "[]") as AdBrief[];
-    return Array.isArray(list) ? list : [];
+    return Array.isArray(list) ? list.filter((b) => b && typeof b.id === "string").map((b) => ({ ...b, copy: parseAdCopy(b.copy) ?? undefined })) : [];
   } catch {
     return [];
   }
@@ -162,33 +162,40 @@ export function useAds(viewer: Viewer | null, selection: AdsSelection) {
       if (denied) return denied;
       if (!live) return { ok: true, value: await draftAdCopy(request, null) };
       const res = await post({ action: "draft", ...request });
-      return res.ok ? { ok: true, value: res.body as unknown as AdCopyResult } : { ok: false, message: msg("Alti could not write right now. Try again in a minute.", "Alti no pudo escribir ahora. Inténtalo en un minuto.") };
+      const body = res.body;
+      if (!res.ok || !body || body.draft !== true || !parseAdCopy(body) || (body.source !== "model" && body.source !== "templates")) {
+        return { ok: false, message: msg("Alti could not write right now. Try again in a minute.", "Alti no pudo escribir ahora. Inténtalo en un minuto.") };
+      }
+      return { ok: true, value: body as unknown as AdCopyResult };
     },
     [live, post, refuse],
   );
 
   /** A video brief for Video Studio, from a draft that passes every check. */
   const brief = useCallback(
-    async (input: { title: string; copy: AdCopyOutput; format: AdFormat; goal: AdGoal; language: AdLanguage; sourceAdId?: string | null }): Promise<AdsResult<{ id: string }>> => {
+    async (input: { title: string; source: AdCopyResult["source"]; copy: AdCopyOutput; format: AdFormat; goal: AdGoal; language: AdLanguage; sourceAdId?: string | null }): Promise<AdsResult<{ id: string }>> => {
       const denied = refuse("ads.draft");
       if (denied) return denied;
-      if (checkAdDraft(input.copy, input.language).some((i) => i.severity === "block")) {
+      const copy = selectedAdCopy(input.copy, input.language);
+      const issues = [...checkAdDraft(copy, input.language, input), ...checkAdText(input.title, "hook", input.language === "es" ? "es" : "en")];
+      if (input.format !== "video" || issues.some((i) => i.severity === "block")) {
         return { ok: false, message: msg("Fix what the check marks before sending it to Video Studio.", "Corrige lo que marca la revisión antes de mandarlo a Video Studio.") };
       }
       if (!live) {
-        const made: AdBrief = { id: `demo-brief-${Date.now().toString(36)}`, createdAt: new Date().toISOString(), by: viewer?.handle ?? "demo", title: input.title.slice(0, 120), sourceAdId: input.sourceAdId ?? null, format: input.format, goal: input.goal, language: input.language, status: "new" };
+        const made: AdBrief = { copy, id: `demo-brief-${Date.now().toString(36)}`, createdAt: new Date().toISOString(), by: viewer?.handle ?? "demo", title: input.title.slice(0, 120), sourceAdId: input.sourceAdId ?? null, format: input.format, goal: input.goal, language: input.language, status: "new" };
         try {
           window.localStorage.setItem(BRIEFS_KEY, JSON.stringify([made, ...readDemoBriefs()].slice(0, 50)));
         } catch {
-          // This visit only.
+          return { ok: false, message: msg("This browser could not save the demo brief.", "El navegador no pudo guardar el brief de demostración.") };
         }
         setPayload((p) => (p ? { ...p, briefs: [made, ...p.briefs] } : p));
         return { ok: true, value: { id: made.id } };
       }
-      const res = await post({ action: "brief", ...input, sourceAdId: input.sourceAdId ?? null });
-      if (!res.ok) return { ok: false, message: (res.body.message as Bilingual | undefined) ?? msg("The brief could not be saved.", "No se pudo guardar el brief.") };
+      const res = await post({ action: "brief", ...input, copy, sourceAdId: input.sourceAdId ?? null });
+      const id = (res.body?.brief as { id?: unknown } | undefined)?.id;
+      if (!res.ok || res.body?.ok !== true || typeof id !== "string" || !id) return { ok: false, message: (res.body?.message as Bilingual | undefined) ?? msg("The brief could not be saved.", "No se pudo guardar el brief.") };
       await reload();
-      return { ok: true, value: { id: String((res.body.brief as { id?: string } | undefined)?.id ?? "") } };
+      return { ok: true, value: { id } };
     },
     [live, post, refuse, reload, viewer],
   );

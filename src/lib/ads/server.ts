@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isTestCharge } from "../accounting/facts";
+import { parseAdCopy } from "./copy";
 import { cleanText, metaAdsConfig, MetaAdsError, readAccount, readInsights, readStructure, type Http } from "./meta";
 import { adsSummary, buildReport, type AdsSummary } from "./report";
 import type { Ad, AdAccount, AdBrief, AdCampaign, AdCreative, AdDay, AdLead, AdSet, AdsPayload, AdsSnapshot, AccountStatus, ResultKind, SyncRun } from "./types";
@@ -202,12 +203,13 @@ export async function loadAdLeads(reader: SupabaseClient, sinceIso: string, now 
 // ── Video briefs ────────────────────────────────────────────────────────
 
 export async function loadBriefs(reader: SupabaseClient): Promise<AdBrief[]> {
-  const list = await rows(reader.from("ads_briefs").select("id, created_at, created_by_handle, title, source_ad_id, format, goal, language, status").order("created_at", { ascending: false }).limit(50), "ads_briefs");
+  const list = await rows(reader.from("ads_briefs").select("id, created_at, created_by_handle, title, source_ad_id, format, goal, language, status, copy").order("created_at", { ascending: false }).limit(50), "ads_briefs");
   return list.map((r) => ({
     id: String(r.id),
     createdAt: iso(r.created_at)!,
     by: String(r.created_by_handle),
     title: String(r.title),
+    copy: parseAdCopy(r.copy) ?? undefined,
     sourceAdId: str(r.source_ad_id),
     format: String(r.format),
     goal: String(r.goal),

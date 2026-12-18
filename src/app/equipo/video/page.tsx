@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { can } from "@/lib/staff/permissions";
 import { useStaffLocale, useText, useTx } from "@/lib/staff/i18n/StaffLocale";
-import { parseBriefParam, type IncomingBrief } from "@/lib/video/brief";
+import { fetchAdBriefs } from "@/lib/ads/data";
+import { fromAdBrief, parseBriefParam, type IncomingBrief } from "@/lib/video/brief";
 import { VIDEO_TEXT } from "@/lib/video/labels";
 import { videoColumns } from "@/lib/video/rules";
 import { useVideoStudio } from "@/lib/video/store";
@@ -45,16 +46,30 @@ function Board() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!studio.ready) return;
+    let active = true;
     const params = new URLSearchParams(window.location.search);
     const raw = params.get("brief");
     if (raw) {
       const parsed = parseBriefParam(raw);
-      setIncoming(parsed);
-      setBriefBroken(!parsed);
+      const show = (value: IncomingBrief | null) => {
+        if (!active) return;
+        setIncoming(value);
+        setBriefBroken(!value);
+      };
+      if (!parsed && /^[a-z0-9_-]{1,80}$/i.test(raw)) {
+        void fetchAdBriefs(studio.viewer).then((rows) => {
+          const ad = rows.find((row) => row.id === raw);
+          show(ad ? fromAdBrief(ad, locale) : null);
+        }).catch(() => show(null));
+      } else {
+        show(parsed);
+      }
     }
     const column = params.get("columna");
     if ((VIDEO_BOARD as readonly string[]).includes(column ?? "")) setPhoneColumn(column as VideoStatus);
-  }, []);
+    return () => { active = false; };
+  }, [studio.ready, studio.viewer, locale]);
 
   const columns = useMemo(() => videoColumns(studio.projects), [studio.projects]);
   const mayCreate = can(studio.role, "content.edit");

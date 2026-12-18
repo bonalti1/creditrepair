@@ -158,6 +158,8 @@ export type Platform = (typeof PLATFORMS)[number];
 
 /** A video brief made from an ad copy draft (ads_briefs), for Video Studio. */
 export interface AdBrief {
+  /** Older browser-only briefs kept the title alone. */
+  copy?: import("./copy").AdCopyOutput;
   id: string;
   createdAt: string;
   by: string;

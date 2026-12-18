@@ -8,8 +8,8 @@ import { classify, ProviderError, readJson, type ConnectionGrant, type Http, typ
 //
 // A TikTok post is accepted first and processed after: the publish_id comes
 // back at once and the public video id later. The app never sends the same
-// post again after TikTok accepted it (no double posting); the metrics pull
-// reads the final id.
+// post again after TikTok accepted it (no double posting); the scheduler
+// reads the final id and requires a public post before recording success.
 
 const AUTH = "https://www.tiktok.com/v2/auth/authorize/";
 const API = "https://open.tiktokapis.com/v2";
@@ -94,16 +94,23 @@ export const tiktokProvider: PublishProvider = {
           });
       const publishId = String((out.data as Record<string, unknown> | undefined)?.publish_id ?? "");
       if (!publishId) throw new ProviderError("TikTok gave no publish id", 502);
-      const who = conn.account.displayName ? `https://www.tiktok.com/@${encodeURIComponent(conn.account.displayName)}` : null;
       return {
         ok: true,
+        pending: true,
         externalId: publishId,
-        url: who,
-        note: privacy === "SELF_ONLY" ? "Posted as private: TikTok allows only private posts until the app passes its audit." : "TikTok is processing the video; the link to it appears after the next check.",
+        url: null,
+        note: privacy === "SELF_ONLY" ? "TikTok accepted a private upload. Public posting requires an audited app." : "TikTok accepted the upload. Public posting is unconfirmed.",
       };
     } catch (error) {
       return classify(error, "TikTok");
     }
+  },
+  async confirm(externalId, conn, http) {
+    const response = await api(http, "/post/publish/status/fetch/", conn.accessToken, { publish_id: externalId });
+    const data = response.data as Record<string, unknown> | undefined;
+    const ids = data?.publicaly_available_post_id;
+    if (data?.status !== "PUBLISH_COMPLETE" || !Array.isArray(ids) || !ids[0]) return null;
+    return { externalId: String(ids[0]), url: null };
   },
   async metrics({ externalId }, conn, http) {
     try {

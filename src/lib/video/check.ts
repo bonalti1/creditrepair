@@ -172,7 +172,8 @@ export function checkVideo(project: VideoProject, tracks: readonly MusicTrack[] 
     }
   };
   const lang = project.language;
-  for (const { field, itemId, text } of videoTexts(project)) {
+  const directions = project.plan.shots.map((s) => ({ field: "script" as const, itemId: s.id, text: [s.shot, s.onScreen].join("\n") }));
+  for (const { field, itemId, text } of [...videoTexts(project), ...directions]) {
     for (const found of checkText(text, COPY_FIELD[field], lang)) {
       add({ id: `${field}.${itemId ?? "all"}.${found.rule}`, rule: found.rule, severity: found.severity, field, itemId, match: found.match, explain: found.explain, fix: found.fix });
     }

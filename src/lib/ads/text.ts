@@ -85,8 +85,9 @@ export const ADS_TEXT = defineText({
       basis: "A result is Meta's own result when the ad set's goal is leads or chats; for clicks and page views, and when Meta counted none while Credalti has leads, Credalti's verified leads are used.",
     },
     check: {
+      complete_only: { label: "Credalti Complete only", help: "Clients identify errors and the team prepares and mails the letters." },
       special_category: { label: "The campaign declares Meta's Special Ad Category (credit, or financial products and services)", help: "Checked by a person in Ads Manager. The Ads Manager warns about any campaign on without it." },
-      no_targeting: { label: "Assumes nothing about who reads it: no age, gender or ZIP code", help: "Credit ads cannot target or imply age, gender or ZIP code." },
+      no_targeting: { label: "Avoids assumptions about age, gender, ethnicity or ZIP code", help: "Check audience settings separately in Meta." },
       no_personal_attributes: { label: "Never tells the reader about their own finances", help: "Not “your bad credit” or “are you in debt?”: Meta refuses those ads." },
       no_promises: { label: "No promised result", help: "Nothing about items coming off, scores going up, approvals or dates." },
       no_free: { label: "Never the word “free”", help: "In either language." },
@@ -184,8 +185,9 @@ export const ADS_TEXT = defineText({
       basis: "Un resultado es el resultado de Meta cuando el objetivo del conjunto es prospectos o chats; para clics y visitas, y cuando Meta no contó ninguno pero Credalti tiene prospectos, se usan los prospectos verificados de Credalti.",
     },
     check: {
+      complete_only: { label: "Solo Credalti Complete", help: "El cliente identifica errores y el equipo prepara y envía las cartas." },
       special_category: { label: "La campaña declara la Categoría Especial de Meta (crédito, o productos y servicios financieros)", help: "Lo revisa una persona en el Administrador de anuncios. El Administrador de anuncios avisa de cualquier campaña encendida sin ella." },
-      no_targeting: { label: "No supone nada de quien lo lee: ni edad, ni género, ni código postal", help: "Los anuncios de crédito no pueden segmentar ni insinuar edad, género o código postal." },
+      no_targeting: { label: "Evita suposiciones sobre edad, género, origen étnico o código postal", help: "Revisa también la configuración del público en Meta." },
       no_personal_attributes: { label: "Nunca le habla a quien lee de sus propias finanzas", help: "Nada de «tu mal crédito» o «¿tienes deudas?»: Meta rechaza esos anuncios." },
       no_promises: { label: "Ningún resultado prometido", help: "Nada de cosas que salen del reporte, puntajes que suben, aprobaciones o fechas." },
       no_free: { label: "Nunca la palabra «gratis»", help: "En ningún idioma." },

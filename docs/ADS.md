@@ -145,14 +145,14 @@ merged them) is named in red on Results.
 
 ## Ad copy with Alti
 
-`src/lib/ads/copy.ts`, the content writing assistant's pattern
-(`content/assist.ts`): with `ANTHROPIC_API_KEY` Claude writes as Alti (the
-content assistant's model, `CONTENT_MODEL`, cached instructions, structured
-output, `effort: "low"`, the refusal fallback; `copyModel.ts`); without it the
-closest **pre-checked template** is the base, with the angle as a hook, and
-the screen says why. A draft that breaks a blocking rule is written again
-once, with the reasons. The output is always a **draft**, labelled
-"Alti · AI assistant".
+Alti drafts English and Spanish ads for Credalti Complete. The client
+identifies inaccuracies and the team prepares and mails the letters.
+`src/lib/ads/copy.ts` uses the content assistant’s model through
+`contentAssistCaller(AD_COPY_SCHEMA)`. A detected email, phone number or
+similar identifier in the angle or example prevents the model call.
+Templates never quote staff instructions. The editor identifies the source
+and explains fallback drafts. A model draft that breaks a blocking rule
+gets one rewrite. Unresolved issues prevent handoff.
 
 Every line, in each language, goes through `checkText` (the content check:
 `checkMarketingCopy` and `checkClaimGuardrails`, nothing "free", no outcome
@@ -170,19 +170,24 @@ person) plus the **credit-repair ad checklist**:
 | Results vary, in the primary text, in each language | the app |
 | No price and no pressure | the app |
 
-The person edits the draft on the screen; the check runs again on every
-change. A draft with **no blocking issue** can be sent:
+The editor rechecks changes and ties the button to the selected destination.
+A handoff creates an internal draft. Neither action activates an ad or
+authorizes spending.
 
-- **To Content**: a new piece (short video, picture or carousel; Facebook and
-  Instagram; `aiDraft`), through Content's own rules and capability
-  (`content.edit`) and its normal review and approval.
-- **To Video Studio** (video drafts): a brief in `ads_briefs` (the words in
-  both languages, who asked, the winner it learned from). The server checks
-  the words again and refuses a brief that breaks a rule (422). A brief's
-  words never change after it is sent; only its status moves (`new`,
-  `planned`, `in_production`, `done`, `dropped`), which Video Studio
-  (`/equipo/video`, built separately) owns. The Ads Manager links there and
-  imports none of its code.
+- **Content** receives an idea for Facebook and Instagram with the first
+  hook, script, on-screen copy and button. The caption includes the headline,
+  primary text and description under the same approval. The `meta-ad-complete`
+  marker keeps audience checks and caption disclosures in force during
+  editing and approval. An administrator reviews the final material.
+- **Video Studio** opens the saved brief by ID. Its hook and script appear
+  in the selected language. The server checks the title, script, destination
+  and copy before saving, and stores only selected languages. A person
+  chooses whether to start production.
+
+Before a paid launch, check the approved creative, special category,
+audience, budget, dates and destination in Meta. Send a test lead through
+the intended channel and verify it arrives exactly once with the right
+attribution. Paid ad setup and launch remain manual in Meta.
 
 ## Spend and the books
 

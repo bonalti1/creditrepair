@@ -105,10 +105,11 @@ export function AltiAssist({ piece, open, onUse, assist }: { piece: ContentPiece
         {result ? (
           <div className="mt-4 space-y-3 border-t hairline pt-4" aria-live="polite" data-testid="alti-result">
             <p className="rounded-xl bg-amber-50 px-3 py-2 text-[13px] leading-snug text-blue-900">
-              <span className="font-semibold">{t("Borrador de Alti (IA).", "Draft by Alti (AI).")}</span>{" "}
               {result.source === "model"
-                ? t("Lo escribió el modelo de IA; pasó por las mismas reglas.", "Written by the AI model; run through the same rules.")
-                : t("Hecho con una plantilla ya revisada (el servidor no tiene la clave de IA).", "Built from a pre-checked template (the server has no AI key).")}
+                ? t("Borrador de Alti (IA). Revísalo antes de usarlo.", "Draft by Alti (AI). Review it before use.")
+                : result.note === "private_input"
+                  ? t("Plantilla. Quitamos posibles datos personales sin enviarlos a la IA.", "Template draft. Possible personal details were withheld from AI.")
+                  : t("Plantilla. No hay un borrador de IA que se pueda usar. Revísala antes de usarla.", "Template draft. No usable AI draft was available. Review it before use.")}
             </p>
             <fieldset>
               <legend className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">{t("Ganchos: elige uno", "Hooks: pick one")}</legend>
@@ -144,14 +145,14 @@ export function AltiAssist({ piece, open, onUse, assist }: { piece: ContentPiece
               <p className="text-[13.5px] text-blue-900">{t("Pasa todas las reglas. Aun así, léelo: es un borrador.", "It passes every rule. Still, read it: it's a draft.")}</p>
             )}
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={use} className={`${PRIMARY_BUTTON_COMPACT} px-5`} data-testid="alti-use">
+              <button type="button" onClick={use} disabled={blockingIssues(result.issues).length > 0} className={`${PRIMARY_BUTTON_COMPACT} px-5`} data-testid="alti-use">
                 {t("Usar este texto", "Use these words")}
               </button>
               <button type="button" onClick={() => void write()} disabled={busy} className={SECONDARY_BUTTON_COMPACT}>
                 {t("Otra versión", "Another version")}
               </button>
             </div>
-            {blockingIssues(result.issues).length > 0 ? <p className="text-[12.5px] text-slate-500">{t("Si lo usas, corrige lo marcado antes de mandarlo a revisión.", "If you use it, fix what is marked before sending it for review.")}</p> : null}
+            {blockingIssues(result.issues).length > 0 ? <p className="text-[12.5px] text-slate-500">{t("Cambia el tema y vuelve a intentarlo.", "Revise the topic and try again.")}</p> : null}
           </div>
         ) : null}
       </div>

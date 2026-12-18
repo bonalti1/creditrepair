@@ -90,7 +90,7 @@ export interface PublishJob {
 }
 
 export type PublishOutcome =
-  | { ok: true; externalId: string; url: string | null; note?: string | null }
+  | { ok: true; pending?: boolean; externalId: string; url: string | null; note?: string | null }
   | {
       ok: false;
       /** temporary: retried with backoff; permanent: the piece is marked Failed; auth: the account must be connected again. */
@@ -115,6 +115,8 @@ export interface PublishProvider {
   /** A fresh access token when the provider has refresh tokens; null when it cannot. */
   refresh?(connection: ConnectionSecrets, env: NodeJS.ProcessEnv, http: Http): Promise<ConnectionGrant | null>;
   publish(job: PublishJob, connection: ConnectionSecrets, http: Http, env: NodeJS.ProcessEnv): Promise<PublishOutcome>;
+  /** Read-only check after an asynchronous upload. Never repeat the upload. */
+  confirm?(externalId: string, connection: ConnectionSecrets, http: Http): Promise<{ externalId: string; url: string | null } | null>;
   metrics(post: { channel: PublishChannel; externalId: string }, connection: ConnectionSecrets, http: Http): Promise<MetricsOutcome>;
 }
 

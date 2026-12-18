@@ -205,12 +205,17 @@ describe("the routes", () => {
     const bad = await post({ action: "brief", title: "Free help", format: "video", goal: "whatsapp", language: "en", copy: { ...copy, primaryText: { en: "Free credit repair for moms. We remove bad items.", es: "" } } });
     expect(bad.status).toBe(422);
     expect(bad.body.issues).toEqual(expect.arrayContaining(["no-free", "ad-targeting", "diy-positioning"]));
+    const brief = { action: "brief", title: "Complete", format: "video", goal: "whatsapp", language: "both", copy };
+    expect((await post({ ...brief, title: "Credalti DIY" })).status).toBe(422);
+    expect((await post({ ...brief, format: "image" })).status).toBe(400);
+    expect((await post({ ...brief, copy: { ...copy, cta: "SIGN_UP" } })).status).toBe(422);
+    expect((await post({ ...brief, copy: { ...copy, script: { en: "Read this", es: "" } } })).status).toBe(422);
     expect(await count(h.as(marta.userId), "ads_briefs")).toBe(1);
     expect(await count(h.as(admin.userId), "ads_briefs")).toBe(1);
     expect(await count(h.as(ana.userId), "ads_briefs")).toBe(0);
     expect(await count(h.as(client), "ads_briefs")).toBe(0);
     const briefs = await get("/api/staff/ads?briefs=1");
-    expect((briefs.body.briefs as Array<{ by: string; sourceAdId: string }>)[0]).toMatchObject({ by: "marta", sourceAdId: "120200000000000101" });
+    expect((briefs.body.briefs as Array<{ by: string; sourceAdId: string }>)[0]).toMatchObject({ by: "marta", sourceAdId: "120200000000000101", copy });
     await expect(h.sql("update public.ads_briefs set copy = '{}'::jsonb")).rejects.toThrow(/never change/);
     await expect(h.sql("delete from public.ads_briefs")).rejects.toThrow(/cannot be deleted/);
     await h.sql("update public.ads_briefs set status = 'planned'");

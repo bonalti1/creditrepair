@@ -226,7 +226,9 @@ function AltiDraft({ result, onUse }: { result: VideoAssistResult; onUse: (() =>
   return (
     <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 text-[14px]">
       <p className="text-[12px] font-semibold text-amber-700">
-        {result.source === "model" ? t("Borrador de Alti (IA)", "Draft by Alti (AI)") : t("Borrador de Alti (IA), desde una plantilla revisada", "Draft by Alti (AI), from a checked template")}
+        {result.source === "model" ? t("Borrador de Alti (IA)", "Draft by Alti (AI)") : result.note === "private_input"
+          ? t("Plantilla. Quitamos posibles datos personales sin enviarlos a la IA.", "Template draft. Possible personal details were withheld from AI.")
+          : t("Plantilla. No hay un borrador de IA que se pueda usar.", "Template draft. No usable AI draft was available.")}
       </p>
       <p>
         <span className="font-semibold text-slate-900">{t("Gancho: ", "Hook: ")}</span>
@@ -244,8 +246,8 @@ function AltiDraft({ result, onUse }: { result: VideoAssistResult; onUse: (() =>
       </ol>
       <IssueList issues={result.issues} empty={t("Pasa las reglas.", "Passes the rules.")} />
       {onUse ? (
-        <button type="button" onClick={onUse} className={`${PRIMARY_BUTTON_COMPACT} w-full`} data-testid="alti-use">
-          {blocking > 0 ? t("Usarlo y corregirlo", "Use it and fix it") : t("Usar este borrador", "Use this draft")}
+        <button type="button" onClick={onUse} disabled={blocking > 0} className={`${PRIMARY_BUTTON_COMPACT} w-full`} data-testid="alti-use">
+          {blocking > 0 ? t("Corrige el brief", "Revise the brief") : t("Usar este borrador", "Use this draft")}
         </button>
       ) : null}
     </div>

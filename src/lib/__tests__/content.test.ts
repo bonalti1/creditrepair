@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { checkMarketingCopy } from "../compliance/guardrails";
 import { APPROVED_LINES, CLAIM_RULES, contrastRatio, KIT_COLOURS, KIT_CONTRAST, KIT_DOWNLOADS, KIT_SPECS } from "../content/brandKit";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { assistModel } from "../content/assistModel";
 import { ASSIST_SCHEMA, checkDraft, closestTemplate, parseAssistOutput, templateDraft, writeWithAlti, type AssistCaller } from "../content/assist";
 import { assetLinkProblem, checkAsset, sniffAsset } from "../content/assets";
 import { addDays, monthGrid, piecesByDay, weekDays, zonedInstant } from "../content/calendar";
@@ -309,16 +310,46 @@ describe("content: Alti's writing assistant (mocked model)", () => {
     expect(result.issues).toEqual([]);
   });
 
-  it("twice bad: the draft comes back with its issues shown, never clean; a refusal or bad JSON falls back to the templates", async () => {
+  it("twice bad, a refusal or bad JSON falls back to checked templates", async () => {
     const bad = { hooks: [{ en: "Free credit repair", es: "Reparación gratis" }], onScreen: { en: "x", es: "x" }, script: { en: "x", es: "x" }, caption: { en: "x", es: "x" }, cta: { en: "x", es: "x" } };
     const twice = await writeWithAlti(request, async () => ({ output: bad, problem: null }));
-    expect(twice.source).toBe("model");
-    expect(blockingIssues(twice.issues).length).toBeGreaterThan(0);
+    expect(twice).toMatchObject({ source: "templates", note: "blocked_output" });
+    expect(twice.hooks).not.toContainEqual(bad.hooks[0]);
+    expect(blockingIssues(twice.issues)).toEqual([]);
     expect((await writeWithAlti(request, async () => ({ output: null, problem: "refusal" }))).source).toBe("templates");
     expect((await writeWithAlti(request, async () => ({ output: { hooks: "nope" }, problem: null }))).note).toBe("invalid_output");
     expect(parseAssistOutput({ ...bad, cta: { en: "x".repeat(61), es: "x" } })).toBeNull();
     expect(ASSIST_SCHEMA.required).toEqual(["hooks", "onScreen", "script", "caption", "cta"]);
     expect(checkDraft(templateDraft(request)).filter((i) => i.severity === "block")).toEqual([]);
+  });
+
+  it("honours a configured deployment for marketing drafts", () => {
+    vi.stubEnv("CONTENT_MODEL", "  team-deployment-1.2  ");
+    try {
+      expect(assistModel()).toBe("team-deployment-1.2");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps legitimate consumer rights education while rejecting self-service sales in both languages", async () => {
+    for (const words of ["Join our DIY plan.", "You print and mail your dispute letters.", "¡Imprime y envía tus cartas!", "Hazlo tú mismo."]) {
+      expect(checkText(words, "script", "en").map((i) => i.rule)).toContain("complete-only");
+      const fallback = await writeWithAlti({ ...request, topic: words }, null);
+      expect(fallback.hooks.map((h) => h.en).join(" ")).not.toContain(words);
+    }
+    for (const words of ["You can dispute an error on your own at no cost.", "Nuestro equipo prepara y envía las cartas."]) {
+      expect(checkText(words, "script", "es").map((i) => i.rule)).not.toContain("complete-only");
+    }
+  });
+
+  it("doesn't send recognizable private details to the model or echo them in templates", async () => {
+    const caller = vi.fn(async () => ({ output: null, problem: "refusal" }));
+    const result = await writeWithAlti({ ...request, topic: "Review fictional@example.test" }, caller);
+    expect(caller).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ source: "templates", note: "private_input" });
+    expect(JSON.stringify(result)).not.toContain("fictional@");
+    expect(parseAssistOutput({ ...templateDraft(request), script: { en: " ", es: "x" } })).toBeNull();
   });
 
   it("the route uses the repo's model pattern and never calls a model without a key", () => {

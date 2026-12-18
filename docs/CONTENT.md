@@ -104,20 +104,21 @@ does not. "Request changes" needs a note.
 
 On a piece (and "With Alti" on a new piece): a topic becomes three hook ideas,
 on-screen text, a script, a caption and a call to action, in English and
-Spanish. The panel is labelled "Alti · AI assistant" and every output is marked
-"Draft by Alti (AI)".
+Spanish. The panel identifies AI drafts and template drafts separately.
 
-- **With `ANTHROPIC_API_KEY`**: Claude (`CONTENT_MODEL`, default
-  `claude-opus-5-5`), with the brand voice and the claim rules in a cached
-  system prompt, structured JSON out, low effort, the API's refusal fallback;
-  the repo's model pattern (`src/lib/staff/draftModel.ts`). A draft that breaks
-  a blocking rule is written again once, with the reasons.
-- **Without it** (or on a refusal or bad output): the closest pre-checked
-  template, with the topic in two extra hooks. A normal state.
-- Either way every line goes through the same check; nothing is saved until a
-  person inserts it into the piece and saves, and once a person edits the
-  words they are no longer marked as Alti's draft. Rate-limited (30 an hour).
-  Tests mock the model.
+- `ANTHROPIC_API_KEY` enables Claude drafting. Content, ads and Video Studio
+  share `CONTENT_MODEL`. Set it to a structured-output model available in
+  your Anthropic account. The repository default is `claude-opus-5-5`.
+  Check the source label with a fictional test topic before relying on AI.
+- Drafts offer Credalti Complete only. Clients identify inaccurate items and
+  the team prepares and mails letters. Keep personal data out of every prompt.
+  Common email, phone and account number patterns cause an immediate template
+  fallback in Content and Video Studio, before a model call.
+- One rewrite is allowed for blocked model output. If it still fails, or
+  credentials are missing or the provider cannot return a usable response,
+  Content and Video Studio offer a checked template. A staff member must
+  review and save the words. The assistant cannot approve a piece or publish
+  it. Draft requests are limited to 30 per hour per member.
 
 ## Templates (`templates.ts`)
 
@@ -202,8 +203,16 @@ channels.
   same approved content is never posted twice to a channel. A claim left in
   "publishing" by a run that died is never sent again blindly: after 15
   minutes it fails with "check the account first".
-- **Retries**: temporary errors (rate limits, 5xx, network, a video still
-  processing) retry after 5, 15, 60 and 240 minutes; then it fails.
+- Before sending, the scheduler checks the approved version and channel
+  settings again. An unavailable attachment stops the entire post.
+- An accepted TikTok upload or unconfirmed YouTube upload stays in
+  **Publishing**. After 15 minutes, the scheduler checks the provider for
+  public availability without uploading again. If confirmation is still
+  missing, including private uploads, it records a failure. Check the actual
+  account before any retry to avoid a duplicate. A failed run returns HTTP
+  503 and reports the failure count to Control.
+- Temporary errors before acceptance retry after 5, 15, 60 and 240 minutes.
+  Review the failure alert after the final attempt.
 - **Failures**: a permanent error or an expired connection marks the schedule
   and the piece **Failed**, writes the reason in plain words on the piece, and
   alerts the owner (`ERROR_WEBHOOK_URL`, the app's alert channel). "Back to

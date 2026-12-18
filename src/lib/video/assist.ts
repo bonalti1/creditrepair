@@ -1,6 +1,7 @@
 import { BRAND } from "../brand";
 import { assistSystemPrompt, closestTemplate, type AssistCaller } from "../content/assist";
-import { checkText, ruleText } from "../content/check";
+import { hasPrivateDetails } from "../content/positioning";
+import { checkText, disclosureIssues, ruleText } from "../content/check";
 import type { CopyField } from "../content/types";
 import type { VideoIssue } from "./check";
 import { newVideoId } from "./timeline";
@@ -50,6 +51,7 @@ export function checkVideoDraft(output: VideoAssistOutput, lang: VideoLang): Vid
     ["script", output.script, null],
     ["postCaption", output.postCaption, null],
     ["cta", output.cta, null],
+    ...output.shots.map((s, i) => ["shot", s.shot, String(i)] as [string, string, string | null]),
     ...output.shots.map((s, i) => ["shot", s.onScreen, String(i)] as [string, string, string | null]),
   ];
   for (const [field, text, item] of lines) {
@@ -61,8 +63,12 @@ export function checkVideoDraft(output: VideoAssistOutput, lang: VideoLang): Vid
       issues.push({ id, rule: found.rule, severity: found.severity, field: field === "shot" ? "overlay" : (field as VideoIssue["field"]), itemId: item, match: found.match, explain: found.explain, fix: found.fix });
     }
   }
+  const words = [output.hook, output.script, output.postCaption, output.cta, ...output.shots.map((s) => s.onScreen)].join("\n");
+  for (const found of disclosureIssues(words, lang)) {
+    issues.push({ ...found, field: "postCaption", itemId: null });
+  }
   const vary = lang === "es" ? /resultados\s+(pueden\s+)?var[ií]a/i : /results\s+(may\s+)?vary/i;
-  if (output.postCaption.trim() && !vary.test(output.postCaption)) {
+  if (!vary.test(output.postCaption)) {
     issues.push({ id: "postCaption.all.results-vary", rule: "results-vary", severity: "block", field: "postCaption", itemId: null, match: null, ...ruleText("results-vary") });
   }
   return issues;
@@ -186,11 +192,11 @@ export function parseVideoAssistOutput(value: unknown): VideoAssistOutput | null
         const o = s as Record<string, unknown>;
         const shot = str(o?.shot, 300);
         const onScreen = str(o?.onScreen, VIDEO_LIMITS.textMax);
-        const seconds = Number(o?.seconds);
-        return shot !== null && onScreen !== null && Number.isFinite(seconds) ? [{ seconds: Math.min(30, Math.max(1, seconds)), shot, onScreen }] : [];
+        const seconds = o?.seconds;
+        return shot && onScreen !== null && typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? [{ seconds: Math.min(30, Math.max(1, seconds)), shot, onScreen }] : [];
       })
     : [];
-  if (hook === null || script === null || postCaption === null || cta === null || shots.length === 0) return null;
+  if (!hook || !script || !postCaption || !cta || !Array.isArray(v.shots) || shots.length !== v.shots.length || !shots.length || shots.length > 12) return null;
   return { hook, script, shots: shots.slice(0, 12), postCaption, cta };
 }
 
@@ -198,23 +204,27 @@ const withIds = (output: VideoAssistOutput): Omit<VideoAssistResult, "source" | 
 
 /** The whole assistant: a model draft when a caller is given (rewritten once on a blocking rule), else the template draft. */
 export async function draftVideoPlan(request: VideoAssistRequest, caller: AssistCaller | null): Promise<VideoAssistResult> {
+  const privateInput = hasPrivateDetails(Object.values(request.brief).join("\n"));
   const fromTemplates = (note: string | null): VideoAssistResult => {
-    const output = templateVideoDraft(request);
+    let output = templateVideoDraft(request);
+    if (privateInput || checkVideoDraft(output, request.language).some((i) => i.severity === "block")) {
+      output = templateVideoDraft({ ...request, brief: { ...request.brief, hook: "", script: "" } });
+    }
     return { ...withIds(output), source: "templates", draft: true, issues: checkVideoDraft(output, request.language), note };
   };
+  if (privateInput) return fromTemplates("private_input");
   if (!caller) return fromTemplates("not_configured");
   const system = videoSystemPrompt();
   let problems: string[] = [];
-  let last: VideoAssistOutput | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const answer = await caller({ system, user: videoUserPrompt(request, problems) });
     if (answer.problem) return fromTemplates(answer.problem);
     const output = parseVideoAssistOutput(answer.output);
     if (!output) return fromTemplates("invalid_output");
-    last = output;
-    const blocking = checkVideoDraft(output, request.language).filter((i) => i.severity === "block");
-    if (blocking.length === 0) break;
+    const issues = checkVideoDraft(output, request.language);
+    const blocking = issues.filter((i) => i.severity === "block");
+    if (blocking.length === 0) return { ...withIds(output), source: "model", draft: true, issues, note: null };
     problems = [...new Set(blocking.map((i) => `${i.rule}${i.match ? ` ("${i.match}")` : ""}`))];
   }
-  return { ...withIds(last!), source: "model", draft: true, issues: checkVideoDraft(last!, request.language), note: null };
+  return fromTemplates("blocked_output");
 }

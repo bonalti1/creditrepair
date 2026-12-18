@@ -8,9 +8,12 @@ import type { VideoProject } from "./types";
 // export of today's hash: the file approved is the file that goes out. Any
 // change afterwards drops the approval (rules.ts, and the database's trigger).
 
-export function approvedContent(project: Pick<VideoProject, "language" | "plan" | "media" | "edit">) {
+export function approvedContent(project: Pick<VideoProject, "language" | "brief" | "plan" | "media" | "edit">) {
   return {
     language: project.language,
+    hook: project.brief.hook,
+    format: project.brief.format,
+    shots: project.plan.shots,
     script: project.plan.script,
     postCaption: project.plan.postCaption,
     cta: project.plan.cta,
@@ -19,7 +22,7 @@ export function approvedContent(project: Pick<VideoProject, "language" | "plan" 
   };
 }
 
-export function projectHash(project: Pick<VideoProject, "language" | "plan" | "media" | "edit">): string {
+export function projectHash(project: Pick<VideoProject, "language" | "brief" | "plan" | "media" | "edit">): string {
   return sha256Hex(canonicalJson(approvedContent(project)));
 }
 

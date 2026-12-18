@@ -105,6 +105,7 @@ export function composePost(piece: ContentPiece, channel: PublishChannel, lang: 
   const caption = piece.copy.caption[lang].trim() || piece.copy.hook[lang].trim();
   const link = piece.links[0] ? trackedLink(piece.links[0], piece, channel) : null;
   const text = [caption, link].filter(Boolean).join("\n\n");
-  const title = (piece.copy.hook[lang].trim() || piece.title).slice(0, 95);
+  // Internal titles are editable without review. Use only approved customer-facing text.
+  const title = (piece.copy.hook[lang].trim() || caption).slice(0, 95);
   return { scheduleId, pieceId: piece.id, channel, contentType: piece.type, text, title, media, language: lang };
 }

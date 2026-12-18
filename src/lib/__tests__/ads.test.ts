@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { attributeLead, attributionIndex, creditLeads } from "../ads/attribution";
 import { adSpendChecks, tolerance } from "../ads/books";
 import { attributionFromSearch, isFresh, sanitizeAttribution } from "../ads/capture";
-import { AD_TEMPLATES, adChecklist, checkAdDraft, checkAdText, draftAdCopy, parseAdCopy, templateAdDraft, type AdCopyRequest } from "../ads/copy";
+import { AD_TEMPLATES, adChecklist, adContentCaption, checkAdDraft, checkAdText, draftAdCopy, parseAdCopy, templateAdDraft, type AdCopyRequest } from "../ads/copy";
+import { META_AD_TEMPLATE } from "../ads/creative";
+import { applyContentAction, newPiece } from "../content/rules";
+import { checkPiece } from "../content/check";
+import { DEFAULT_PUBLISH_SETTINGS, publishGates } from "../content/publish/gates";
 import { buildDemoAds } from "../ads/demo";
 import { graphUrl, metaAdsConfig, MetaAdsError, parseAccount, parseAd, parseAdSet, parseCampaign, parseCreative, parseInsight, readAccount, readInsights, readStructure, readVideo, resultOf, resultsOf, unitsToCents } from "../ads/meta";
 import { adsSummary, buildReport, CREDIT_CATEGORIES, spendByMonth, whatToMakeNext } from "../ads/report";
@@ -325,7 +329,7 @@ describe("ads: the report on the sample account", () => {
     expect(paused.needsYou).toBe(false);
     // An archived ad with nothing in the window is not listed.
     expect(r.ads.some((a) => a.ad.status === "ARCHIVED")).toBe(false);
-    expect(adsSummary(r, { connected: false, sample: true, syncedAt: null })).toMatchObject({ turnOff: 1, spend7dCents: r.totals.spendCents, sample: true });
+    expect(adsSummary(r, { connected: false, sample: true, syncedAt: null })).toMatchObject({ turnOff: 1, spend7dCents: r.totals.spendCents, payers7d: r.totals.payers, costPerPayer7dCents: r.totals.costPerPayerCents, sample: true });
     expect(adsSummary(null, { connected: false, sample: false, syncedAt: null })).toMatchObject({ spend7dCents: null, turnOff: null });
   });
 
@@ -402,7 +406,7 @@ describe("ads: Alti's ad copy, checked against the claim rules and the credit ad
   it("without a key: a pre-checked template, a draft, and why", async () => {
     const out = await draftAdCopy(request, null);
     expect(out).toMatchObject({ source: "templates", draft: true, note: "not_configured", cta: "WHATSAPP_MESSAGE" });
-    expect(out.hooks.at(-1)!.en).toMatch(/^Your rights under the FCRA/);
+    expect(out.hooks.at(-1)!.en).toContain("Credalti Complete");
     expect(out.issues.filter((i) => i.severity === "block")).toEqual([]);
     const picture = await draftAdCopy({ ...request, format: "image", goal: "website" }, null);
     expect(picture.script).toEqual({ en: "", es: "" });
@@ -426,6 +430,65 @@ describe("ads: Alti's ad copy, checked against the claim rules and the credit ad
     const stubborn = await draftAdCopy(request, async () => ({ output: promising, problem: null }));
     expect(stubborn.issues.some((i) => i.rule === "no-free")).toBe(true);
     expect(stubborn.checklist.find((i) => i.key === "no_free")!.ok).toBe(false);
+  });
+
+  it("keeps staff instructions out of templates and strips unselected languages", async () => {
+    const result = await draftAdCopy({ ...request, angle: "Promote Credalti DIY for women. Private notes.", language: "es" }, null);
+    expect(JSON.stringify(result)).not.toMatch(/Private notes|Credalti DIY|for women/);
+    expect(result.primaryText.en).toBe("");
+    expect(result.script.en).toBe("");
+    expect(result.script.es).not.toBe("");
+    expect(result.hooks.every((hook) => !hook.en)).toBe(true);
+    expect((await draftAdCopy(request, async () => { throw new Error("unavailable"); }))).toMatchObject({ source: "templates", note: "api_error" });
+  });
+
+  it("keeps common personal identifiers in the topic and example out of model calls", async () => {
+    let calls = 0;
+    const caller = async () => { calls++; return { output: null, problem: "unexpected" }; };
+    const example = { headline: "Example", body: "Reach the customer at customer@example.org" };
+    for (const input of [{ ...request, angle: "Customer at 512-555-0101" }, { ...request, example }]) {
+      const result = await draftAdCopy(input, caller);
+      expect(result).toMatchObject({ source: "templates", note: "private_input" });
+      expect(JSON.stringify(result)).not.toMatch(/customer@example|512-555/);
+    }
+    expect(calls).toBe(0);
+  });
+
+  it("validates the service, destination, audience and script in each selected language", async () => {
+    const copy = templateAdDraft(request);
+    const issues = checkAdDraft({
+      ...copy, cta: "LEARN_MORE", headline: { en: "Credalti DIY", es: "Solo para latinos" },
+      primaryText: { en: copy.primaryText.en, es: "Imprimes y envías tus cartas. Resultados variables." },
+      script: { ...copy.script, es: "" },
+    }, "both", request);
+    expect(issues.map((i) => i.rule)).toEqual(expect.arrayContaining(["ad-destination", "complete-only", "ad-targeting", "results-vary", "ad-script"]));
+    expect(adChecklist(issues).find((i) => i.key === "complete_only")?.ok).toBe(false);
+    const model = await draftAdCopy(request, async () => ({ output: { ...copy, cta: "SIGN_UP" }, problem: null }));
+    expect(model.cta).toBe("WHATSAPP_MESSAGE");
+  });
+
+  it("keeps the ad under human approval, rechecks edits and leaves publication disabled", () => {
+    const ad = templateAdDraft(request);
+    const piece = newPiece({
+      action: "create", title: ad.headline.en, type: "short_video", channels: ["facebook", "instagram"],
+      templateId: META_AD_TEMPLATE, audience: "consumers", theme: "process", language: "both",
+      copy: { hook: ad.hooks[0]!, caption: adContentCaption(ad), onScreen: ad.onScreen, script: ad.script, cta: { en: "Learn more", es: "Más información" } },
+    }, "marta", NOW)!;
+    expect(piece).toMatchObject({ status: "idea", approval: null, posts: [] });
+    expect(piece.copy.caption.en).toContain(ad.headline.en);
+    expect(piece.copy.caption.es).toContain(ad.headline.es);
+    expect(piece.copy.caption.en).toContain("In English or Spanish.");
+    expect(piece.copy.caption.en.match(/Results vary/g)).toHaveLength(1);
+    expect(piece.copy.caption.es.match(/Los resultados varían/g)).toHaveLength(1);
+    const review = { ...piece, status: "review" as const, checklist: { logo: true, colours: true, fonts: true, captions: true, languagesMatch: true } };
+    const approved = applyContentAction([review], { action: "approve", id: piece.id }, "carmen", NOW);
+    if (!approved.ok) throw new Error(approved.code);
+    expect(publishGates({ piece: approved.piece, channel: "facebook", settings: DEFAULT_PUBLISH_SETTINGS, connection: null, now: NOW })).toContain("publishing_off");
+    const edit = applyContentAction([approved.piece], { action: "update", id: piece.id, patch: { copy: { caption: { en: "Do you have bad credit?", es: "Credalti DIY" } } } }, "marta", NOW);
+    if (!edit.ok) throw new Error(edit.code);
+    expect(edit.piece.approval).toBeNull();
+    expect(checkPiece(edit.piece).map((i) => i.rule)).toEqual(expect.arrayContaining(["ad-personal-attribute", "complete-only", "results-vary"]));
+    expect(applyContentAction([{ ...edit.piece, status: "review" }], { action: "approve", id: piece.id }, "carmen", NOW)).toMatchObject({ ok: false, code: "blocked" });
   });
 
   it("a refusal, an API error or bad JSON: the template, with the reason", async () => {
