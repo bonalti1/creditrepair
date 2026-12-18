@@ -71,7 +71,7 @@ export async function GET(req: Request) {
       requests,
       me: { name: String(p.full_name ?? "").trim(), goal: typeof p.goal === "string" ? p.goal : null },
       version: SHARING_CONSENT_VERSION,
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     await reportError(error, { where: "api/sharing:read", userId: user.id });
     return NextResponse.json({ error: "Could not read your sharing." }, { status: 500 });

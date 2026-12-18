@@ -1,12 +1,13 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { confirmQueued, recordPosting } from "./mailFixture";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDemoGateway } from "../../billing/gateway";
 import { PLAN_TEXT_VERSION, snapshotPlan, type PlanTerms, type PlanVersion } from "../../billing/plans";
 import { activate, listPlans, offeredSnapshot, recordApproval, saveDraft } from "../../billing/planStore";
 import { chargeEligibility } from "../../billing/rules";
 import { loadBilling, runBillingForUser } from "../../billing/server";
-import { countUpgrades, listUpgrades, loadClientOption, recordOptionChoice } from "../../service/server";
+import { clientOption, countUpgrades, listUpgrades, loadClientOption, recordOptionChoice } from "../../service/server";
 import { startHarness, type Harness } from "./pg";
-import { addClient, DAY } from "./seed";
+import { addClient, addStaff, DAY } from "./seed";
 
 // The two service options against the REAL migrations (0011, 0026, 0042) in
 // PGlite (docs/SERVICE-OPTIONS.md):
@@ -115,6 +116,7 @@ async function round(uid: string, num: number, daysAgo: number, options: { via?:
      values ($1, $2, 'bureau', 'equifax', 'Equifax', 'initial_dispute', 'initial', 'x', $3, $4, $5)`,
     [uid, r!.id, status === "mailed" ? "mailed" : "draft", status === "mailed" ? mailed : null, status === "mailed" ? (options.via === "client" ? "client" : "lob") : null],
   );
+  await recordPosting(h, r!.id);
   return r!.id;
 }
 
@@ -191,6 +193,54 @@ describe("plans carry an option", () => {
     expect((await h.service.from("billing_plans").insert(raw({ ...FULL, periodTiming: "on_mailing" }))).error?.message).toMatch(/only a monthly subscription has a period timing/);
   });
 
+  it("keeps DIY plans available for setup while blocking staff offers until launch", async () => {
+    const uid = await addClient(h);
+    const admin = await addStaff(h, "admin", "plans");
+    const full = await activePlan(FULL);
+    const diy = await activePlan(DIY);
+    const access = vi.spyOn(await import("../../staff/access"), "requireCapability").mockResolvedValue({ ok: true, member: admin, db: h.service });
+    const gate = vi.spyOn(await import("../../service/diyLaunchServer"), "diyOffered").mockResolvedValue(false);
+    try {
+      const route = await import("@/app/api/staff/plans/route");
+      const offer = (planId: string | null) => route.POST(new Request("https://app.test/api/staff/plans", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "offer", userId: uid, planId }),
+      }));
+      const offers = () => h.sql(`select plan_id from public.client_plan_offers where user_id=$1`, [uid]);
+      expect((await offer(full.id)).status).toBe(200);
+      const blocked = await offer(diy.id);
+      expect(blocked.status).toBe(409);
+      expect(await blocked.json()).toMatchObject({ problems: [{ code: "diy_not_offered" }] });
+      expect(await offers()).toEqual([{ plan_id: full.id }]);
+      gate.mockResolvedValue(true);
+      expect((await offer(diy.id)).status).toBe(200);
+      expect(await offers()).toEqual([{ plan_id: diy.id }]);
+      gate.mockResolvedValue(false);
+      expect((await offer(null)).status).toBe(200);
+      expect(await offers()).toEqual([]);
+    } finally {
+      access.mockRestore();
+      gate.mockRestore();
+    }
+  });
+
+  it("normalizes stale unsigned choices on GET without changing the original record", async () => {
+    const uid = await addClient(h);
+    await recordOptionChoice(h.service, uid, "diy", "invitation");
+    const session = vi.spyOn(await import("../../supabase/server"), "getSessionUser").mockResolvedValue((await h.as(uid).auth.getUser()).data.user);
+    const database = vi.spyOn(await import("../../supabase/admin"), "getAdminClient").mockReturnValue(h.service);
+    try {
+      const { GET } = await import("@/app/api/service-option/route");
+      const res = await GET();
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      expect(await res.json()).toMatchObject({ authenticated: true, option: "full_service", chosen: "full_service", signed: null, switchPending: false });
+      expect((await h.as(uid).from("client_service_options").select("service_option")).data).toEqual([{ service_option: "diy" }]);
+    } finally {
+      database.mockRestore();
+      session.mockRestore();
+    }
+  });
+
   it("offers a client only plans of their option", async () => {
     const diy = await activePlan(DIY);
     await h.sql(`update public.billing_plans set is_default = false where service_option = 'diy'`);
@@ -198,7 +248,18 @@ describe("plans carry an option", () => {
     const uid = await addClient(h);
     expect((await offeredSnapshot(h.service, uid))?.option ?? "full_service").toBe("full_service");
     await recordOptionChoice(h.service, uid, "diy", "signup_chat");
-    expect(await offeredSnapshot(h.service, uid)).toMatchObject({ planId: diy.id, option: "diy", effective: { mailFeeCents: 400 } });
+    // A stale choice must not activate an unsigned service. The catalogue remains
+    // available for an explicit internal preview and a future reopening.
+    expect(await clientOption(h.service, uid)).toBe("full_service");
+    expect(await loadClientOption(h.service, uid)).toMatchObject({ chosen: "full_service", signed: null, switchPending: false });
+    expect((await offeredSnapshot(h.service, uid))?.option ?? "full_service").toBe("full_service");
+    expect(await offeredSnapshot(h.service, uid, "diy")).toMatchObject({ planId: diy.id, option: "diy", effective: { mailFeeCents: 400 } });
+    const gate = vi.spyOn(await import("../../service/diyLaunchServer"), "diyOffered").mockResolvedValue(true);
+    try {
+      expect(await offeredSnapshot(h.service, uid)).toMatchObject({ planId: diy.id, option: "diy", effective: { mailFeeCents: 400 } });
+    } finally {
+      gate.mockRestore();
+    }
   });
 });
 
@@ -257,7 +318,13 @@ describe("Credalti DIY: a subscription from the start (after the window), and ma
     // A request is "mailed" only when every letter went out through us.
     expect((await h.service.from("mail_requests").update({ status: "mailed", mailed_at: new Date().toISOString() }).eq("id", reqId)).error?.message).toMatch(/mailed every one/);
     await h.sql(`update public.letters set status = 'queued', mail_provider = 'lob', mail_status = 'in_transit', mailed_at = now() where id = any($1::uuid[])`, [letterIds]);
-    expect((await h.service.from("mail_requests").update({ status: "mailed", mailed_at: new Date(Date.now() - 1000).toISOString() }).eq("id", reqId)).error).toBeNull();
+    expect((await h.service.from("mail_requests").update({ status: "mailed", mailed_at: new Date().toISOString() }).eq("id", reqId)).error?.message).toMatch(/confirmed live mailing/);
+    await h.sql(`update public.attack_rounds set status='approved', approved_at=now(), mail_via='mail' where id=$1`, [roundId]);
+    await h.sql(`update public.letters set mail_live=true, lob_id='ltr_'||id::text, mail_status='not_sent', mailed_at=null where round_id=$1`, [roundId]);
+    await confirmQueued(h, uid);
+    expect(await h.sql(`select status from public.mail_requests where id=$1`, [reqId])).toEqual([{ status: "mailed" }]);
+    expect(await h.sql(`select status from public.attack_rounds where id=$1`, [roundId])).toEqual([{ status: "mailed" }]);
+    expect((await loadBilling(h.service, uid)).context.mailings?.[0]).toMatchObject({ status: "mailed", totalCents: 1200 });
     expect((await charge(uid, { unit: "mailing", round_id: roundId, mail_request_id: reqId, amount_cents: 1000 })).error).toMatch(/expected 1200/);
     expect((await charge(uid, { unit: "mailing", round_id: roundId, mail_request_id: reqId, amount_cents: 1200 })).error).toBeNull();
     expect((await charge(uid, { unit: "mailing", round_id: roundId, mail_request_id: reqId, amount_cents: 1200 })).error).toMatch(/charges_one_per_mailing|duplicate/);

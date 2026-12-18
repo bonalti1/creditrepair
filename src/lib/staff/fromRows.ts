@@ -6,6 +6,7 @@ import { marksFromRows } from "../aftercare/plan";
 import { graduationFromRow } from "../aftercare/server";
 import type { OptOutRecord, OutboundMessage } from "../autopilot/types";
 import { readPlanSnapshot } from "../billing/plans";
+import { isTestCharge } from "../accounting/facts";
 import { chargeFromRow, paymentMethodFromRow } from "../billing/server";
 import type { BillingAccount, BillingPause } from "../billing/types";
 import type { ChatRole, ChatSource } from "../chat/history";
@@ -15,6 +16,7 @@ import type { DisputeReasonCode } from "../letters/reasons";
 import { intakeRecordFromRow } from "../intake/rows";
 import type { IntakeRecord } from "../intake/types";
 import type { LetterMail, MailClass, MailEventKind, MailEventRecord, MailProvider } from "../mail/types";
+import { isTestMail, pendingRemail, postedByLob, unconfirmedProviderRounds } from "../mail/evidence";
 import { itemFromRow, letterKey, planNextRound } from "../rounds/plan";
 import { isDisputeReasonCode } from "../ux/disputeReason";
 import { leadSourceFromRows } from "../leads/fromRows";
@@ -395,6 +397,7 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
   const assignmentBy = new Map(rows.assignments.map((a) => [text(a.user_id), a]));
   const outboundBy = groupBy(rows.outbound ?? [], "user_id");
   const optOutsBy = groupBy(rows.optOuts ?? [], "user_id");
+  const optOutsByPhone = groupBy((rows.optOuts ?? []).filter((r) => r.phone_e164), "phone_e164");
   const holdsBy = groupBy(rows.holds ?? [], "user_id");
   const readyBy = groupBy(rows.readyRounds ?? [], "user_id");
   const mailRequestsBy = groupBy(rows.mailRequests ?? [], "user_id");
@@ -456,7 +459,7 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
   // What the autopilot recorded for one client (migration 0015).
   const autopilotFields = (id: string, profile: Row): Partial<StaffClient> => {
     const outbound = [...(outboundBy.get(id) ?? [])].sort(byTime("queued_at")).map(outboundFromRow);
-    const optOut = currentOptOut((optOutsBy.get(id) ?? []).map((r) => ({ kind: r.kind === "opt_in" ? ("opt_in" as const) : ("opt_out" as const), at: iso(r.at) ?? "", row: r })));
+    const optOut = currentOptOut([...(optOutsBy.get(id) ?? []), ...(optOutsByPhone.get(text(profile.phone_e164)) ?? [])].map((r) => ({ kind: r.kind === "opt_in" ? ("opt_in" as const) : ("opt_out" as const), at: iso(r.at) ?? "", row: r })));
     const holds = [...(holdsBy.get(id) ?? [])].sort(byTime("held_at")).map((h) => ({
       id: text(h.id),
       at: iso(h.held_at) ?? "",
@@ -495,7 +498,9 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
     // Answers, by fingerprint.
     const itemRows = itemsBy.get(id) ?? [];
     const fpOf = new Map(itemRows.map((r) => [text(r.id), text(r.fingerprint)]));
-    const flagRows = flagsBy.get(id) ?? [];
+    const deletedAt = new Map(itemRows.filter((i) => i.deleted_detected_at).map((i) => [text(i.id), Date.parse(text(i.deleted_detected_at))]));
+    const flagRows = (flagsBy.get(id) ?? []).filter((f) => f.state !== "attested"
+      || !deletedAt.has(text(f.item_id)) || Date.parse(text(f.attested_at)) > deletedAt.get(text(f.item_id))!);
     const answers: Record<string, ItemAnswer> = {};
     for (const flag of flagRows) {
       const fp = fpOf.get(text(flag.item_id));
@@ -519,7 +524,8 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
 
     // Rounds that were mailed.
     const roundRows = roundsBy.get(id) ?? [];
-    const letterRows = lettersBy.get(id) ?? [];
+    const letterRows = (lettersBy.get(id) ?? []).filter((l) =>
+      !remailOf.has(text(l.id)) || !pendingRemail({ ...l, remail_of: remailOf.get(text(l.id)) }));
     const itemById = new Map(itemRows.map((r) => [text(r.id), r]));
     const staffLetter = (row: Row): StaffLetter => {
       const covered = (letterItemsBy.get(text(row.id)) ?? []).flatMap((li) => {
@@ -549,7 +555,11 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
       };
     };
 
+    const unconfirmed = unconfirmedProviderRounds(letterRows);
+    const pendingRound = roundRows.find((r) => r.status === "approved" || unconfirmed.has(text(r.id)) ||
+      (r.status === "draft" && letterRows.some((l) => l.round_id === r.id && l.mail_provider === "lob" && l.status !== "draft")));
     const rounds: StaffRound[] = roundRows
+      .filter((r) => !unconfirmed.has(text(r.id)))
       .filter((r) => (r.status === "mailed" || r.status === "complete") && iso(r.mailed_at))
       .sort((a, b) => Number(a.round_number) - Number(b.round_number))
       .map((r) => {
@@ -583,7 +593,7 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
       letterItemRows: rows.letterItems.filter((li) => letterRows.some((l) => text(l.id) === text(li.letter_id))),
       reportDate: report?.pulledAt ?? null,
     });
-    if (next && next.plan.letters.length > 0 && (rounds.length > 0 || !pending)) {
+    if (!pendingRound && next && next.plan.letters.length > 0 && (rounds.length > 0 || !pending)) {
       const prior = new Map(
         letterRows.filter((l) => next.roundId && text(l.round_id) === next.roundId).map((l) => [letterKey(text(l.target_type), text(l.target_key), text(l.template_key)), l]),
       );
@@ -633,7 +643,10 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
       : null;
     const billing: BillingAccount = {
       paymentMethod: method ? paymentMethodFromRow(method) : null,
-      charges: [...(chargesBy.get(id) ?? [])].sort(byTime("work_date")).map((c) => chargeFromRow(c, refundsByCharge.get(text(c.id)) ?? null, chargebackByCharge.get(text(c.id)) ?? null)),
+      charges: [...(chargesBy.get(id) ?? [])].sort(byTime("work_date")).map((c) => {
+        const charge = chargeFromRow(c, refundsByCharge.get(text(c.id)) ?? null, chargebackByCharge.get(text(c.id)) ?? null);
+        return isTestCharge({ gateway: textOrNull(c.gateway), reference: null }) ? { ...charge, test: true } : charge;
+      }),
       pause,
     };
 
@@ -711,6 +724,11 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
       .sort(byTime("created_at"))
       .map(intakeRecordFromRow)
       .filter((r): r is IntakeRecord => r !== null);
+    for (const record of intake) {
+      if (record.kind !== "bureau_letter") continue;
+      record.confirmedReplies = rows.letterItems.filter((li) => li.outcome_intake_id === record.id &&
+        li.outcome_reviewed_by && li.outcome && itemById.has(text(li.item_id))).length;
+    }
 
     const documents = DOCUMENT_KINDS.filter((kind) => (documentsBy.get(id) ?? []).some((d) => d.kind === kind));
     const assignment = assignmentBy.get(id);
@@ -723,7 +741,7 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
         ...(documentsBy.get(id) ?? []).map((d) => iso(d.uploaded_at)),
         ...flagRows.map((f) => latest(iso(f.created_at), iso(f.attested_at))),
         ...pulls.map((p) => iso(p.created_at)),
-        ...letterRows.map((l) => iso(l.mailed_at)),
+        ...letterRows.filter((l) => !unconfirmed.has(text(l.round_id))).map((l) => iso(l.mailed_at)),
         ...conversation.map((m) => m.at),
         iso(agreement?.signed_at),
         iso(agreement?.disclosure_acknowledged_at),
@@ -752,6 +770,16 @@ export function clientsFromRows(rows: StaffRows): StaffClient[] {
       documents,
       report,
       answers,
+      ...(pendingRound ? {
+        awaitingMailConfirmation: true,
+        mailPendingSince: iso(pendingRound.approved_at) ?? iso(pendingRound.created_at) ?? createdAt,
+        mailPendingRound: Number(pendingRound.round_number),
+        pendingLetters: letterRows.filter((l) => l.round_id === pendingRound.id).map((l) => ({
+          recipient: text(l.target_name),
+          reference: isTestMail(l) ? null : textOrNull(l.lob_id),
+          state: postedByLob(l) ? "posted" : l.mail_live === true && l.status === "queued" && l.mail_status !== "undeliverable" ? "pending" : "review",
+        })) as StaffClient["pendingLetters"],
+      } : {}),
       rounds,
       // The option: the signed agreement in force decides, else what they chose (migration 0042).
       serviceOption: agreement?.signed_at && !agreement.cancelled_at ? optionOfTerms(terms) : (chosenOptionBy.get(id) ?? "full_service"),

@@ -25,7 +25,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 //     error messages and codes are Postgres's, not PostgREST's (except
 //     PGRST116 for single()); filter values are typed by casting to the
 //     column's type, which PostgREST does too, but not every operator exists
-//     (eq, neq, in, is, gt, gte, lt, lte, or with those, order, limit).
+//     (eq, neq, in, is, gt, gte, lt, lte, or with those, order, limit, range).
 //   - Auth: no cookies, sessions, JWT signing or expiry; "signed in" is the
 //     uid the test chooses. Phone OTP and the SMS provider are not exercised.
 //   - Storage objects and their policies beyond the table shape.
@@ -279,6 +279,7 @@ class Builder implements PromiseLike<{ data: unknown; error: PgError | null; cou
   private returning: string | null = null;
   private filters: Filter[] = [];
   private orders: string[] = [];
+  private offsetN = 0;
   private limitN: number | null = null;
   private mode: "many" | "single" | "maybe" = "many";
   private values: Row[] = [];
@@ -400,6 +401,10 @@ class Builder implements PromiseLike<{ data: unknown; error: PgError | null; cou
     this.orders.push(`${quote(column)} ${options.ascending === false ? "desc" : "asc"}`);
     return this;
   }
+  range(from: number, to: number): this {
+    this.offsetN = from;
+    return this.limit(to - from + 1);
+  }
   limit(n: number): this {
     this.limitN = n;
     return this;
@@ -425,7 +430,7 @@ class Builder implements PromiseLike<{ data: unknown; error: PgError | null; cou
       if (this.head) return { text: `select count(*)::int as count from ${t}${where}`, params: p.values };
       const order = this.orders.length > 0 ? ` order by ${this.orders.join(", ")}` : "";
       const limit = this.limitN !== null ? ` limit ${Number(this.limitN)}` : "";
-      return { text: `select ${this.columnsSql} from ${t}${where}${order}${limit}`, params: p.values };
+      return { text: `select ${this.columnsSql} from ${t}${where}${order}${limit} offset ${this.offsetN}`, params: p.values };
     }
     if (this.kind === "insert" || this.kind === "upsert") {
       const keys = [...new Set(this.values.flatMap((v) => Object.keys(v)))];

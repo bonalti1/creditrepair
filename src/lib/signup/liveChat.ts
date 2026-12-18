@@ -91,8 +91,8 @@ export function bylineOf(message: Pick<LiveChatMessage, "author" | "staffName">,
 export const LIVE_CHAT_COPY = {
   en: {
     ask: "Chat with a person here",
-    askSub: "Someone on our team joins this chat, with your case number.",
-    waiting: "A person on our team will join this chat. You can keep signing up while you wait.",
+    askSub: "Request a team reply in this chat. Response times vary.",
+    waiting: "Your request is in the team queue. You can continue signing up.",
     personalInfo: "Please don't write your Social Security number, account numbers or card numbers here.",
     numberRemoved: "We took a number out of your message to keep it safe.",
     joined: (name: string) => `${name} from the Credalti team joined the chat. Alti is paused while a person is here.`,
@@ -112,8 +112,8 @@ export const LIVE_CHAT_COPY = {
   },
   es: {
     ask: "Chatear con una persona aquí",
-    askSub: "Alguien del equipo entra a este chat, con tu número de caso.",
-    waiting: "Una persona del equipo va a entrar a este chat. Puedes seguir con tu registro mientras esperas.",
+    askSub: "Solicita una respuesta en este chat. El tiempo de respuesta varía.",
+    waiting: "Tu solicitud está en la cola del equipo. Puedes continuar con tu registro.",
     personalInfo: "Por favor no escribas aquí tu número de Seguro Social, números de cuenta ni de tarjeta.",
     numberRemoved: "Quitamos un número de tu mensaje para cuidarlo.",
     joined: (name: string) => `${name}, del equipo Credalti, entró al chat. Alti está en pausa mientras hay una persona aquí.`,

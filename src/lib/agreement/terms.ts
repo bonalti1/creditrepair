@@ -15,6 +15,7 @@ import type { ServiceOption } from "../service/options";
 
 /** What the documents are filled in with. Null means "not set yet". */
 export interface ResolvedTerms {
+  signedPacket?: import("./packet").SignedPacket;
   /** The company's legal name, as registered. */
   companyLegalName: string | null;
   /** Principal business address, one line. */

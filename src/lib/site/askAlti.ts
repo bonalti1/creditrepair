@@ -1,3 +1,4 @@
+import { COMPLETE_RESPONSIBILITIES, DIY_WORDS, offersSelfService } from "../service/clientAvailability";
 import { BRAND } from "../brand";
 import { containsTaxpayerNumber } from "../aftercare/itin";
 import { checkClaimGuardrails, checkMarketingCopy } from "../compliance/guardrails";
@@ -157,8 +158,7 @@ export function suggestionsAfter(question: string, locale: Locale): string[] {
 const SAYS_HUMAN = /\b(i am|i'm|i’m) (a )?(real )?(person|human)\b|(?<!\bno\s)\bsoy (una |un )?(persona|humano|humana)\b|(?<!\bno\s)\bsoy parte del equipo humano\b/i;
 const MONEY = /\$\s?\d|\b\d+\s?(dollars|d[oó]lares|usd)\b/i;
 
-/** Credalti DIY by name, or the Spanish "hazlo tú": never said while DIY is not offered. */
-export const DIY_WORDS = /\bDIY\b|do[- ]it[- ]yourself|hazlo t[uú]\b/i;
+export { DIY_WORDS };
 
 /** Why a model reply may not go out, or null when it may. */
 export function replyProblem(reply: string, { diy = false }: { diy?: boolean } = {}): string | null {
@@ -172,7 +172,7 @@ export function replyProblem(reply: string, { diy = false }: { diy?: boolean } =
   if (/\bfree\b|\bgratis\b|\bgratuit/i.test(text)) return "free";
   if (text.split(/\s+/).length > ASK_LIMITS.maxReplyWords) return "too_long";
   if (new RegExp(`\\b${BRAND.cameo}\\b`).test(text)) return "cameo";
-  if (!diy && DIY_WORDS.test(text)) return "diy_not_offered";
+  if (!diy && offersSelfService(text)) return "diy_not_offered";
   return null;
 }
 
@@ -199,6 +199,7 @@ export function answerBeforeModel(question: string, locale: Locale, diy = false)
   const ask = SITE_COPY[locale].live.ask;
   if (containsPersonalData(question)) return { reply: ask.personal, source: "personal" };
   if (isGreeting(question)) return { reply: ask.intro, source: "greeting" };
+  if (!diy && DIY_WORDS.test(question)) return { reply: COMPLETE_RESPONSIBILITIES[locale], source: "library" };
   if (!onTopic(question) && !libraryAnswer(question, locale, diy)) return { reply: ask.offTopic, source: "off_topic" };
   return null;
 }

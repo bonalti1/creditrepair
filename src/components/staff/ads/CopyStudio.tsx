@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { aiByline } from "@/lib/brand";
-import { adChecklist, AD_CTAS, AD_FORMATS, AD_GOALS, AD_LANGUAGES, checkAdDraft, languagesOfAd, type AdCopyOutput, type AdCopyResult, type AdFormat, type AdGoal, type AdLanguage } from "@/lib/ads/copy";
+import { adChecklist, adContentCaption, AD_FORMATS, AD_GOALS, AD_LANGUAGES, checkAdDraft, languagesOfAd, type AdCopyOutput, type AdCopyResult, type AdFormat, type AdGoal, type AdLanguage } from "@/lib/ads/copy";
+import { META_AD_TEMPLATE } from "@/lib/ads/creative";
 import type { useAds } from "@/lib/ads/data";
 import { ADS_TEXT } from "@/lib/ads/text";
 import type { AdBrief } from "@/lib/ads/types";
@@ -79,12 +80,12 @@ function Pair({ label, value, langs, rows = 2, onChange, testId }: { label: stri
 }
 
 /** «Send to Content»: a new piece from the draft, through Content's own rules (content.edit). Mounted only when a draft exists. */
-function SendToContent({ copy, language, format, title, disabled }: { copy: AdCopyOutput; language: AdLanguage; format: AdFormat; title: string; disabled: boolean }) {
+function SendToContent({ copy, language, format, source, destination, disabled }: { copy: AdCopyOutput; language: AdLanguage; format: AdFormat; source: AdCopyResult["source"]; destination: string; disabled: boolean }) {
   const t = useTx();
   const { locale } = useStaffLocale();
   const text = useText(ADS_TEXT);
   const content = useContent();
-  const [state, setState] = useState<{ ok: true; id: string } | { ok: false; message: string } | null>(null);
+  const [state, setState] = useState<({ ok: true; id: string } | { ok: false; message: string }) & { copy: AdCopyOutput } | null>(null);
   const [busy, setBusy] = useState(false);
   const allowed = can(content.role, "content.edit");
   if (!allowed) return <DeniedNote>{deniedReason("content.edit", locale)}</DeniedNote>;
@@ -93,25 +94,30 @@ function SendToContent({ copy, language, format, title, disabled }: { copy: AdCo
     const ctaText = (text.cta as Record<string, string>)[copy.cta] ?? copy.cta;
     const ctaEs = (ADS_TEXT.es.cta as Record<string, string>)[copy.cta] ?? copy.cta;
     const ctaEn = (ADS_TEXT.en.cta as Record<string, string>)[copy.cta] ?? ctaText;
+    const origin = source === "model" ? aiByline(locale) : t("Plantilla", "Template");
     const res = await content.act({
       action: "create",
-      title: `${t("Anuncio", "Ad")}: ${(copy.headline[locale] || copy.headline.en || title).slice(0, 100)}`,
+      title: `${t("Anuncio", "Ad")}: ${(copy.headline[locale] || copy.headline.en || copy.headline.es).slice(0, 100)}`,
       type: format === "video" ? "short_video" : format === "carousel" ? "carousel" : "image",
       channels: ["facebook", "instagram"],
       language,
+      templateId: META_AD_TEMPLATE,
       audience: "consumers",
       theme: "process",
-      goal: t("Borrador de anuncio de Meta de Alti (IA), desde el Administrador de anuncios.", "A Meta ad draft by Alti (AI), from the Ads Manager."),
-      copy: { hook: copy.hooks[0] ?? EMPTY_BI, onScreen: copy.onScreen, script: copy.script, caption: copy.primaryText, cta: { en: ctaEn, es: ctaEs } },
+      goal: t(
+        `Credalti Complete · Meta · ${destination} · ${origin}. Revisar texto, imágenes y destino antes de aprobar. El lanzamiento en Meta es manual.`,
+        `Credalti Complete · Meta · ${destination} · ${origin}. Review the copy, visuals and destination before approval. Paid launch in Meta is manual.`,
+      ),
+      copy: { hook: copy.hooks[0] ?? EMPTY_BI, onScreen: copy.onScreen, script: copy.script, caption: adContentCaption(copy), cta: { en: language === "es" ? "" : ctaEn, es: language === "en" ? "" : ctaEs } },
       characters: [],
-      aiDraft: true,
+      aiDraft: source === "model",
     });
     setBusy(false);
-    setState(res.ok && res.piece ? { ok: true, id: res.piece.id } : { ok: false, message: res.ok ? t("No se pudo crear la pieza.", "The piece could not be created.") : res.message[locale] });
+    setState(res.ok && res.piece ? { copy, ok: true, id: res.piece.id } : { copy, ok: false, message: res.ok ? t("No se pudo crear la pieza.", "The piece could not be created.") : res.message[locale] });
   };
   return (
     <div className="min-w-0">
-      {state?.ok ? (
+      {state?.copy === copy && state.ok ? (
         <Link href={`/equipo/contenido/pieza/${state.id}`} className={`${SECONDARY_BUTTON_COMPACT} gap-1.5 px-4`} data-testid="open-piece">
           <Icon name="check" size={16} />
           {t("Pieza creada: abrirla", "Piece made: open it")}
@@ -122,7 +128,7 @@ function SendToContent({ copy, language, format, title, disabled }: { copy: AdCo
           {busy ? t("Creando…", "Making it…") : t("Mandar a Contenido", "Send to Content")}
         </button>
       )}
-      {state && !state.ok && <p className="mt-1 text-[13px] text-red-700" role="alert">{state.message}</p>}
+      {state?.copy === copy && !state.ok && <p className="mt-1 text-[13px] text-red-700" role="alert">{state.message}</p>}
     </div>
   );
 }
@@ -141,7 +147,9 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AdCopyResult | null>(null);
   const [copy, setCopy] = useState<AdCopyOutput | null>(null);
-  const [brief, setBrief] = useState<{ ok: true } | { ok: false; message: string } | null>(null);
+  const [brief, setBrief] = useState<({ ok: true; id: string } | { ok: false; message: string }) & { copy: AdCopyOutput } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [generatedFor, setGeneratedFor] = useState("");
 
   useEffect(() => {
     if (initialExample) {
@@ -155,7 +163,9 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
   const allowed = can(viewer?.role, "ads.draft");
   const example = examples.find((e) => e.adId === exampleId) ?? (initialExample?.adId === exampleId ? initialExample : null);
   const langs = languagesOfAd(language);
-  const issues = useMemo(() => (copy ? checkAdDraft(copy, language) : []), [copy, language]);
+  const settings = JSON.stringify([angle.trim(), language, format, goal, exampleId]);
+  const current = settings === generatedFor;
+  const issues = useMemo(() => (current && copy ? checkAdDraft(copy, language, { format, goal }) : []), [current, copy, language, format, goal]);
   const blocking = issues.filter((i) => i.severity === "block");
   const checklist = adChecklist(issues);
 
@@ -166,22 +176,27 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
     const out = await ads.draft({ angle, format, goal, language, example: example ? { headline: example.headline, body: example.body } : null });
     setBusy(false);
     if (!out.ok) return setError(out.message[locale]);
+    setGeneratedFor(settings);
     setResult(out.value);
     setCopy({ hooks: out.value.hooks, primaryText: out.value.primaryText, headline: out.value.headline, description: out.value.description, script: out.value.script, onScreen: out.value.onScreen, cta: out.value.cta });
   };
 
   const sendBrief = async () => {
-    if (!copy) return;
-    const out = await ads.brief({ title: (copy.headline[locale] || copy.headline.en || angle).slice(0, 120) || "Ad brief", copy, format, goal, language, sourceAdId: example?.adId ?? null });
-    setBrief(out.ok ? { ok: true } : { ok: false, message: out.message[locale] });
+    if (!result || !copy || saving || !current || blocking.length || format !== "video") return;
+    setSaving(true);
+    const out = await ads.brief({ title: copy.headline[locale] || copy.headline.en || copy.headline.es, source: result.source, copy, format, goal, language, sourceAdId: example?.adId ?? null });
+    setSaving(false);
+    setBrief(out.ok ? { copy, ok: true, id: out.value.id } : { copy, ok: false, message: out.message[locale] });
   };
 
-  const sourceNote = (r: AdCopyResult) =>
-    r.source === "model"
-      ? t("Lo escribió Alti (IA). Léelo y edítalo antes de mandarlo a cualquier parte.", "Written by Alti (AI). Read and edit it before it goes anywhere.")
-      : r.note === "not_configured"
-        ? t("Escrito desde una plantilla ya revisada: el servidor no tiene la clave de Claude (ANTHROPIC_API_KEY).", "Written from a pre-checked template: the server has no Claude key (ANTHROPIC_API_KEY).")
-        : t("Claude no pudo escribir esta vez; esto sale de una plantilla ya revisada.", "Claude could not write this time; this comes from a pre-checked template.");
+  const sourceNote = (r: AdCopyResult) => {
+    if (r.source === "model") return t("Lo escribió Alti (IA). Léelo y edítalo antes de enviarlo.", "Written by Alti (AI). Read and edit it before sending.");
+    if (r.note === "blocked_output") return t("La IA incumplió las reglas del anuncio. Revisa esta plantilla antes de continuar.", "The AI draft failed the ad checks. Review this replacement template before continuing.");
+    if (r.note === "private_input") return t("Usamos una plantilla porque detectamos posibles datos personales. No se enviaron a la IA.", "This template replaces a request that may contain personal details. They were kept out of the AI request.");
+    if (!ads.live) return t("La demo usa plantillas y guarda los borradores solo en este navegador.", "The demo uses templates and saves drafts in this browser only.");
+    if (r.note === "not_configured") return t("Se usó una plantilla porque la IA no está configurada. Revísala antes de continuar.", "AI is not configured. Review this template before continuing.");
+    return t("La IA no devolvió un borrador válido. Revisa esta plantilla.", "AI did not return a usable draft. Review this template.");
+  };
 
   const goalLabel: Record<AdGoal, string> = { whatsapp: t("Chat de WhatsApp", "WhatsApp chat"), website: t("El sitio (chat de registro)", "The website (signup chat)"), form: t("Formulario de Meta", "Meta lead form") };
   const formatLabel: Record<AdFormat, string> = { video: t("Video", "Video"), image: t("Imagen", "Picture"), carousel: t("Carrusel", "Carousel") };
@@ -204,8 +219,8 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
               </h2>
               <p className="mt-1 text-[13.5px] leading-relaxed text-slate-600">
                 {t(
-                  "Dile de qué trata el anuncio. Alti escribe un borrador en inglés y español, revisado con las reglas de lo que se puede decir y la lista para anuncios de crédito. Una persona lo edita; nada se publica desde aquí.",
-                  "Tell Alti what the ad is about. He drafts it in English and Spanish, checked against the claim rules and the credit ad checklist. A person edits it; nothing is published from here.",
+                  "Promociona Credalti Complete. El cliente identifica errores y el equipo prepara y envía las cartas. Usa ideas generales sin datos de clientes.",
+                  "Promote Credalti Complete. Clients identify errors and the team prepares and mails their letters. Use general ideas and leave out client information.",
                 )}
               </p>
             </div>
@@ -274,13 +289,18 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
           </form>
         </section>
 
-        {result && copy && (
+        {result && !current && !busy && (
+          <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-blue-900" role="status">
+            {t("Cambiaste las opciones. Genera otro borrador o restaura las opciones anteriores.", "The settings changed. Generate a new draft or restore the previous settings.")}
+          </p>
+        )}
+        {result && current && copy && (
           <section className="card mt-5 px-5 py-4" aria-labelledby="draft-title" data-testid="copy-draft">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="draft-title" className="font-display text-[15px] font-semibold uppercase tracking-[0.06em] text-blue-900">
-                {t("Borrador de Alti", "Alti's draft")}
+                {result.source === "model" ? t("Borrador de Alti", "Alti's draft") : t("Borrador de plantilla", "Template draft")}
               </h2>
-              <Chip tone="bg-blue-50 text-blue-700">{aiByline(locale)}</Chip>
+              <Chip tone="bg-blue-50 text-blue-700">{result.source === "model" ? aiByline(locale) : t("Plantilla", "Template")}</Chip>
             </div>
             <p className="mt-1 text-[13px] leading-snug text-slate-600">{sourceNote(result)}</p>
             <div className="mt-4 space-y-4">
@@ -292,16 +312,10 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
               <Pair label={t("Descripción", "Description")} value={copy.description} langs={langs} rows={1} onChange={(v) => setCopy({ ...copy, description: v })} />
               {format === "video" && <Pair label={t("Guion (hablado)", "Script (spoken)")} value={copy.script} langs={langs} rows={5} onChange={(v) => setCopy({ ...copy, script: v })} />}
               <Pair label={t("Texto en pantalla", "On-screen text")} value={copy.onScreen} langs={langs} rows={1} onChange={(v) => setCopy({ ...copy, onScreen: v })} />
-              <label className="block max-w-xs">
-                <span className={LABEL}>{t("Botón", "Button")}</span>
-                <select className={`${FIELD} mt-1 h-11`} value={copy.cta} onChange={(e) => setCopy({ ...copy, cta: e.target.value as AdCopyOutput["cta"] })}>
-                  {AD_CTAS.map((c) => (
-                    <option key={c} value={c}>
-                      {(text.cta as Record<string, string>)[c]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <p className="text-sm text-slate-600">
+                <span className={LABEL}>{t("Destino", "Destination")}</span>{" "}
+                {goalLabel[goal]} · {(text.cta as Record<string, string>)[copy.cta]}
+              </p>
             </div>
 
             <div className="mt-5" aria-live="polite">
@@ -315,22 +329,28 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
               )}
             </div>
 
+            <p className="mt-4 rounded-xl bg-blue-50 p-3 text-[13px] leading-relaxed text-blue-900">
+              {t(
+                "Contenido agrupa el título, texto y descripción para revisión. También incluye el primer gancho, guion, texto en pantalla y botón. Video Studio recibe el primer gancho y el guion. Un administrador debe aprobar el material final. Ninguna opción publica ni activa anuncios.",
+                "Content combines the headline, primary text and description for review. It also gets the first hook, script, on-screen text and button. Video Studio opens the first hook, script, caption and button. An administrator must approve the final material. Both actions keep the ad unpublished.",
+              )}
+            </p>
             <div className="mt-5 flex flex-wrap items-start gap-2 border-t border-slate-100 pt-4">
-              <SendToContent copy={copy} language={language} format={format} title={angle} disabled={blocking.length > 0} />
-              {brief?.ok ? (
-                <Link href="/equipo/video" className={`${PRIMARY_BUTTON_COMPACT} gap-1.5 px-4`} data-testid="open-video">
+              <SendToContent copy={copy} language={language} format={format} source={result.source} destination={goalLabel[goal]} disabled={busy || blocking.length > 0} />
+              {brief?.copy === copy && brief.ok ? (
+                <Link href={`/equipo/video?brief=${encodeURIComponent(brief.id)}`} className={`${PRIMARY_BUTTON_COMPACT} gap-1.5 px-4`} data-testid="open-video">
                   <Icon name="check" size={16} />
                   {t("Brief enviado: abrir Video Studio", "Brief sent: open Video Studio")}
                 </Link>
               ) : (
-                <button type="button" onClick={sendBrief} disabled={blocking.length > 0 || format !== "video"} className={`${PRIMARY_BUTTON_COMPACT} gap-1.5 px-4`} data-testid="send-video">
+                <button type="button" onClick={sendBrief} disabled={saving || busy || blocking.length > 0 || format !== "video"} className={`${PRIMARY_BUTTON_COMPACT} gap-1.5 px-4`} data-testid="send-video">
                   <Icon name="play" size={16} />
                   {t("Mandar a Video Studio", "Send to Video Studio")}
                 </button>
               )}
             </div>
             {format !== "video" && <p className="mt-2 text-[12.5px] text-slate-500">{t("Video Studio recibe briefs de video; una imagen o carrusel va a Contenido.", "Video Studio takes video briefs; a picture or carousel goes to Content.")}</p>}
-            {brief && !brief.ok && <p className="mt-2 text-[13px] text-red-700" role="alert">{brief.message}</p>}
+            {brief?.copy === copy && !brief.ok && <p className="mt-2 text-[13px] text-red-700" role="alert">{brief.message}</p>}
           </section>
         )}
       </div>
@@ -346,7 +366,7 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
           <ul className="mt-3 space-y-2">
             {checklist.map((item) => {
               const label = text.check[item.key];
-              const state = !copy && item.mode === "auto" ? null : item.ok;
+              const state = (!copy || !current) && item.mode === "auto" ? null : item.ok;
               return (
                 <li key={item.key} className="flex items-start gap-2.5" data-testid={`check-${item.key}`} data-ok={state === null ? "unknown" : state ? "yes" : "no"}>
                   <span
@@ -367,6 +387,21 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
           </ul>
         </section>
 
+        <section className="card px-5 py-4" aria-labelledby="manual-meta">
+          <h2 id="manual-meta" className="font-display text-sm font-semibold text-blue-900">{t("Antes del lanzamiento manual", "Before manual launch")}</h2>
+          <ol className="mt-2 list-decimal space-y-2 pl-4 text-[13px] leading-relaxed text-slate-700">
+            <li>{t("Confirma la aprobación en Contenido y compara el anuncio final con la versión aprobada.", "Confirm approval in Content and compare the final ad with the approved version.")}</li>
+            <li>{t("Revisa la categoría especial de servicios financieros, imágenes, presupuesto y fechas en Meta.", "Check the financial services special category, visuals, budget and dates in Meta.")}</li>
+            <li>{goal === "website"
+              ? t("Prueba el registro con los parámetros del anuncio.", "Test signup with the ad tracking parameters.")
+              : goal === "whatsapp"
+                ? t("Comprueba que el chat de WhatsApp llega con la referencia del anuncio.", "Confirm WhatsApp delivers the chat with the ad referral.")
+                : t("Prueba la integración del formulario con el identificador del anuncio.", "Test the form integration with the ad ID.")}
+            </li>
+            <li>{t("Comprueba que el prospecto de prueba aparece una sola vez en Prospectos con la fuente correcta.", "Verify the test lead appears once in Leads with the correct source.")}</li>
+          </ol>
+          {goal === "website" && <code className="mt-2 block break-all rounded-lg bg-slate-50 p-2 text-xs text-slate-700">{"utm_source={{site_source_name}}&utm_medium=paid_social&ad_id={{ad.id}}&adset_id={{adset.id}}&campaign_id={{campaign.id}}"}</code>}
+        </section>
         {briefs.length > 0 && (
           <section className="card px-5 py-4" aria-labelledby="briefs-title" data-testid="ads-briefs">
             <h2 id="briefs-title" className="font-display text-[15px] font-semibold uppercase tracking-[0.06em] text-blue-900">
@@ -375,7 +410,9 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
             <ul className="mt-2 divide-y divide-slate-100">
               {briefs.slice(0, 8).map((b) => (
                 <li key={b.id} className="py-2">
-                  <p className="text-[13.5px] font-medium leading-snug text-slate-900 [overflow-wrap:anywhere]">{b.title}</p>
+                  {b.copy ? (
+                    <Link className="text-[13.5px] font-medium text-blue-700 underline [overflow-wrap:anywhere]" href={`/equipo/video?brief=${encodeURIComponent(b.id)}`}>{b.title}</Link>
+                  ) : <p className="text-[13.5px] font-medium text-slate-900">{b.title}</p>}
                   <p className="text-[12px] text-slate-500">
                     {shortDay(b.createdAt, locale)} · {b.by}
                   </p>

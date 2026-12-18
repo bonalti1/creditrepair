@@ -89,11 +89,11 @@ export function activeMembers(members: TeamMember[]): TeamMember[] {
 
 /** Who a client can be given to: active administrators and specialists. */
 export function assignableMembers(members: TeamMember[]): TeamMember[] {
-  return members.filter((m) => m.active && (m.role === "admin" || m.role === "specialist"));
+  return members.filter((m) => m.active && !m.pending && (m.role === "admin" || m.role === "specialist"));
 }
 
 function activeAdmins(members: TeamMember[]): TeamMember[] {
-  return members.filter((m) => m.active && m.role === "admin");
+  return members.filter((m) => m.active && !m.pending && m.role === "admin");
 }
 
 // ── Contact details ─────────────────────────────────────────────────────
@@ -272,7 +272,7 @@ export function teamEventText(event: TeamEvent, members: TeamMember[], locale: S
  */
 export function roundRobinNext(members: TeamMember[], last: string | null, role: StaffRole = "specialist"): string | null {
   const specialists = members
-    .filter((m) => m.active && m.role === role)
+    .filter((m) => m.active && !m.pending && m.role === role)
     .sort((a, b) => a.invitedAt.localeCompare(b.invitedAt) || a.handle.localeCompare(b.handle));
   if (specialists.length === 0) return null;
   const index = specialists.findIndex((m) => m.handle === last);
@@ -284,6 +284,7 @@ export function assignmentProblem(members: TeamMember[], to: string | null): str
   if (to === null) return null;
   const member = findMember(members, to);
   if (!member) return "Esa persona no está en el equipo.";
+  if (member.pending) return `${member.name} todavía no ha aceptado la invitación.`;
   if (!member.active) return `${member.name} está desactivada.`;
   if (member.role === "sales") return "Ventas no trabaja los casos. Asigna a un especialista o a un administrador.";
   return null;

@@ -145,7 +145,7 @@ export function channelOf(
   campaign: Campaign,
   ctx: { webinars: readonly Webinar[]; registrantByPhone: ReadonlyMap<string, Registration>; inWindow: boolean },
 ): Channel | null {
-  if (!ctx.inWindow) return null;
+  if (!ctx.inWindow || (lead.webinarId && !campaign.webinarIds.includes(lead.webinarId))) return null;
   const meta = new Set(campaign.metaCampaignIds);
   const reg = lead.phone ? ctx.registrantByPhone.get(lead.phone) : undefined;
   const regAd = reg?.attribution && typeof reg.attribution === "object" ? ((reg.attribution as { ad?: { campaignId?: unknown } }).ad?.campaignId ?? null) : null;

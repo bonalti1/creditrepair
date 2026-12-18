@@ -5,7 +5,7 @@ import { useTx } from "@/lib/staff/i18n/StaffLocale";
 import { EmptyState, SectionTitle } from "@/components/staff/ui";
 import { AdThumb, money, useNum, useResultLabel, VerdictChip } from "./bits";
 
-// The winners first (ALTO's): Winner and Looking good, best first, each with
+// The winners first (ALTO's): Verified paying clients, best first, each with
 // its picture, Meta's cost per result and Credalti's cost per lead and signed
 // clients. Tap one for everything about it.
 
@@ -21,7 +21,7 @@ export default function Winners({ rows, onOpen }: { rows: AdRow[]; onOpen: (row:
       {rows.length === 0 ? (
         <div className="card">
           <EmptyState pose="thinking" title={t("Todavía no hay ganadores en estas fechas", "No winners in these dates yet")}>
-            {t("Un anuncio necesita terminar su prueba (días y resultados) antes de ser ganador. Prueba con más días.", "An ad has to finish its test (days and results) before it can be a winner. Try more days.")}
+            {t("Se necesitan al menos dos clientes que pagaron y cobros netos que cubran la publicidad. Revisa también los periodos de 30 y 90 días.", "Winners need at least two payers and net collections that cover ad spend. Check the 30- and 90-day views for older leads.")}
           </EmptyState>
         </div>
       ) : (
@@ -50,8 +50,8 @@ export default function Winners({ rows, onOpen }: { rows: AdRow[]; onOpen: (row:
                       <span className="block text-[11px] uppercase tracking-wide text-slate-500">Meta</span>
                     </span>
                     <span>
-                      <span className="block font-display text-[17px] font-semibold text-blue-900 tabular-nums">{money(row.metrics.costPerLeadCents)}</span>
-                      {t("por prospecto", "per lead")} · {t(`${row.metrics.leads} prospectos, ${row.metrics.signed} firmados`, `${row.metrics.leads} leads, ${row.metrics.signed} signed`)}
+                      <span className="block font-display text-[17px] font-semibold text-blue-900 tabular-nums">{money(row.metrics.costPerPayerCents)}</span>
+                      {t("por cliente que paga", "per payer")} · {t(`${row.metrics.payers} con pago de ${row.metrics.signed} firmados`, `${row.metrics.payers} paid of ${row.metrics.signed} signed`)}
                       <span className="block text-[11px] uppercase tracking-wide text-slate-500">Credalti</span>
                     </span>
                   </span>

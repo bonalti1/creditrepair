@@ -1,10 +1,11 @@
+import { todayList, todayMinutes, type TodayInput } from "../control/today";
 import { BRAND } from "../brand";
 import { isQuietHour, localDay } from "../autopilot/clock";
 import { chooseChannel, templateApproved } from "../autopilot/channels";
-import { sentBetween, workQueue, workSummary, type QueueContext, type QueueItem } from "../autopilot/queue";
+import { sentBetween, workQueue, type QueueContext, type QueueItem } from "../autopilot/queue";
 import type { ChannelAvailability, AutopilotSettings } from "../autopilot/types";
 import { count } from "./format";
-import { visibleClients, type Viewer } from "./permissions";
+import { can, visibleClients, type Viewer } from "./permissions";
 import { EXCEPTION_LABELS } from "./stage";
 import { type StaffLocale, staffLocaleFallback } from "./i18n/locale";
 import type { DigestChannel, StaffPreferences } from "./preferences";
@@ -13,7 +14,7 @@ import type { StaffClient } from "./types";
 // The morning summary: one message a day to a member of the team who asked
 // for it, at the time they chose (8:30 a.m. Texas by default), by WhatsApp
 // or email. It says how much work is waiting for them today, the first three
-// things, what the system did overnight, and links to "Siguiente".
+// things, what the system did overnight, and links to Control Today.
 //
 // Pure: the cron route (digestServer.ts) decides who gets it and sends it;
 // the profile page shows the same words as a preview.
@@ -57,7 +58,7 @@ function roundsMailedBySystem(clients: readonly StaffClient[], from: Date, to: D
   return clients.reduce(
     (n, client) =>
       n +
-      client.rounds.filter((r) => r.mailedAt && r.sentBy === "sistema" && new Date(r.mailedAt) >= from && new Date(r.mailedAt) <= to).length,
+      client.rounds.filter((r) => r.mailedAt && !(client.awaitingMailConfirmation && client.mailPendingRound === r.number) && r.sentBy === "sistema" && new Date(r.mailedAt) >= from && new Date(r.mailedAt) <= to).length,
     0,
   );
 }
@@ -83,24 +84,46 @@ function overnightPhrase(overnight: { messages: number; rounds: number }, locale
  * The summary for one member, from the clients their role lets them see
  * (the same scopes the database applies: permissions.ts canSeeClient).
  */
-export function morningSummary(viewer: Viewer, clients: readonly StaffClient[], now: Date, context: QueueContext, base = "", locale: StaffLocale = staffLocaleFallback()): MorningSummary {
+export function morningSummary(viewer: Viewer, clients: readonly StaffClient[], now: Date, context: QueueContext, base = "", locale: StaffLocale = staffLocaleFallback(), extra: Partial<Pick<TodayInput, "leads" | "escalations" | "partnerNotes" | "webinars" | "content" | "video">> = {}): MorningSummary {
   const mine = visibleClients(viewer, [...clients]);
   const queue: QueueItem[] = workQueue(mine, now, { ...context, locale }, viewer.role);
-  const work = workSummary(queue);
+  const deals = can(viewer.role, "leads.work");
+  const visible = new Set(mine.map(c => c.id));
+  const items = todayList({
+    queue, now, locale, clients: can(viewer.role, "case.view") ? mine : [], canAssign: can(viewer.role, "clients.assign"),
+    leads: deals ? extra.leads?.filter(l => viewer.role === "admin" || !l.salesperson || l.salesperson === viewer.handle) ?? null : null,
+    escalations: viewer.role === "admin" ? extra.escalations : undefined,
+    partnerNotes: extra.partnerNotes?.filter(n => visible.has(n.clientId)), webinars: deals ? extra.webinars : null,
+    content: can(viewer.role, "content.view") ? extra.content : null, video: can(viewer.role, "content.view") ? extra.video : null,
+  });
+  const work = { count: items.length, minutes: todayMinutes(items), overdue: items.filter(i => i.overdue).length };
   const since = new Date(now.getTime() - OVERNIGHT_HOURS * 60 * 60 * 1000);
   const overnight = {
     messages: sentBetween(mine, since, now).length,
     rounds: roundsMailedBySystem(mine, since, now),
   };
-  const top = queue.slice(0, 3).map((item) => ({ client: shortClientName(item.client), label: EXCEPTION_LABELS[locale][item.exception.kind], minutes: item.minutes }));
+  // Staff notes, phone numbers and free text never belong in an outbound digest.
+  const en = locale === "en";
+  const top = items.slice(0, 3).map(item => {
+    const q = item.queueItem;
+    const category = item.kind === "escalation" ? (en ? "Escalation" : "Escalamiento")
+      : item.kind === "webinar" ? "Webinar"
+      : item.leadId ? (en ? "Sales" : "Ventas")
+      : item.kind === "partner_note" ? (en ? "Partners" : "Socios")
+      : item.kind === "fulfillment" ? (en ? "Client work" : "Casos")
+      : (en ? "Content" : "Contenido");
+    return { client: q ? shortClientName(q.client) : category,
+      label: q ? EXCEPTION_LABELS[locale][q.exception.kind] : item.overdue ? (en ? "Past due" : "Vencido") : (en ? "Review in Control" : "Revisar en Control"),
+      minutes: item.minutes ?? 0 };
+  });
   const name = viewer.name.split(" ")[0] ?? viewer.name;
-  const focusUrl = `${base.replace(/\/$/, "")}/equipo?siguiente=1`;
+  const focusUrl = `${base.replace(/\/$/, "")}/equipo/control?vista=hoy`;
   const lines =
     locale === "en"
       ? [
           `Good morning, ${name}. Today: ${count(work.count, "thing", "things")} · ~${work.minutes} minutes.`,
           ...(work.overdue > 0 ? [`${count(work.overdue, "is past due", "are past due")}.`] : []),
-          ...(top.length > 0 ? ["", "First up:", ...top.map((t, i) => `${i + 1}. ${t.client} · ${t.label} (~${t.minutes} min)`)] : ["", "Nothing needs a person right now."]),
+          ...(top.length > 0 ? ["", "First up:", ...top.map((t, i) => `${i + 1}. ${t.client} · ${t.label} (~${t.minutes} min)`)] : ["", "No open items in this summary. Check Control for other work."]),
           "",
           `In the last ${OVERNIGHT_HOURS} hours the system ${overnightPhrase(overnight, "en")}.`,
           "",
@@ -111,7 +134,7 @@ export function morningSummary(viewer: Viewer, clients: readonly StaffClient[], 
       : [
           `Buenos días, ${name}. Hoy: ${count(work.count, "cosa", "cosas")} · ~${work.minutes} minutos.`,
           ...(work.overdue > 0 ? [`${count(work.overdue, "ya pasó su plazo", "ya pasaron su plazo")}.`] : []),
-          ...(top.length > 0 ? ["", "Lo primero:", ...top.map((t, i) => `${i + 1}. ${t.client} · ${t.label} (~${t.minutes} min)`)] : ["", "Nada necesita una persona por ahora."]),
+          ...(top.length > 0 ? ["", "Lo primero:", ...top.map((t, i) => `${i + 1}. ${t.client} · ${t.label} (~${t.minutes} min)`)] : ["", "Sin pendientes en este resumen. Revisa otras tareas en Control."]),
           "",
           `En las últimas ${OVERNIGHT_HOURS} horas el sistema ${overnightPhrase(overnight, "es")}.`,
           "",
@@ -133,7 +156,7 @@ export function morningSummary(viewer: Viewer, clients: readonly StaffClient[], 
       name,
       String(work.count),
       String(work.minutes),
-      top.length > 0 ? top.map((t) => `${t.client} (${t.label.toLowerCase()})`).join("; ") : locale === "en" ? "nothing needs a person" : "nada necesita una persona",
+      top.length > 0 ? top.map((t) => `${t.client} (${t.label.toLowerCase()})`).join("; ") : locale === "en" ? "check Control for other work" : "revisa otras tareas en Control",
       overnightPhrase(overnight, locale),
       focusUrl,
     ],

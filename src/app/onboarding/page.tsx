@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ALL_STATES, NOT_OPEN_COPY, stateLaw } from "@/lib/compliance/states";
+import { submitWaitlist, WAITLIST_COPY, type WaitlistError } from "@/lib/signup/waitlist";
 import { useOpenStates } from "@/lib/compliance/useOpenStates";
 import Icon from "@/components/Icon";
 import LocaleToggle from "@/components/LocaleToggle";
@@ -129,6 +130,7 @@ function Onboarding() {
   // The states opened in /equipo/estados (Texas alone until the server answers).
   const openStates = useOpenStates();
   const [email, setEmail] = useState("");
+  const [waitlistError, setWaitlistError] = useState<WaitlistError | null>(null);
   const [busy, setBusy] = useState(false);
 
   const whatsappNumber = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER;
@@ -182,13 +184,9 @@ function Onboarding() {
       }
     }
     markMilestone("invite_opened");
-    // The option the link carries (Credalti Complete or DIY): chosen on this device, sent to the account once
-    // signed in (OnboardingSync), and shown marked in the comparison so the person can still choose the other.
-    if (preset && !readStoredAgreement()?.signedAt) {
-      writeStoredOption({ chosen: preset, signed: null });
-      save(OPTION_PENDING_KEY, preset);
-      setPresetOption(preset);
-    }
+    // An invitation is a hint, never consent to switch an existing agreement.
+    // Store a pending selection only after a person uses chooseOption.
+    if (diy && preset && !signed) setPresetOption(preset);
     if (parsed) {
       // A full name on the link fills in the signature field later; the client checks it there.
       if (parsed.name && isFullName(parsed.name)) save("bonalti.inviteName", parsed.name);
@@ -287,14 +285,13 @@ function Onboarding() {
 
   const joinWaitlist = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
-    await fetch("/api/waitlist", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, state, locale }),
-    }).catch(() => undefined);
+    setWaitlistError(null);
+    const problem = await submitWaitlist({ email, state, locale });
     setBusy(false);
-    setStep("waitlist-done");
+    if (problem) setWaitlistError(problem);
+    else setStep("waitlist-done");
   };
 
   const finish = (assisted: boolean) => {
@@ -478,7 +475,8 @@ function Onboarding() {
           <p className="mt-3 text-[17px] text-slate-500">{c.stateSub}</p>
           <select
             value={state}
-            onChange={(e) => setState(e.target.value)}
+            disabled={busy}
+            onChange={(e) => { setState(e.target.value); setWaitlistError(null); }}
             aria-label={c.stateLabel}
             className="mt-8 h-14 w-full rounded-2xl bg-white px-4 text-[17px] text-slate-900 shadow-[0_0_0_1px_rgba(0,0,0,0.08)] outline-none focus:ring-2 focus:ring-blue-300"
           >
@@ -515,13 +513,15 @@ function Onboarding() {
                 type="email"
                 required
                 value={email}
+                disabled={busy}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder={c.emailPlaceholder}
                 aria-label={c.emailLabel}
                 className="mt-4 h-12 w-full rounded-2xl bg-slate-100 px-4 text-[16px] outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-blue-300"
               />
+              {waitlistError && <p role="alert" className="mt-2 text-sm text-red-700">{WAITLIST_COPY[locale][waitlistError]}</p>}
               <button type="submit" disabled={busy} className={`${primaryButton} mt-3`}>
-                {c.notifyMe}
+                {busy ? WAITLIST_COPY[locale].pending : c.notifyMe}
               </button>
             </form>
             )

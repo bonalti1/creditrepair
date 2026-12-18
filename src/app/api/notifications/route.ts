@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { currentOptOut } from "@/lib/autopilot/optout";
+import { contactOptOut } from "@/lib/autopilot/consent";
 import { notificationSettingsFromRow } from "@/lib/fulfillment/rows";
 import { DEFAULT_NOTIFICATION_SETTINGS, settingsProblem } from "@/lib/fulfillment/notifications";
 import { reportError } from "@/lib/observability/errors";
@@ -38,16 +38,16 @@ export async function GET(req: Request) {
   const limited = rateLimit(req, "notifications-read", { limit: 60, windowMs: 60_000 });
   if (limited) return limited;
   const reader = await getServerSupabase();
-  if (!reader) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
+  const db = getAdminClient();
+  if (!reader || !db) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   try {
-    const [settings, optOuts] = await Promise.all([
+    const [settings, opted] = await Promise.all([
       reader.from("notification_settings").select("*").eq("user_id", user.id).maybeSingle(),
-      reader.from("message_opt_outs").select("kind, channel, keyword, at").eq("user_id", user.id),
+      contactOptOut(db, { userId: user.id }),
     ]);
-    const records = ((optOuts.data as Row[] | null) ?? []).map((r) => ({ kind: r.kind === "opt_in" ? ("opt_in" as const) : ("opt_out" as const), at: String(r.at), keyword: String(r.keyword ?? "") }));
-    const opted = currentOptOut(records);
+    if (settings.error) throw new Error("Could not load notification settings");
     return NextResponse.json({
       settings: notificationSettingsFromRow(settings.data as Row | null) ?? DEFAULT_NOTIFICATION_SETTINGS,
       optedOutAt: opted?.at ?? null,

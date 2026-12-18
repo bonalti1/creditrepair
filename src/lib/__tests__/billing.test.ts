@@ -514,6 +514,8 @@ describe("billing: failed payments", () => {
       expect(retryEligibility(due, ctx({ agreement: { ...SIGNED, serviceEndRequestedAt: ago(1) } }), NOW)).toMatchObject({ code: "service_end_requested", needsPerson: true });
       // The round was un-marked as sent (it had been marked by mistake): it is not collected for.
       expect(retryEligibility(due, ctx({ rounds: [round(1, null)] }), NOW)).toMatchObject({ code: "work_not_on_record", needsPerson: true });
+      expect(retryEligibility(due, ctx({ rounds: [{ ...round(1, 5), letters: [{ recipient: "Equifax", returned: true }] }] }), NOW)).toMatchObject({ code: "work_not_on_record" });
+      expect(retryEligibility({ ...due, unit: "mailing", mailRequestId: "missing" }, ctx({ rounds: [round(1, 5)] }), NOW)).toMatchObject({ code: "work_not_on_record" });
       expect(retryEligibility(due, ctx({ rounds: [] }), NOW)).toMatchObject({ code: "work_not_on_record" });
     });
 
@@ -1545,10 +1547,17 @@ describe("billing: what the endpoints accept", () => {
       { target_type: "furnisher", target_key: "Midland", target_name: "Midland Credit Management", status: "failed" },
       { target_type: "bureau", target_key: "experian", target_name: "Experian", status: "draft" },
     ]);
-    expect(r).toEqual({ number: 1, mailed: true, mailedAt: "2026-11-04T16:00:00.000Z", letters: [{ recipient: "Equifax", returned: false }, { recipient: "Midland Credit Management", returned: true }] });
+    expect(r).toEqual({ number: 1, mailed: false, mailedAt: null, letters: [{ recipient: "Equifax", returned: false }, { recipient: "Midland Credit Management", returned: true }] });
     expect(billableRoundFromRows({ round_number: 1, status: "mailed", mailed_at: null }, []).mailed).toBe(false);
     expect(billableRoundFromRows({ round_number: 1, status: "draft", mailed_at: "2026-11-04T16:00:00Z" }, []).mailed).toBe(false);
-    expect(billableRoundFromRows({ round_number: 1, status: "complete", mailed_at: "2026-11-04T16:00:00Z" }, []).mailed).toBe(true);
+    expect(billableRoundFromRows({ round_number: 1, status: "complete", mailed_at: "2026-11-04T16:00:00Z" }, []).mailed).toBe(false);
+    const round = { round_number: 1, status: "complete", mailed_at: "2026-11-04T16:00:00Z", mail_via: "print" };
+    const printed = { status: "mailed", mailed_at: round.mailed_at, mail_provider: "print" };
+    expect(billableRoundFromRows(round, [printed]).mailed).toBe(false);
+    expect(billableRoundFromRows({ ...round, sent_by: "staff" }, [printed]).mailed).toBe(true);
+    for (const mail_provider of ["simulated", "lob"]) {
+      expect(billableRoundFromRows({ ...round, mail_via: "mail" }, [{ ...printed, mail_provider, lob_id: "ltr_legacy" }]).mailed).toBe(false);
+    }
   });
 });
 

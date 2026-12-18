@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getMonitoringAdapter } from "@/lib/monitoring";
-import { importReportForUser } from "@/lib/domain/importReport";
+import { fetchClientReport } from "@/lib/monitoring/refresh";
+import { importReportForUser, ReportImportError } from "@/lib/domain/importReport";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { resolveActingUser } from "@/lib/supabase/server";
 
@@ -23,26 +24,18 @@ export async function POST(req: Request) {
 
   const adapter = getMonitoringAdapter();
 
-  const { data: sub } = await db
-    .from("monitoring_subscriptions")
-    .select("id, external_id")
-    .eq("user_id", acting.userId)
-    .maybeSingle();
-
-  const externalId = sub?.external_id ?? acting.userId;
-  const status = await adapter.getSubscriptionStatus(externalId);
-  if (sub && status !== "unknown") {
-    await db
-      .from("monitoring_subscriptions")
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq("id", sub.id);
+  if (!adapter) {
+    return NextResponse.json({ error: "manual_review_required", action: "staff_upload" }, { status: 503 });
   }
-
   try {
-    const raw = await adapter.fetchReport(externalId);
-    const result = await importReportForUser(db, acting.userId, raw);
+    const { raw, expected, status } = await fetchClientReport(db, acting.userId, adapter);
+    const result = await importReportForUser(db, acting.userId, raw, expected);
     return NextResponse.json({ provider: adapter.key, subscriptionStatus: status, ...result });
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 502 });
+  } catch (error) {
+    const blocked = error instanceof ReportImportError;
+    return NextResponse.json(
+      { error: blocked ? error.message : "report_refresh_failed", action: "staff_review" },
+      { status: blocked ? 409 : 502 },
+    );
   }
 }

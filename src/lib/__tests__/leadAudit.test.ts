@@ -142,7 +142,7 @@ describe("the Lead Audit's words", () => {
 
   it("the timeline's lines and the masked email", () => {
     expect(auditEventLine({ kind: "generated", locale: "es", by: "Carmen" }, "en")).toBe("Audit generated · Spanish · Carmen");
-    expect(auditEventLine({ kind: "whatsapp_copied", locale: "en", by: "Carmen" }, "en")).toBe("Audit sent (WhatsApp copied) · English · Carmen");
+    expect(auditEventLine({ kind: "whatsapp_copied", locale: "en", by: "Carmen" }, "en")).toBe("WhatsApp link prepared · English · Carmen");
     expect(auditEventLine({ kind: "sent_email", locale: "en", by: null }, "es")).toBe("Auditoría enviada (correo) · inglés");
     expect(maskEmail("rosa@example.com")).toBe("r•••@example.com");
     expect(maskEmail("")).toBeNull();
@@ -197,7 +197,10 @@ describe("providers: IdentityIQ and the SmartCredit stub", () => {
 
   it("every provider setting is in .env.example", () => {
     const example = readFileSync(".env.example", "utf8");
-    for (const name of [...PROVIDER_ENV.identityiq, ...PROVIDER_ENV.smartcredit]) expect(example).toMatch(new RegExp(`^${name}=$`, "m"));
+    for (const name of [...PROVIDER_ENV.identityiq, ...PROVIDER_ENV.smartcredit]) {
+      const expected = name === "MONITORING_PROVIDER" ? "manual" : "";
+      expect(example).toMatch(new RegExp(`^${name}=${expected}$`, "m"));
+    }
   });
 });
 
@@ -233,7 +236,7 @@ describe("the demo provider import and its diff", () => {
   it("the audit's timeline shows in the client's activity", () => {
     const entries = clientActivity(fidel, [], "en").filter((e) => e.type === "audit");
     expect(entries).toHaveLength(2);
-    expect(entries[0]!.text).toMatch(/copied the WhatsApp message with Fidel Carranza's audit \(in Spanish\)$/);
+    expect(entries[0]!.text).toMatch(/prepared a WhatsApp link for Fidel Carranza's audit \(in Spanish\)$/);
     expect(entries[1]!.text).toMatch(/generated Fidel Carranza's audit \(in Spanish\)$/);
   });
 });

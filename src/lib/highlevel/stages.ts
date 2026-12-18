@@ -47,7 +47,7 @@ export interface StagePayload {
   /** ISO timestamp of when the stage was reached (or, where the records keep no date, first noticed). */
   occurredAt: string;
   source: "credalti";
-  /** One line, for a Slack or n8n webhook used as the fallback destination (SALES_WEBHOOK_URL). */
+  /** One line for the dedicated stage workflow. */
   text: string;
 }
 
@@ -147,10 +147,17 @@ export function nextAttemptAt(attempts: number, now: Date): Date {
   return new Date(now.getTime() + minutes * 60_000);
 }
 
-/** Where events go: HIGHLEVEL_INBOUND_WEBHOOK_URL, else SALES_WEBHOOK_URL, else nowhere. */
+/** Only the dedicated HighLevel workflow may receive phone-level events. */
 export function stageWebhookUrl(env: Record<string, string | undefined> = process.env): string | null {
-  const url = env.HIGHLEVEL_INBOUND_WEBHOOK_URL || env.SALES_WEBHOOK_URL || "";
-  return /^https:\/\//.test(url) ? url : null;
+  const value = env.HIGHLEVEL_INBOUND_WEBHOOK_URL?.trim();
+  if (!value || !/^https:\/\//i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (!url.hostname || url.username || url.password || url.hash || url.pathname === "/") return null;
+    return value;
+  } catch {
+    return null;
+  }
 }
 
 export type Sender = (url: string, payload: StagePayload) => Promise<{ ok: boolean; error?: string }>;
@@ -160,6 +167,7 @@ export const postStage: Sender = async (url, payload) => {
   try {
     const res = await fetch(url, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(5000),

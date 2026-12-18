@@ -13,7 +13,6 @@ import { addressBookHref, type LetterMailPlan, type RoundMailPlan } from "@/lib/
 import { useMail } from "@/lib/mail/useMail";
 import { count, longDay } from "@/lib/staff/format";
 import { parseRoundRefs, roundRefsHref, ROUND_REFS_PARAM } from "@/lib/staff/printBatch";
-import { RESPONSE_WINDOW_DAYS } from "@/lib/staff/stage";
 import { fullName } from "@/lib/staff/types";
 import { useStaff } from "@/lib/staff/useStaff";
 import Icon from "@/components/Icon";
@@ -33,8 +32,7 @@ import type { StaffLocale } from "@/lib/staff/i18n/locale";
 // and the estimated cost; and, for the whole batch, the total. A letter with
 // no address to go to holds its round, with the button that fixes it.
 //
-// Without a Lob key (and always in the demo) the send is simulated: the round
-// is recorded as sent and nothing reaches a post office. The screen says so.
+// Only the local demo simulates sending. A live submission awaits provider confirmation.
 
 function letterTitle(templateKey: string, locale: StaffLocale): string {
   return getLetterMeta(templateKey)?.title[locale] ?? templateKey;
@@ -160,7 +158,7 @@ function SendView() {
 
   const setClass = (letterId: string, value: MailClass) => setChoices((current) => ({ ...current, [letterId]: value }));
   const send = async () => {
-    if (batch.ready.length === 0 || sending) return;
+    if (mode === "blocked" || batch.ready.length === 0 || sending || sent) return;
     setSending(true);
     const rounds = batch.ready.map((p) => ({ clientId: p.client.id, roundNumber: p.round.number }));
     const mailClasses = Object.fromEntries(batch.ready.flatMap((p) => p.letters.map((l) => [l.letter.id, l.mailClass])));
@@ -201,11 +199,11 @@ function SendView() {
           <Icon name="check" size={18} className="mt-px shrink-0" />
           <span>
             {t(
-              `${count(sent.rounds, "ronda enviada", "rondas enviadas")} (${count(sent.letters, "carta", "cartas")}, unos ${sent.total}).`,
-              `${count(sent.rounds, "round sent", "rounds sent")} (${count(sent.letters, "letter", "letters")}, about ${sent.total}).`,
+              `${count(sent.rounds, "ronda procesada", "rondas procesadas")} (${count(sent.letters, "carta", "cartas")}, unos ${sent.total}).`,
+              `${count(sent.rounds, "round submitted", "rounds submitted")} (${count(sent.letters, "letter", "letters")}, about ${sent.total}).`,
             )}
             {mode === "simulated" ? t(" Simulado: no salió nada por correo.", " Simulated: nothing went out by mail.") : ""}{" "}
-            {t(`El sistema vuelve a importar cada reporte en ${RESPONSE_WINDOW_DAYS} días.`, `The system pulls each report again in ${RESPONSE_WINDOW_DAYS} days.`)}{" "}
+            {mode === "lob" && t("Espera la confirmación de envío de cada carta antes de contar la ronda como enviada. Revisa el seguimiento antes de volver a enviar.", "Wait for mailing confirmation for every letter before counting a round as mailed. Check tracking before retrying.")}{" "}
             <Link href="/equipo" className="font-semibold underline underline-offset-2">
               {t("Volver al inicio", "Back to home")}
             </Link>
@@ -224,7 +222,7 @@ function SendView() {
         <div className="min-w-0 space-y-4">
           {batch.ready.length === 0 && heldWithPlan.length === 0 && (
             <div className="card" data-testid="send-empty">
-              <EmptyState pose={sent ? "celebrate" : "envelope"} title={sent ? t("Todo lo que se eligió ya salió.", "Everything chosen already went out.") : t("Todavía no hay rondas elegidas para enviar", "No rounds picked to send yet")}>
+              <EmptyState pose={sent ? "celebrate" : "envelope"} title={sent ? t("Terminó el procesamiento de la selección.", "Your selection has been processed.") : t("Todavía no hay rondas elegidas para enviar", "No rounds picked to send yet")}>
                 <p>
                   {t(
                     "Las rondas se eligen en «Listas para enviar», en tu inicio, o desde la página del cliente. Esta pantalla muestra a dónde va cada carta y cuánto cuesta antes de enviarla.",
@@ -295,8 +293,8 @@ function SendView() {
             <div className="mt-4">
               <MailModeNote mode={mode} />
             </div>
-            <button type="button" onClick={send} disabled={batch.ready.length === 0 || sending} className={`${PRIMARY_BUTTON} mt-4 w-full`} data-testid="send-batch">
-              {batch.ready.length === 0
+            <button type="button" onClick={send} disabled={mode === "blocked" || batch.ready.length === 0 || sending || Boolean(sent)} className={`${PRIMARY_BUTTON} mt-4 w-full`} data-testid="send-batch">
+              {mode === "blocked" ? t("Correo no disponible", "Mail unavailable") : batch.ready.length === 0
                 ? t("Nada listo para enviar", "Nothing ready to send")
                 : t(
                     `Enviar ${count(batch.ready.length, "ronda", "rondas")}${mode === "simulated" ? " (simulado)" : ""}`,

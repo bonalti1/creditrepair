@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { ReportItem } from "@/lib/domain/types";
 import { useClientReport, withReport } from "@/lib/ux/reportStore";
@@ -22,14 +22,18 @@ import Icon from "@/components/Icon";
 import ItemFacts from "@/components/ItemFacts";
 import { InfoNote } from "@/components/RoundNotes";
 import { REAPPEARED_BADGE, reappearedExplanation } from "@/lib/ux/reappeared";
-import DataChecks from "@/components/DataChecks";
+import CreditReview from "@/components/CreditReview";
+import { ClientLoading, ReviewStatus, ReviewUnavailable } from "@/components/ReviewStatus";
+import { humanHelpHref } from "@/lib/ux/humanHelp";
+import { reviewQueue } from "@/lib/ux/creditReview";
+import { useServiceOption } from "@/lib/service/useServiceOption";
 
 // Guided review wizard — the anti-Dispute-Beast item experience. Instead of a
 // wall of rows, ONE item at a time: what it is in plain language, what to
 // check, honest choices. "Looks correct" is a first-class answer — we never
 // nudge toward dispute-everything (Armor #2/#3). A list view shows the full
 // picture and lets the user revisit any decision: "review again" reopens that
-// item in the guide straight away, so a cleared decision is never left hanging.
+// item in the guide. Its old decision holds until the new one saves.
 // Once everything is reviewed, the closing card is the journey's one next step,
 // the same one Home shows.
 
@@ -66,22 +70,29 @@ export default function Items() {
   // The sample report in the demo; the client's own with a database (lib/ux/reportStore.ts).
   const view = useClientReport();
   const items = view.items;
-  const { flags, review, clear, roundApproved, roundMailedAt, hydrated } = useFlags();
+  const { flags, review, saving, saveFailed, unavailable, roundApproved, roundMailedAt, roundSchedule, hydrated } = useFlags();
   // The agreement is part of the next step, so every screen reads the same one Home does.
-  const { agreement } = useAgreement();
+  const { agreement, hydrated: agreementReady, unavailable: agreementUnavailable } = useAgreement();
+  const { option, hydrated: optionReady } = useServiceOption();
   const { locale, d } = useLocale();
   const [mode, setMode] = useState<"wizard" | "list">("wizard");
+  useEffect(() => {
+    if (window.location.hash === "#answers") setMode("list");
+  }, []);
   /** The item the customer asked to review again; the guide opens on it. */
   const [focus, setFocus] = useState<string | null>(null);
 
-  const pending = useMemo(() => items.filter((i) => !flags[i.fingerprint]), [items, flags]);
+  const [deferred, setDeferred] = useState<string[]>([]);
+  const pending = useMemo(() => reviewQueue(items, flags, deferred), [items, flags, deferred]);
   // What the report's own data shows (domain/checks.ts), measured against the report's date.
   const checks = useMemo(() => dataChecks(items, view.report.pulledAt), [items, view.report.pulledAt]);
-  const current = pending.find((i) => i.fingerprint === focus) ?? pending[0];
-  const done = pending.length === 0;
-  const progressPct = Math.round(((items.length - pending.length) / items.length) * 100);
+  const current = items.find((i) => i.fingerprint === focus) ?? pending[0];
+  const revisiting = !!current && !!flags[current.fingerprint];
+  const done = pending.length === 0 && !revisiting;
+  const progressPct = items.length ? Math.round(((items.length - pending.length) / items.length) * 100) : 0;
 
-  if (!hydrated || !view.ready) return null;
+  if (!hydrated || !view.ready || (done && (!agreementReady || !optionReady))) return <ClientLoading />;
+  if (unavailable || agreementUnavailable || view.unavailable) return <ReviewUnavailable />;
   if (view.waiting) {
     return (
       <main className="animate-rise space-y-5">
@@ -91,27 +102,28 @@ export default function Items() {
     );
   }
 
-  const step = nextAction(withReport(sessionJourneyState(items, flags, roundApproved, agreement), view, roundMailedAt), locale);
+  const step = nextAction(withReport(sessionJourneyState(items, flags, roundApproved, agreement), view, roundMailedAt, roundSchedule), locale, { mode: option });
 
   const reviewAgain = (fingerprint: string) => {
-    clear(fingerprint);
     setFocus(fingerprint);
     setMode("wizard");
     window.scrollTo({ top: 0 });
   };
 
   return (
-    <main className="animate-rise space-y-5">
-      <div className="px-1">
-        <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-slate-900">{d.items.title}</h1>
-        <button
-          onClick={() => setMode(mode === "wizard" ? "list" : "wizard")}
-          className="pressable mt-1 inline-flex h-11 items-center text-[15px] font-medium text-blue-700"
-        >
-          {mode === "wizard" ? d.items.viewList : d.items.viewWizard}
-        </button>
-
-        <div className="mt-1">
+    <main className="animate-rise space-y-3">
+      <div id="answers" className="scroll-mt-20 px-1">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-[21px] font-semibold leading-tight tracking-tight text-slate-900 sm:text-2xl">{d.items.title}</h1>
+          <button
+            disabled={saving}
+            onClick={() => { setFocus(null); setMode(mode === "wizard" ? "list" : "wizard"); }}
+            className="pressable inline-flex min-h-11 items-center text-right text-sm font-medium text-blue-700"
+          >
+            {mode === "wizard" ? d.items.viewList : d.items.viewWizard}
+          </button>
+        </div>
+        <div className="mt-1" aria-live="polite">
           <div className="flex items-center justify-between text-[13px] tabular-nums text-slate-500">
             <span>{d.items.reviewed(items.length - pending.length, items.length)}</span>
             <span>{progressPct}%</span>
@@ -129,24 +141,31 @@ export default function Items() {
         <WizardCard
           key={current.fingerprint}
           item={current}
-          remaining={pending.length}
+          items={items}
+          saving={saving}
+          saveFailed={saveFailed}
+          revisiting={revisiting}
+          onLater={revisiting ? () => { setFocus(null); setMode("list"); } :
+            pending.length > 1 ? () => {
+              setDeferred((order) => [...order.filter((fp) => fp !== current.fingerprint), current.fingerprint]);
+              setFocus(null);
+            } : undefined}
           otherBureaus={crossBureauNote(current, items, flags, locale)?.text ?? null}
           checks={checksForItem(checks, current.fingerprint)}
           reappearedOn={view.reappeared.find((r) => r.fingerprint === current.fingerprint)?.goneOn ?? null}
           lettersOut={roundApproved}
-          onCorrect={() => {
-            review(current.fingerprint, "correct");
-            setFocus(null);
+          onCorrect={async () => {
+            if (await review(current.fingerprint, "correct")) setFocus(null);
           }}
-          onAttest={(reasonCode, reason, checkIds) => {
-            review(current.fingerprint, "attested", {
+          onAttest={async (reasonCode, reason, checkIds) => {
+            const saved = await review(current.fingerprint, "attested", {
               reason,
               reasonCode,
               attestedAt: new Date().toISOString(),
               // Only the facts the customer ticked "include" for, for the reason they picked.
               ...(checkIds.length > 0 ? { checkIds } : {}),
             });
-            setFocus(null);
+            if (saved) setFocus(null);
           }}
         />
       )}
@@ -180,14 +199,12 @@ export default function Items() {
                       )}
                     </p>
                   </div>
-                  {f && (
-                    <button
-                      onClick={() => reviewAgain(item.fingerprint)}
-                      className="pressable h-11 shrink-0 text-[15px] font-medium text-blue-700"
-                    >
-                      {d.items.reviewAgain}
-                    </button>
-                  )}
+                  <button
+                    onClick={() => reviewAgain(item.fingerprint)}
+                    className="pressable h-11 shrink-0 text-[15px] font-medium text-blue-700"
+                  >
+                    {f ? d.items.reviewAgain : d.nav.review}
+                  </button>
                 </div>
                 {/* Full width, under the title and its button, so the facts are not squeezed into a column. */}
                 <ItemFacts facts={itemFacts(item, locale)} variant="list" className="mt-2" />
@@ -257,7 +274,7 @@ export default function Items() {
 
 function WizardCard({
   item,
-  remaining,
+  items, saving, saveFailed, revisiting, onLater,
   otherBureaus,
   checks,
   reappearedOn,
@@ -268,7 +285,11 @@ function WizardCard({
   item: ReportItem;
   /** The date of the report that no longer listed it, when a round saw it gone and it is back. */
   reappearedOn: string | null;
-  remaining: number;
+  items: ReportItem[];
+  saving: boolean;
+  saveFailed: boolean;
+  revisiting: boolean;
+  onLater?: () => void;
   /** A neutral note when the same account is also on another bureau. */
   otherBureaus: string | null;
   /** What the data shows about this item (domain/checks.ts). Shown; never applied. */
@@ -288,7 +309,12 @@ function WizardCard({
   const explainer = getCategoryExplainers(locale)[item.category];
   const glossary = glossaryFor(item.data as Record<string, unknown>, locale);
   const heading = itemTitle(item, locale);
-  const facts = itemFacts(item, locale);
+  const formRef = useRef<HTMLDivElement>(null);
+  const es = locale === "es";
+  const human = humanHelpHref(locale);
+  useEffect(() => {
+    if (flagging) formRef.current?.scrollIntoView({ block: "start" });
+  }, [flagging]);
 
   // Each item gets its own card (keyed by fingerprint). Start it at its title
   // and facts; otherwise the page stays scrolled down at the last card's buttons.
@@ -298,12 +324,12 @@ function WizardCard({
 
   return (
     <section className="card animate-rise overflow-hidden">
-      <div className="px-5 pb-5 pt-5">
-        <p className="text-[13px] font-semibold uppercase tracking-wide text-slate-500">
-          {d.items.remaining(remaining)}
-        </p>
+      <div className="px-4 pb-2 pt-4 sm:px-5">
+        {revisiting && (
+          <InfoNote className="mb-2">{es ? "Tu respuesta anterior sigue vigente hasta que guardes otra." : "Your previous answer stays in place until you save a new one."}</InfoNote>
+        )}
         {heading.kicker && <p className="mt-2 text-[14px] font-semibold text-slate-500">{heading.kicker}</p>}
-        <h2 className={`break-words text-[22px] font-semibold leading-tight text-slate-900 ${heading.kicker ? "mt-0.5" : "mt-2"}`}>
+        <h2 aria-live="polite" className={`break-words text-[22px] font-semibold leading-tight text-slate-900 ${heading.kicker ? "mt-0.5" : ""}`}>
           {heading.title}
         </h2>
         <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[15px] text-slate-500">
@@ -316,13 +342,6 @@ function WizardCard({
             </span>
           )}
         </p>
-        <ItemFacts facts={facts} heading={d.items.reportSays} className="mt-4" />
-        {otherBureaus && (
-          <InfoNote testId="cross-bureau-note" className="mt-3">
-            {otherBureaus}
-          </InfoNote>
-        )}
-        <DataChecks checks={checks} category={item.category} locale={locale} className="mt-3" />
         {reappearedOn && (
           <InfoNote testId="reappeared-note" className="mt-3">
             <span className="font-semibold">{REAPPEARED_BADGE[locale]}.</span> {reappearedExplanation(locale, reappearedOn)}
@@ -333,85 +352,111 @@ function WizardCard({
             {d.items.afterMailedCard}
           </InfoNote>
         )}
-      </div>
+        <CreditReview item={item} items={items} checks={checks} locale={locale} otherBureaus={otherBureaus}>
+          <div className="py-2">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[15px] font-semibold text-slate-900">{d.items.whatIsThis}</p>
+              {/* "Escuchar": the item's explanation, read aloud. */}
+              <SpeakButton
+                compact
+                text={[heading.title, itemKindLine(item, locale), explainer.whyItMatters, ...glossary].join(". ")}
+                label={d.items.whatIsThis}
+              />
+            </div>
+            <p className="mt-1.5 text-[15px] leading-relaxed text-slate-600">{itemKindLine(item, locale)}</p>
+            <p className="mt-2 text-[15px] leading-relaxed text-slate-600">{explainer.whyItMatters}</p>
+            {glossary.map((g, i) => (
+              <p key={i} className="mt-3 flex gap-2.5 rounded-2xl bg-slate-50 px-4 py-3 text-[14px] leading-snug text-slate-600">
+                <Icon name="sparkle" size={18} className="mt-px shrink-0 text-amber-700" />
+                <span>{g}</span>
+              </p>
+            ))}
+          </div>
 
-      <div className="border-t hairline px-5 py-4">
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-[15px] font-semibold text-slate-900">{d.items.whatIsThis}</p>
-          {/* "Escuchar": the item's explanation, read aloud. */}
-          <SpeakButton
-            compact
-            text={[heading.title, itemKindLine(item, locale), explainer.whyItMatters, ...glossary].join(". ")}
-            label={d.items.whatIsThis}
-          />
-        </div>
-        <p className="mt-1.5 text-[15px] leading-relaxed text-slate-600">{itemKindLine(item, locale)}</p>
-        <p className="mt-2 text-[15px] leading-relaxed text-slate-600">{explainer.whyItMatters}</p>
-        {glossary.map((g, i) => (
-          <p key={i} className="mt-3 flex gap-2.5 rounded-2xl bg-slate-50 px-4 py-3 text-[14px] leading-snug text-slate-600">
-            <Icon name="sparkle" size={18} className="mt-px shrink-0 text-amber-700" />
-            <span>{g}</span>
-          </p>
-        ))}
+          <div className="py-2">
+            <p className="text-[15px] font-semibold text-slate-900">{d.items.checkFirst}</p>
+            <ul className="mt-2.5 space-y-2">
+              {itemCheckHints(item, locale).map((h, i) => (
+                <li key={i} className="flex gap-2.5 text-[15px] leading-snug text-slate-600">
+                  <span className="mt-[8px] h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300" />
+                  <span>{h}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </CreditReview>
       </div>
-
-      <div className="border-t hairline px-5 py-4">
-        <p className="text-[15px] font-semibold text-slate-900">{d.items.checkFirst}</p>
-        <ul className="mt-2.5 space-y-2">
-          {itemCheckHints(item, locale).map((h, i) => (
-            <li key={i} className="flex gap-2.5 text-[15px] leading-snug text-slate-600">
-              <span className="mt-[8px] h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300" />
-              <span>{h}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {!flagging ? (
-        <div className="grid gap-2.5 border-t hairline px-5 py-5 sm:grid-cols-2">
-          <button
-            onClick={onCorrect}
-            className="pressable rounded-2xl bg-slate-100 px-4 py-3.5 text-left hover:bg-slate-200"
-          >
-            <p className="text-[17px] font-medium text-slate-900">{d.items.looksCorrect}</p>
-            <p className="mt-0.5 text-[13px] leading-snug text-slate-500">{d.items.looksCorrectSub}</p>
-          </button>
-          <button
-            onClick={() => setFlagging(true)}
-            className="pressable rounded-2xl bg-slate-100 px-4 py-3.5 text-left hover:bg-slate-200"
-          >
-            <p className="text-[17px] font-medium text-slate-900">{d.items.looksWrong}</p>
-            <p className="mt-0.5 text-[13px] leading-snug text-slate-500">{d.items.looksWrongSub}</p>
-          </button>
-        </div>
-      ) : (
-        <div className="border-t hairline px-5 py-5">
-          <DisputeFields category={item.category} draft={draft} onChange={setDraft} checks={checks} fingerprint={item.fingerprint} />
-          <div className="mt-4 grid gap-2.5">
+      <fieldset disabled={saving} className="min-w-0">
+        <legend className="sr-only">{es ? "Tu respuesta" : "Your answer"}</legend>
+        {!flagging ? (
+          <div className="grid gap-2 border-t hairline px-4 pt-3 sm:grid-cols-2">
             <button
-              onClick={() => {
-                if (canConfirm) onAttest(draft.reasonCode as DisputeReasonCode, draft.note.trim(), includedCheckIds(checks, item.fingerprint, draft));
-              }}
-              disabled={!canConfirm}
-              className="pressable h-14 rounded-full bg-amber-400 px-5 text-[17px] font-semibold text-blue-900 enabled:hover:bg-amber-500 disabled:bg-slate-200 disabled:text-slate-500"
+              onClick={onCorrect}
+              className="pressable rounded-2xl border border-slate-200 px-4 py-2.5 text-left hover:bg-blue-50"
             >
-              {d.items.confirm}
+              <p className="text-[16px] font-semibold text-blue-900">{d.items.looksCorrect.replace(/^[^\p{L}]+/u, "")}</p>
+              <p className="mt-0.5 text-[13px] leading-snug text-slate-600">{d.items.looksCorrectSub}</p>
             </button>
             <button
-              onClick={() => {
-                setFlagging(false);
-                setDraft({ ...draft, attested: false });
-              }}
-              className="pressable h-12 rounded-full bg-slate-100 px-5 text-[16px] font-medium text-slate-900 hover:bg-slate-200"
+              onClick={() => setFlagging(true)}
+              className="pressable rounded-2xl border border-slate-200 px-4 py-2.5 text-left hover:bg-blue-50"
             >
-              {d.items.back}
+              <p className="text-[16px] font-semibold text-blue-900">{d.items.looksWrong.replace(/^[^\p{L}]+/u, "")}</p>
+              <p className="mt-0.5 text-[13px] leading-snug text-slate-600">{d.items.looksWrongSub}</p>
             </button>
           </div>
-          {!draft.attested && (
-            <p className="mt-3 text-[13px] leading-relaxed text-slate-500">{d.items.attestationRequired}</p>
-          )}
+        ) : (
+          <div ref={formRef} className="scroll-mt-16 border-t hairline px-5 py-5">
+            <DisputeFields category={item.category} draft={draft} onChange={setDraft} checks={checks} fingerprint={item.fingerprint} />
+            <div className="mt-4 grid gap-2.5">
+              <button
+                onClick={() => {
+                  if (canConfirm) onAttest(draft.reasonCode as DisputeReasonCode, draft.note.trim(), includedCheckIds(checks, item.fingerprint, draft));
+                }}
+                disabled={!canConfirm}
+                className="pressable h-14 rounded-full bg-amber-400 px-5 text-[17px] font-semibold text-blue-900 enabled:hover:bg-amber-500 disabled:bg-slate-200 disabled:text-slate-500"
+              >
+                {d.items.confirm}
+              </button>
+              <button
+                onClick={() => {
+                  setFlagging(false);
+                  setDraft({ ...draft, attested: false });
+                }}
+                className="pressable h-12 rounded-full bg-slate-100 px-5 text-[16px] font-medium text-slate-900 hover:bg-slate-200"
+              >
+                {d.items.back}
+              </button>
+            </div>
+            {!draft.attested && (
+              <p className="mt-3 text-[13px] leading-relaxed text-slate-500">{d.items.attestationRequired}</p>
+            )}
+          </div>
+        )}
+        <div className="px-4 py-1">
+          <ReviewStatus saving={saving} failed={saveFailed} />
         </div>
-      )}
+        {!flagging && (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 pb-2 text-sm font-semibold text-blue-700">
+            {onLater ? (
+              <button onClick={onLater} className="min-h-11">
+                {revisiting ? d.items.back : es ? "Revisar después" : "Review later"}
+              </button>
+            ) : (
+              <Link href="/audit" className="inline-flex min-h-11 items-center">{es ? "Pausar revisión" : "Pause review"}</Link>
+            )}
+            {human ? (
+              <a href={human} rel="noopener noreferrer" target="_blank" className="inline-flex min-h-11 items-center gap-1.5">
+                <Icon name="person" size={16} />{es ? "Equipo por WhatsApp" : "Team on WhatsApp"}
+              </a>
+            ) : (
+              <Link href="/asistente" className="inline-flex min-h-11 items-center gap-1.5">
+                <Icon name="chat" size={16} />{es ? "Preguntar a Alti · IA" : "Ask Alti · AI"}
+              </Link>
+            )}
+          </div>
+        )}
+      </fieldset>
     </section>
   );
 }

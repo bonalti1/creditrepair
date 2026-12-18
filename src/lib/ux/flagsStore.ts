@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DisputeReasonCode } from "../letters/reasons";
 import { isSupabaseConfigured } from "../supabase/config";
+import { nextRoundDue, type RoundDue } from "../rounds/timing";
 import { fetchClientRound } from "./caseApi";
 import { isDisputeReasonCode } from "./disputeReason";
 import { useLocale } from "../i18n";
@@ -11,7 +12,7 @@ import { useLocale } from "../i18n";
 // (dashboard, item wizard, letters page). One of the core "10x" bets: the
 // app always knows where you left off — you never re-review.
 // Signed in: server-backed (item_flags via /api/flags, RLS-scoped) with
-// write-through. Signed out / demo: localStorage only.
+// acknowledged writes. Only the demo uses localStorage.
 
 export type ReviewState = "correct" | "flagged" | "attested";
 
@@ -98,9 +99,13 @@ export function useFlags() {
   const [flags, setFlags] = useState<FlagsMap>({});
   const [roundApproved, setRoundApprovedState] = useState(false);
   const [mailedFlags, setMailedFlags] = useState<FlagsMap | null>(null);
+  const [roundSchedule, setRoundSchedule] = useState<RoundDue | null>(null);
   const [roundMailedAt, setRoundMailedAt] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [synced, setSynced] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const writing = useRef(false);
 
   useEffect(() => {
     // With a database (supabase/config.ts), the client's own answers and the
@@ -108,6 +113,12 @@ export function useFlags() {
     // before (or from the demo) is shown, not even for a moment.
     if (isSupabaseConfigured()) {
       let cancelled = false;
+      try {
+        // Retire legacy, unscoped caches. These records now live on the server.
+        for (const key of [STORAGE_KEY, APPROVED_KEY, MAILED_KEY, MAILED_AT_KEY]) window.localStorage.removeItem(key);
+      } catch {
+        // Browser storage disabled.
+      }
       Promise.all([
         fetch("/api/flags")
           .then((r) => (r.ok ? (r.json() as Promise<{ authenticated: boolean; flags: unknown }>) : null))
@@ -116,7 +127,7 @@ export function useFlags() {
       ])
         .then(([data, answer]) => {
           if (cancelled) return;
-          if (data?.authenticated) {
+          if (data?.authenticated && answer?.authenticated) {
             const server = normalizeFlags(data.flags);
             setFlags(server);
             setSynced(true);
@@ -124,11 +135,8 @@ export function useFlags() {
             // The newest round the team mailed: its date, and the answers its letters were built from.
             setRoundApprovedState(Boolean(round));
             setRoundMailedAt(round?.mailedAt ?? null);
+            setRoundSchedule(round ? nextRoundDue(round, round.letters.map((letter) => letter.mail)) : null);
             setMailedFlags(round ? roundSnapshot(server, round.fingerprints, round.mailedAt) : null);
-          } else {
-            // Signed out: this device's copy, as in the demo.
-            setFlags(normalizeFlags(load<unknown>(STORAGE_KEY, {})));
-            setRoundApprovedState(load<boolean>(APPROVED_KEY, false));
           }
         })
         .finally(() => {
@@ -146,58 +154,53 @@ export function useFlags() {
     const mailedAt = load<unknown>(MAILED_AT_KEY, null);
     setRoundMailedAt(typeof mailedAt === "string" ? mailedAt : null);
     setHydrated(true);
+  }, []);
 
-    // When signed in, the server copy (item_flags, RLS-scoped) is the source
-    // of truth; localStorage remains the demo/offline cache.
-    fetch("/api/flags")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { authenticated: boolean; flags: unknown } | null) => {
-        if (data?.authenticated) {
-          setFlags(normalizeFlags(data.flags));
-          setSynced(true);
+  // Never advance or replace an existing decision before the server confirms
+  // the new answer. A failed request leaves the draft and the previous answer intact.
+  const save = useCallback(
+    async (fingerprint: string, flag: StoredFlag | null): Promise<boolean> => {
+      if (writing.current || !hydrated) return false;
+      writing.current = true;
+      setSaving(true);
+      setSaveFailed(false);
+      const next = { ...flags };
+      if (flag) next[fingerprint] = flag;
+      else delete next[fingerprint];
+      try {
+        if (isSupabaseConfigured()) {
+          if (!synced) throw new Error("Review unavailable");
+          const response = await fetch("/api/flags", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fingerprint, state: flag?.state ?? null, reason: flag?.reason, reasonCode: flag?.reasonCode, checkIds: flag?.checkIds, locale }),
+          });
+          if (!response.ok || (await response.json()).ok !== true) throw new Error("Review not saved");
+        } else {
+          try {
+            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // The demo can continue in memory when storage is unavailable.
+          }
         }
-      })
-      .catch(() => undefined);
-  }, []);
-
-  const persist = useCallback((next: FlagsMap) => {
-    setFlags(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // localStorage unavailable (private mode) — state stays in memory.
-    }
-  }, []);
-
-  const writeThrough = useCallback(
-    (fingerprint: string, state: ReviewState | null, reason?: string, reasonCode?: DisputeReasonCode, checkIds?: string[]) => {
-      if (!synced) return;
-      fetch("/api/flags", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fingerprint, state, reason, reasonCode, checkIds, locale }),
-      }).catch(() => undefined);
+        setFlags(next);
+        return true;
+      } catch {
+        setSaveFailed(true);
+        return false;
+      } finally {
+        writing.current = false;
+        setSaving(false);
+      }
     },
-    [synced, locale],
+    [flags, hydrated, locale, synced],
   );
 
   const review = useCallback(
-    (fingerprint: string, state: ReviewState, extra?: Partial<StoredFlag>) => {
-      persist({ ...flags, [fingerprint]: { state, ...extra } });
-      writeThrough(fingerprint, state, extra?.reason, extra?.reasonCode, extra?.checkIds);
-    },
-    [flags, persist, writeThrough],
+    (fingerprint: string, state: ReviewState, extra?: Partial<StoredFlag>) => save(fingerprint, { ...extra, state }),
+    [save],
   );
-
-  const clear = useCallback(
-    (fingerprint: string) => {
-      const next = { ...flags };
-      delete next[fingerprint];
-      persist(next);
-      writeThrough(fingerprint, null);
-    },
-    [flags, persist, writeThrough],
-  );
+  const clear = useCallback((fingerprint: string) => save(fingerprint, null), [save]);
 
   const setRoundApproved = useCallback(
     (value: boolean, mailedAt?: string) => {
@@ -209,6 +212,8 @@ export function useFlags() {
       setRoundApprovedState(value);
       setMailedFlags(snapshot);
       setRoundMailedAt(at);
+      setRoundSchedule(nextRoundDue({ mailedAt: at }));
+      if (isSupabaseConfigured()) return;
       try {
         window.localStorage.setItem(APPROVED_KEY, JSON.stringify(value));
         if (snapshot) window.localStorage.setItem(MAILED_KEY, JSON.stringify(snapshot));
@@ -229,7 +234,8 @@ export function useFlags() {
    */
   const roundFlags = roundApproved && mailedFlags ? mailedFlags : flags;
 
-  return { flags, roundFlags, review, clear, roundApproved, roundMailedAt, setRoundApproved, hydrated, synced };
+  const unavailable = hydrated && isSupabaseConfigured() && !synced;
+  return { saving, saveFailed, unavailable, flags, roundFlags, review, clear, roundApproved, roundMailedAt, roundSchedule, setRoundApproved, hydrated, synced };
 }
 
 export function countByState(flags: FlagsMap) {

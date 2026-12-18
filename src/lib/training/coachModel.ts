@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { checkMarketingCopy } from "../compliance/guardrails";
 import { reportError } from "../observability/errors";
 import type { Locale } from "./modules";
-import { promiseFound, type Grade, type Scenario } from "./practice";
+import { gradeReply, promiseFound, type Grade, type Scenario } from "./practice";
 
 // Alti's coaching on a practice answer (docs/LEARNING-CENTER.md). Server only.
 // The same shape as the staff drafts (src/lib/staff/draftModel.ts): fixed
@@ -30,9 +30,9 @@ export const COACH_SYSTEM = `You coach a new teammate at Credalti, a credit repa
 Credalti's way (from the sales lead's manual):
 - Keep it simple: short WhatsApp messages, one idea each, ending with an easy question. Long paragraphs make people stop answering.
 - Every road leads to the 3-bureau report: whether or not the lead knows what is hurting their credit, we need to see the report. The review is free.
-- Never give a price before reviewing the report. The only amount said early is the report link's offer ($1 for 7 days, when it is current).
-- Ask them to write LISTO when they have created their account.
-- Never ask for passwords, the full Social Security number or card photos on WhatsApp; there is a secure way.
+- Never give a price before reviewing the report. Share approved terms in writing through the portal before asking for documents. Never invent or quote trial offers. When sending the private link, explain how to check any trial, monthly renewal date and price, cancellation with the provider and Credalti’s commission.
+- Ask them to write only LISTO after uploading through their private link.
+- Never ask for passwords. Never ask for reports, ID, Social Security numbers or cards over WhatsApp.
 - Never promise a result: no removals, no score, no timeline. Accurate, verifiable information can stay. Results vary.
 - No pressure ("today only", "last spots"). Someone who can't pay hears their options and decides.
 - Warm and respectful ("usted" in Spanish).
@@ -120,5 +120,5 @@ export async function coach(input: CoachInput, caller: CoachCaller = callCoachMo
   const tip = typeof parsed.tip === "string" ? parsed.tip.trim().slice(0, 600) : "";
   if (!tip || checkMarketingCopy(tip).length > 0 || promiseFound(tip)) return { tip: null, rewrite: null, problem: "empty" };
   const rewrite = typeof parsed.rewrite === "string" ? parsed.rewrite.trim().slice(0, 600) : "";
-  return { tip, rewrite: rewrite && checkMarketingCopy(rewrite).length === 0 && !promiseFound(rewrite) ? rewrite : null, problem: null };
+  return { tip, rewrite: rewrite && checkMarketingCopy(rewrite).length === 0 && gradeReply(input.scenario, rewrite).results.every((r) => r.ok) ? rewrite : null, problem: null };
 }

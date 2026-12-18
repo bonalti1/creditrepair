@@ -6,85 +6,78 @@ import { useLocale } from "@/lib/i18n";
 import Icon, { type IconName } from "@/components/Icon";
 import LocaleToggle from "@/components/LocaleToggle";
 import Logo from "@/components/Logo";
-import { BRAND } from "@/lib/brand";
+import { aiByline, BRAND } from "@/lib/brand";
 import { isDemoMode } from "@/lib/supabase/config";
 import WhatsHappening from "@/components/case/WhatsHappening";
 
-// Three destinations, like a good phone app: where you stand, your assistant,
-// and everything else. Translucent bars keep the content feeling continuous.
-// The header carries "¿Qué está pasando?" (WhatsHappening): the case's status
-// in one tap from every screen.
-
-const NAV: Array<{ href: string; key: "home" | "assistant" | "more"; icon: IconName }> = [
-  { href: "/dashboard", key: "home", icon: "home" },
-  { href: "/asistente", key: "assistant", icon: "chat" },
-  { href: "/mas", key: "more", icon: "grid" },
-];
-
-const MORE_PATHS = ["/mas", "/audit", "/items", "/attack", "/rounds", "/goal", "/caso", "/aprende", "/pagos", "/acuerdo"];
+type Destination = { href: string; label: string; icon: IconName; children?: string[] };
 
 export default function AppNav() {
   const pathname = usePathname();
-  const { d } = useLocale();
-
-  const isActive = (href: string) =>
-    href === "/mas" ? MORE_PATHS.some((p) => pathname.startsWith(p)) : pathname.startsWith(href);
+  const { d, locale } = useLocale();
+  const es = locale === "es";
+  const nav: Destination[] = [
+    { href: "/dashboard", label: d.nav.home, icon: "home" },
+    { href: "/audit", label: es ? "Mi crédito" : "My Credit", icon: "chart", children: ["/items"] },
+    { href: "/caso", label: es ? "Mi caso" : "My Case", icon: "clipboard", children: ["/attack", "/rounds", "/acuerdo", "/pagos", "/confirmar-direccion", "/documentos"] },
+    { href: "/construir", label: es ? "Metas" : "Goals", icon: "sparkle", children: ["/goal", "/aprende"] },
+    { href: "/mas", label: d.nav.more, icon: "grid" },
+  ];
+  const links = nav.map(({ href, icon, label, children = [] }) => {
+    const active = [href, ...children].some((p) => pathname === p || pathname.startsWith(p + "/"));
+    return (
+      <Link
+        key={href}
+        href={href}
+        aria-current={active ? (pathname === href ? "page" : "location") : undefined}
+        className={`pressable flex min-h-11 flex-1 flex-col items-center justify-center gap-1 py-2 text-center text-[11px] leading-tight lg:flex-none lg:flex-row lg:gap-1.5 lg:rounded-full lg:px-2 lg:text-sm xl:px-3 ${
+          active ? "bg-blue-50 font-semibold text-blue-700" : "font-medium text-slate-600 hover:bg-slate-100"
+        }`}
+      >
+        <Icon name={icon} size={22} strokeWidth={active ? 2.1 : 1.75} className="lg:hidden xl:block xl:size-[17px]" />
+        {label}
+      </Link>
+    );
+  });
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b hairline bg-white/75 backdrop-blur-xl">
-        <div className="mx-auto flex h-12 max-w-2xl items-center justify-between px-4 sm:h-14 sm:px-6">
-          {/* Full header height, so the logo is an easy tap. */}
-          <Link href="/" aria-label={BRAND.name} className="flex h-11 items-center">
-            <Logo size={24} priority />
+      <header className="sticky top-0 z-30 border-b hairline bg-white/95 backdrop-blur-xl print:hidden">
+        <div className="@container mx-auto flex h-14 max-w-6xl items-center justify-between gap-1 px-2 sm:px-5">
+          <Link href="/dashboard" aria-label={BRAND.name} className="flex h-11 min-w-11 items-center justify-center">
+            <Logo size={23} priority className="hidden @[345px]:block" />
+            <Logo size={24} variant="check" className="@[345px]:hidden" />
           </Link>
-
-          <nav className="hidden items-center gap-1 sm:flex">
-            {NAV.map((n) => (
-              <Link
-                key={n.href}
-                href={n.href}
-                className={`pressable rounded-full px-4 py-1.5 text-sm font-medium ${
-                  isActive(n.href) ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                {d.nav[n.key]}
-              </Link>
-            ))}
-          </nav>
-
-          <div className="flex items-center gap-2">
-            {/* Only the demo is labelled as one: with a database these are the client's own records. */}
+          <nav aria-label={es ? "Principal" : "Main"} className="hidden items-center lg:flex">{links}</nav>
+          <div className="flex items-center gap-1 @[430px]:gap-2">
             {isDemoMode() && (
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500">
+              <span className="rounded-full bg-slate-100 px-1 py-1 text-[11px] font-semibold text-slate-600 @[345px]:px-2">
                 {d.nav.demo}
               </span>
             )}
+            <Link
+              href="/asistente"
+              aria-label={aiByline(locale)}
+              aria-current={pathname === "/asistente" ? "page" : undefined}
+              className="pressable flex h-11 items-center gap-1 rounded-full bg-blue-700 px-2.5 text-sm font-semibold text-white hover:bg-blue-900"
+            >
+              <Icon name="chat" size={16} className="hidden @[390px]:block" />
+              {BRAND.assistant}
+              <span className="text-[11px] text-blue-100">{es ? "IA" : "AI"}</span>
+            </Link>
             <WhatsHappening />
-            <LocaleToggle />
+            <div className="[&>button]:px-1.5 [&_svg]:hidden @[390px]:[&>button]:px-3 @[390px]:[&_svg]:block">
+              <LocaleToggle />
+            </div>
           </div>
         </div>
       </header>
-
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t hairline bg-white/80 backdrop-blur-xl sm:hidden"
+        aria-label={es ? "Principal" : "Main"}
+        className="fixed inset-x-0 bottom-0 z-30 border-t hairline bg-white/95 backdrop-blur-xl lg:hidden print:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
-        <div className="mx-auto flex max-w-md">
-          {NAV.map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              aria-current={isActive(n.href) ? "page" : undefined}
-              className={`pressable flex flex-1 flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] font-medium ${
-                isActive(n.href) ? "text-blue-700" : "text-slate-500"
-              }`}
-            >
-              <Icon name={n.icon} size={26} strokeWidth={isActive(n.href) ? 2 : 1.6} />
-              {d.nav[n.key]}
-            </Link>
-          ))}
-        </div>
+        <div className="mx-auto flex max-w-xl">{links}</div>
       </nav>
     </>
   );

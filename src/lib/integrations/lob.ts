@@ -4,9 +4,8 @@ import type { MailClass } from "../mail/types";
 // Lob client (spec §4.2): prints and mails letters. Under full service the team
 // sends them (staff may also print a batch locally, staff/printBatch.ts); in
 // self-serve mode they go out when the client presses the approve button. Thin fetch wrapper — no SDK
-// dependency. Returns a queued placeholder when no API key is configured so the
-// rest of the pipeline is testable end-to-end without a Lob account; the
-// console calls that "simulado".
+// dependency. The demo and tests use explicit stand-ins. A database-backed
+// send needs a live API key and verified tracking callback configuration.
 //
 // What was checked, and against what (2026-11-21). Lob's documentation sites
 // could not be opened from the build environment; the request shape was read
@@ -168,27 +167,17 @@ export function lobLetterRequest(params: MailLetterParams): Record<string, unkno
   };
 }
 
-export function isLobConfigured(): boolean {
-  return Boolean(process.env.LOB_API_KEY);
+export function isLobConfigured(env: Record<string, string | undefined> = process.env): boolean {
+  return /^live_\S+$/.test(env.LOB_API_KEY ?? "") && Boolean(env.LOB_WEBHOOK_SECRET?.trim());
 }
 
 export async function mailLetter(params: MailLetterParams): Promise<MailResult> {
   const mailClass = params.mailClass ?? "first_class";
-  // Built (and the addresses checked) before anything else, key or no key:
-  // the simulated path refuses what the real one would.
+  // Validate the payload before any call to the provider.
   const body = lobLetterRequest(params);
 
   const apiKey = process.env.LOB_API_KEY;
-  if (!apiKey) {
-    return {
-      provider: "stub",
-      externalId: `stub_${params.idempotencyKey}`,
-      status: "queued",
-      mailClass,
-      trackingNumber: null,
-      expectedDeliveryDate: null,
-    };
-  }
+  if (!apiKey || !isLobConfigured()) throw new Error("Live mail and its tracking webhook must be configured before posting.");
 
   const res = await fetch(LOB_LETTERS_URL, {
     method: "POST",
@@ -204,6 +193,7 @@ export async function mailLetter(params: MailLetterParams): Promise<MailResult> 
     throw new Error(`Lob error ${res.status}: ${(await res.text()).slice(0, 500)}`);
   }
   const json = (await res.json()) as { id: string; tracking_number?: string | null; expected_delivery_date?: string | null };
+  if (typeof json.id !== "string" || !/^ltr_\S+$/.test(json.id)) throw new Error("Lob did not return a letter id.");
   return {
     provider: "lob",
     externalId: json.id,

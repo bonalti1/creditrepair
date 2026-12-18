@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ALL_STATES } from "@/lib/compliance/states";
 import { useOpenStates } from "@/lib/compliance/useOpenStates";
-import { buildInvitePath, GOALS, inviteMessage, type GoalKey } from "@/lib/sales/invite";
-import { whatsappHref } from "@/lib/staff/messages";
+import { GOALS, type GoalKey } from "@/lib/sales/invite";
 import type { Viewer } from "@/lib/staff/permissions";
 import type { NewClientField, TeamMember } from "@/lib/staff/team";
 import type { TeamData } from "@/lib/staff/teamData";
@@ -17,10 +16,8 @@ import { ClientLanguageTag, PRIMARY_BUTTON, SECONDARY_BUTTON } from "@/component
 import HouseholdMemberCard from "@/components/staff/HouseholdMember";
 
 // "Agregar cliente": someone sales talked to, added by hand, as a prospect.
-// Then the same invitation the invite page makes (sales/invite.ts: the same
-// link and the same message, not a copy of it), ready to send by WhatsApp,
-// in the client's language: English unless sales talked with them in Spanish.
-// The link carries it (`lang`), so the app opens in it too.
+// The shared invitation page checks permission and records an explicit
+// confirmation of the actual send. Only the record ID and language travel.
 //
 // Only what sales needs to start: name, phone, an optional email, state and
 // goal. There is no field for a Social Security number or a date of birth, and
@@ -47,14 +44,14 @@ export default function AddClient({
 }) {
   // The states opened in /equipo/estados.
   const openStates = useOpenStates();
-  const sellers = members.filter((m) => m.active && (m.role === "sales" || m.role === "admin"));
+  const sellers = members.filter((m) => m.active && !m.pending && (m.role === "sales" || m.role === "admin"));
   const { locale } = useStaffLocale();
   const t = useTx();
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [state, setState] = useState("TX");
+  const [state, setState] = useState("");
   const [goal, setGoal] = useState<GoalKey>("general");
   // The client's language (not the console's): the invite and the app go in it.
   const [lang, setLang] = useState<"en" | "es">("en");
@@ -63,13 +60,10 @@ export default function AddClient({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<StaffClient | null>(null);
-  const [origin, setOrigin] = useState("");
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => setOrigin(window.location.origin), []);
+  const eligible = openStates.ready && openStates.status(state) === "open";
 
   const save = async () => {
-    if (busy) return;
+    if (busy || !eligible) return;
     setBusy(true);
     setError(null);
     const result = await team.addClient({ firstName, lastName, phone, email, state, goal, salesperson: seller }, viewer);
@@ -86,8 +80,6 @@ export default function AddClient({
 
   if (added) {
     const credited = members.find((m) => m.handle === added.salesperson);
-    const url = origin + buildInvitePath({ name: added.firstName, goal: added.goal as GoalKey, state: added.state, ref: added.salesperson, refName: credited?.name.split(" ")[0] ?? null, lang });
-    const message = inviteMessage({ name: added.firstName }, url, lang);
     const assigned = added.assignedTo ? members.find((m) => m.handle === added.assignedTo)?.name : null;
     return (
       <section className="card p-5 sm:p-6" data-testid="add-client-done" aria-live="polite">
@@ -101,39 +93,11 @@ export default function AddClient({
             ? t(`Lo trabajará ${assigned} (asignación por turno).`, `${assigned} will work it (assigned by rotation).`)
             : t("Todavía nadie del equipo lo tiene asignado.", "Nobody on the team is assigned yet.")}
         </p>
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3">
-          <p className={labelClass}>{t("Mensaje listo para enviar", "Message ready to send")}</p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           <ClientLanguageTag client={{ locale: lang }} />
-        </div>
-        <p className="whitespace-pre-line break-words rounded-2xl bg-slate-50 p-4 text-[15px] leading-relaxed text-slate-900">
-          {message.split(url).flatMap((part, i) => (i === 0 ? [part] : [<span key={i} className="break-all">{url}</span>, part]))}
-        </p>
-        {openStates.status(added.state) !== "open" && (
-          <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-[14px] leading-snug text-blue-900">
-            {t(
-              `Todavía no abrimos en ${added.state}. El enlace lo llevará a la lista de espera, no a la app.`,
-              `We're not open in ${added.state} yet. The link takes them to the waitlist, not the app.`,
-            )}
-          </p>
-        )}
-        <div className="mt-4 flex flex-wrap gap-2">
-          <a href={whatsappHref(added.phone, message)} target="_blank" rel="noopener noreferrer" className={PRIMARY_BUTTON}>
-            {t("Enviar por WhatsApp", "Send on WhatsApp")}
-          </a>
-          <button
-            type="button"
-            className={SECONDARY_BUTTON}
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(message);
-                setCopied(true);
-              } catch {
-                // Clipboard blocked: the text is on screen to select by hand.
-              }
-            }}
-          >
-            {copied ? t("Mensaje copiado", "Message copied") : t("Copiar mensaje", "Copy message")}
-          </button>
+          <Link href={`/equipo/invitar?cliente=${added.id}&lang=${lang}`} className={PRIMARY_BUTTON}>
+            {t("Preparar invitación", "Prepare invite")}
+          </Link>
           <Link href={`/equipo/clientes/${added.id}`} className={SECONDARY_BUTTON}>
             {t("Ver su ficha", "See their record")}
           </Link>
@@ -196,11 +160,15 @@ export default function AddClient({
         <div>
           <label className={labelClass} htmlFor="nc-state">{t("Estado donde vive", "State they live in")}</label>
           <select id="nc-state" className={field} value={state} onChange={(e) => setState(e.target.value)}>
+            <option value="">{t("Elige el estado", "Choose a state")}</option>
             {STATES.map((s) => (
               <option key={s} value={s}>{s === "TX" ? "Texas (TX)" : s}</option>
             ))}
           </select>
           {err("state")}
+          {state && openStates.ready && !eligible && <p role="alert" className="mt-2 text-sm text-amber-900">
+            {t("Todavía no aceptamos prospectos de ese estado.", "We cannot accept leads from this state yet.")}
+          </p>}
         </div>
         <div>
           <label className={labelClass} htmlFor="nc-goal">{t("Su meta", "Their goal")}</label>
@@ -248,7 +216,7 @@ export default function AddClient({
         </p>
       )}
       <div className="mt-4">
-        <button type="button" onClick={save} disabled={busy} className={PRIMARY_BUTTON}>
+        <button type="button" onClick={save} disabled={busy || !eligible} className={PRIMARY_BUTTON}>
           {t("Agregar y preparar invitación", "Add and prepare invite")}
         </button>
       </div>

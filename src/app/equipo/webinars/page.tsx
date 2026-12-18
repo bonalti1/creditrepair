@@ -16,6 +16,7 @@ import SafeBoundary from "@/components/staff/control/SafeBoundary";
 import { DemoNote, EmptyState, NoAccess, pillTab, PRIMARY_BUTTON_COMPACT, ROW_BUTTON } from "@/components/staff/ui";
 import { PhaseChip } from "@/components/staff/webinars/bits";
 import Scorecards from "@/components/staff/webinars/Scorecard";
+import WebinarOperations from "@/components/staff/webinars/WebinarOperations";
 import WebinarForm from "@/components/staff/webinars/WebinarForm";
 
 // Webinars (docs/WEBINARS.md): section 2 «Marketing», after Ads. The live
@@ -25,7 +26,7 @@ import WebinarForm from "@/components/staff/webinars/WebinarForm";
 // for every role; creating and changing webinars, webinars.manage; the
 // campaigns are money, campaigns.view (administrators).
 
-type View = "webinars" | "campaigns";
+type View = "webinars" | "campaigns" | "followup";
 
 function Webinars() {
   const t = useTx();
@@ -39,7 +40,8 @@ function Webinars() {
   const role = viewer?.role ?? null;
   const manage = can(role, "webinars.manage");
   const money = can(role, "campaigns.view");
-  const view: View = params.get("vista") === "campanas" && money ? "campaigns" : "webinars";
+  const contact = can(role, "leads.work");
+  const view: View = params.get("vista") === "seguimiento" && contact ? "followup" : params.get("vista") === "campanas" && money ? "campaigns" : "webinars";
   const [list, setList] = useState<{ webinars: WebinarSummary[]; sample: boolean } | null>(null);
   const [campaigns, setCampaigns] = useState<CampaignsView | null>(null);
   const [error, setError] = useState(false);
@@ -47,11 +49,12 @@ function Webinars() {
   const [note, setNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [l, c] = await Promise.all([data.list(), money ? data.campaigns() : Promise.resolve(null)]);
+    if (view === "followup") return;
+    const [l, c] = await Promise.all([data.list(), money && (view === "campaigns" || creating) ? data.campaigns() : Promise.resolve(null)]);
     setList(l);
     setCampaigns(c);
     setError(l === null);
-  }, [data, money]);
+  }, [data, money, view, creating]);
 
   useEffect(() => {
     if (ready && viewer) void load();
@@ -60,7 +63,7 @@ function Webinars() {
   if (!ready) return null;
   if (!can(role, "webinars.view")) return <NoAccess title={t("Webinars", "Webinars")} reason={deniedReason("webinars.view", locale)} />;
 
-  const go = (v: View) => router.replace(v === "campaigns" ? `${path}?vista=campanas` : path, { scroll: false });
+  const go = (v: View) => router.replace(v === "followup" ? `${path}?vista=seguimiento` : v === "campaigns" ? `${path}?vista=campanas` : path, { scroll: false });
   const titleOf = (w: Webinar) => (locale === "es" ? w.title.es : w.title.en) || w.title.en || w.title.es;
   const campaignOptions = (campaigns?.campaigns ?? []).map((c) => ({ id: c.id, name: c.name }));
 
@@ -97,14 +100,17 @@ function Webinars() {
         </DemoNote>
       )}
 
-      {money && (
+      {(money || contact) && (
         <div className="mt-4 flex flex-wrap gap-1.5" role="tablist" aria-label={t("Vista", "View")}>
           <button type="button" role="tab" aria-selected={view === "webinars"} className={pillTab(view === "webinars")} onClick={() => go("webinars")} data-testid="view-webinars">
             {t("Webinars", "Webinars")}
           </button>
-          <button type="button" role="tab" aria-selected={view === "campaigns"} className={pillTab(view === "campaigns")} onClick={() => go("campaigns")} data-testid="view-campaigns">
+          {contact && <button type="button" role="tab" aria-selected={view === "followup"} className={pillTab(view === "followup")} onClick={() => go("followup")}>
+            {t("Salas y seguimiento", "Rooms and follow-up")}
+          </button>}
+          {money && <button type="button" role="tab" aria-selected={view === "campaigns"} className={pillTab(view === "campaigns")} onClick={() => go("campaigns")} data-testid="view-campaigns">
             {t("Campañas y costo por cliente", "Campaigns & cost per client")}
-          </button>
+          </button>}
         </div>
       )}
       {!money && (
@@ -120,7 +126,7 @@ function Webinars() {
       )}
 
       <div className="mt-5">
-        {view === "campaigns" ? (
+        {view === "followup" ? <WebinarOperations /> : view === "campaigns" ? (
           campaigns ? (
             <SafeBoundary>
               <Scorecards view={campaigns} data={data} onChanged={() => void load()} />

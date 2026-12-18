@@ -6,10 +6,8 @@ import type { LetterItemResult, LetterOutcome } from "./types";
 //
 //   1. The report (primary, always there). The client's next report compared
 //      with the one the round was written from: an item that is gone was
-//      deleted, one whose fields changed was updated, and one still reported
-//      unchanged once the bureaus' response window has closed is treated as
-//      verified (the basis for a method-of-verification letter next round).
-//      Before the window closes an unchanged item is still pending.
+//      deleted, one whose fields changed was updated, and an unchanged
+//      item remains pending until an explicit response is on record.
 //   2. A bureau's letter (optional, secondary). Clients are not relied on to
 //      upload letters, and nothing in the round cycle waits for one. When a
 //      letter does arrive it can only add what a report cannot show: a request
@@ -59,7 +57,7 @@ export function roundOutcomes(input: OutcomeInput): Map<string, ItemOutcome> {
     for (const fp of disputed) {
       if (deleted.has(fp)) out.set(fp, { outcome: "deleted", source: "report" });
       else if (changed.has(fp)) out.set(fp, { outcome: "updated", source: "report" });
-      else if (still.has(fp)) out.set(fp, { outcome: input.windowClosed ? "verified" : "pending", source: "report" });
+      else if (still.has(fp)) out.set(fp, { outcome: "pending", source: "report" });
     }
   }
 

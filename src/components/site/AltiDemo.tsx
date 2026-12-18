@@ -191,9 +191,9 @@ export default function AltiDemo({ copy, cases, byline }: { copy: Demo; cases: R
       </div>
 
       {stage !== "case" ? (
-        <div ref={screen} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-4" aria-live="polite">
+        <div ref={screen} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2" aria-live="polite">
           {/* The sample item */}
-          <div className="rounded-3xl bg-white px-4 py-3.5 shadow-sm ring-1 ring-black/5">
+          <div className="rounded-3xl bg-white px-3.5 py-3 shadow-sm ring-1 ring-black/5">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{copy.itemHeader}</p>
             <div className="mt-2 flex items-start justify-between gap-3">
               <div className="min-w-0">

@@ -162,7 +162,7 @@ function touchesApproval(before: ContentPiece, after: ContentPiece): boolean {
 
 /** After any change: an approval that no longer matches is dropped, and the piece goes back to review. */
 function settleApproval(before: ContentPiece, after: ContentPiece, by: string, now: Date, events: ContentEvent[]): ContentPiece {
-  if (!after.approval || approvalHolds(after)) return after;
+  if (!after.approval || (approvalHolds(after) && approvalBlockers(after).length === 0)) return after;
   const reset: ContentPiece = { ...after, approval: null, status: APPROVED_STATUSES.includes(after.status) || after.status === "failed" ? "review" : after.status };
   events.push(event(reset, by, now, "approval_reset", { from: before.status, to: reset.status, hash: pieceHash(reset) }));
   return reset;
@@ -305,6 +305,8 @@ export function applyContentAction(pieces: readonly ContentPiece[], action: Cont
     }
     case "record_post": {
       if (!["approved", "scheduled", "posted", "measured", "failed"].includes(current.status) || !approvalHolds(current)) return fail("not_approved");
+      if (approvalBlockers(current).length > 0) return fail("blocked");
+      if (!current.channels.includes(action.channel)) return fail("bad_input");
       const url = clip(action.url, 500).trim();
       if (!/^https:\/\/[^\s"'<>]{4,490}$/.test(url) || !CHANNELS.includes(action.channel)) return fail("bad_input");
       const postedAt = action.postedAt && !Number.isNaN(Date.parse(action.postedAt)) ? new Date(action.postedAt).toISOString() : now.toISOString();

@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { readAttribution } from "@/lib/ads/capture";
 import { ALL_STATES, NOT_OPEN_COPY, stateLaw } from "@/lib/compliance/states";
+import { submitWaitlist, WAITLIST_COPY, type WaitlistError } from "@/lib/signup/waitlist";
+import { MONITORING_OFFER } from "@/lib/monitoring/offer";
 import { useOpenStates } from "@/lib/compliance/useOpenStates";
 import { useLocale } from "@/lib/i18n";
 import { CONSENT_TEXT, LIVE_COPY } from "@/lib/live/copy";
@@ -75,7 +77,9 @@ export default function LiveContent({
   const [token, setToken] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
   const [waitEmail, setWaitEmail] = useState("");
+  const [waitlistError, setWaitlistError] = useState<WaitlistError | null>(null);
   const [waitDone, setWaitDone] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const top = useRef<HTMLDivElement | null>(null);
@@ -134,6 +138,8 @@ export default function LiveContent({
         setUseKnown(false);
         setErrors({ phone: c.form.errors.phone });
       } else if (res.ok && body.uploadToken) {
+        setExpired(false);
+        setFileError(null);
         setToken(body.uploadToken);
         setStep("report");
       } else {
@@ -174,8 +180,13 @@ export default function LiveContent({
       form.set("token", token);
       for (const f of files) form.append("file", f, f.name);
       const res = await fetch("/api/live/report", { method: "POST", body: form });
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      if (res.ok) setStep("done");
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; files?: number; error?: string };
+      if (body.error === "token") setExpired(true);
+      if (res.ok && body.ok === true && body.files === files.length) {
+        setFiles([]);
+        setToken(null);
+        setStep("done");
+      }
       else setFileError(body.error === "token" ? c.report.expired : body.error === "too_large" ? c.report.tooBig : body.error === "file" ? c.report.wrongType : c.form.errors.server);
     } catch {
       setFileError(c.form.errors.server);
@@ -186,11 +197,17 @@ export default function LiveContent({
 
   const joinWaitlist = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,24}$/i.test(waitEmail.trim())) return;
+    if (busy) return;
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,24}$/i.test(waitEmail.trim())) {
+      setWaitlistError("invalid");
+      return;
+    }
     setBusy(true);
-    await fetch("/api/waitlist", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: waitEmail.trim(), state, locale }) }).catch(() => undefined);
+    setWaitlistError(null);
+    const problem = await submitWaitlist({ email: waitEmail, state, locale });
     setBusy(false);
-    setWaitDone(true);
+    if (problem) setWaitlistError(problem);
+    else setWaitDone(true);
   };
 
   return (
@@ -279,7 +296,7 @@ export default function LiveContent({
         )}
 
         {step === "form" && (
-          <form onSubmit={submit} noValidate className="card relative space-y-4 px-5 py-5" data-testid="live-form">
+          <form onSubmit={status === "waitlist" ? joinWaitlist : submit} noValidate className="card relative space-y-4 px-5 py-5" data-testid="live-form">
             <h2 className="font-display text-[24px] font-bold text-blue-800">{c.form.title}</h2>
             <Field id="live-first" label={c.form.firstName} error={errors.firstName}>
               <input id="live-first" value={firstName} onChange={(e) => setFirstName(e.target.value)} autoComplete="given-name" maxLength={40} className={FIELD} aria-invalid={Boolean(errors.firstName)} />
@@ -309,7 +326,7 @@ export default function LiveContent({
               </Field>
             )}
             <Field id="live-state" label={c.form.state}>
-              <select id="live-state" value={state} onChange={(e) => setState(e.target.value)} className={FIELD}>
+              <select id="live-state" value={state} disabled={busy} onChange={(e) => { setState(e.target.value); setWaitlistError(null); setWaitDone(false); }} className={FIELD}>
                 {ALL_STATES.map((s) => (
                   <option key={s} value={s}>{`${stateLaw(s)?.name ?? s} (${s})`}</option>
                 ))}
@@ -327,16 +344,17 @@ export default function LiveContent({
                 <p className="text-[16px] font-semibold text-slate-900">{NOT_OPEN_COPY[locale].title(stateLaw(state)?.name ?? state)}</p>
                 <p className="mt-1 text-[14.5px] text-slate-600">{NOT_OPEN_COPY[locale].body}</p>
                 {waitDone ? (
-                  <p className="mt-3 text-[15px] font-semibold text-green-700" role="status">✓</p>
+                  <p className="mt-3 text-[15px] font-semibold text-green-700" role="status">{locale === "es" ? "Estás en la lista de espera." : "You’re on the waitlist."}</p>
                 ) : (
                   <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                     <label htmlFor="live-wait" className="sr-only">{c.form.email}</label>
-                    <input id="live-wait" type="email" value={waitEmail} onChange={(e) => setWaitEmail(e.target.value)} placeholder="name@example.com" className={FIELD} />
-                    <button type="button" onClick={joinWaitlist} disabled={busy} className="pressable h-12 shrink-0 rounded-full bg-blue-900 px-5 text-[15px] font-semibold text-white">
-                      {locale === "es" ? "Avísenme" : "Notify me"}
+                    <input id="live-wait" type="email" disabled={busy} value={waitEmail} onChange={(e) => setWaitEmail(e.target.value)} placeholder="name@example.com" className={FIELD} />
+                    <button type="submit" disabled={busy} className="pressable h-12 shrink-0 rounded-full bg-blue-900 px-5 text-[15px] font-semibold text-white">
+                      {busy ? WAITLIST_COPY[locale].pending : locale === "es" ? "Avísenme" : "Notify me"}
                     </button>
                   </div>
                 )}
+                {waitlistError && <p role="alert" className="mt-2 text-sm text-red-700">{WAITLIST_COPY[locale][waitlistError]}</p>}
               </div>
             )}
 
@@ -389,7 +407,12 @@ export default function LiveContent({
             <section className="card px-5 py-5">
               <h2 className="font-display text-[24px] font-bold text-blue-800">{c.report.title}</h2>
               <p className="mt-1 text-[15px] leading-relaxed text-slate-600">{c.report.intro}</p>
-              <input ref={fileInput} id="live-file" type="file" accept=".pdf,.html,.htm,.txt,application/pdf,text/html" multiple className="sr-only" onChange={(e) => addFiles(e.target.files)} data-testid="live-file" />
+              <p className="mt-2 text-sm font-medium text-blue-900">
+                {demo
+                  ? locale === "es" ? "Demo. Usa solo archivos de ejemplo. No se guarda nada." : "Demo. Use sample files only. Nothing is stored."
+                  : locale === "es" ? "Sube tu reporte solo aquí. Nunca lo envíes por WhatsApp." : "Upload your report here only. Never send it over WhatsApp."}
+              </p>
+              <input disabled={busy} ref={fileInput} id="live-file" type="file" accept=".pdf,.html,.htm,.txt,application/pdf,text/html" multiple className="sr-only" onChange={(e) => addFiles(e.target.files)} data-testid="live-file" />
               {files.length > 0 && (
                 <ul className="mt-3 space-y-2">
                   {files.map((f, i) => (
@@ -398,7 +421,7 @@ export default function LiveContent({
                         <Icon name="doc" size={18} className="shrink-0 text-blue-700" />
                         <span className="truncate">{f.name}</span>
                       </span>
-                      <button type="button" onClick={() => setFiles(files.filter((_, j) => j !== i))} className="pressable min-h-11 shrink-0 px-2 text-[14px] font-semibold text-blue-700 underline">
+                      <button type="button" disabled={busy} onClick={() => setFiles(files.filter((_, j) => j !== i))} className="pressable min-h-11 shrink-0 px-2 text-[14px] font-semibold text-blue-700 underline">
                         {c.report.remove}
                       </button>
                     </li>
@@ -416,10 +439,15 @@ export default function LiveContent({
                   {fileError}
                 </p>
               )}
-              <button type="button" onClick={upload} disabled={busy || files.length === 0} className={`${BIG_BUTTON} mt-3 bg-amber-400 text-blue-900 hover:bg-amber-300 disabled:bg-slate-200 disabled:text-slate-500`} data-testid="live-upload">
+              {expired && (
+                <button type="button" onClick={() => { setFiles([]); setToken(null); setStep("form"); }} className={`${BIG_BUTTON} mt-3 bg-blue-900 text-white`}>
+                  {locale === "es" ? "Volver al formulario" : "Return to form"}
+                </button>
+              )}
+              <button type="button" onClick={upload} disabled={busy || expired || files.length === 0} className={`${BIG_BUTTON} mt-3 bg-amber-400 text-blue-900 hover:bg-amber-300 disabled:bg-slate-200 disabled:text-slate-500`} data-testid="live-upload">
                 {busy ? c.report.uploading : c.report.upload}
               </button>
-              <button type="button" onClick={() => setStep("later")} className="pressable mt-2 min-h-11 w-full text-[15px] font-semibold text-blue-700 underline">
+              <button type="button" disabled={busy} onClick={() => { setFiles([]); setStep("later"); }} className="pressable mt-2 min-h-11 w-full text-[15px] font-semibold text-blue-700 underline">
                 {c.report.later}
               </button>
               <p className="mt-2 text-[13.5px] leading-snug text-slate-500">{c.privacy}</p>
@@ -448,13 +476,16 @@ export default function LiveContent({
               {/* The provider is named only once its partner link exists (monitoring/offer.ts). */}
               <h3 className="font-display text-[17px] font-semibold text-blue-800">{identityIq.url ? c.guide.identityTitle : c.guide.monitorTitle}</h3>
               <p className="mt-1 text-[15px] leading-snug text-slate-600">{identityIq.url ? c.guide.identityBody : c.guide.monitorBody}</p>
+              <p className="mt-1 text-sm leading-snug text-slate-700">
+                {identityIq.url ? c.guide.identityNote : c.guide.monitorNote}{" "}
+                {identityIq.url && `${MONITORING_OFFER.priceLabel} ${locale === "es" ? "al mes" : "a month"}.`}
+              </p>
+              <p className="mt-1 text-sm leading-snug text-slate-700">{identityIq.disclosure[locale]}</p>
               {identityIq.url && (
                 <a href={identityIq.url} target="_blank" rel="noreferrer sponsored" className="pressable mt-2 inline-flex min-h-11 items-center text-[15px] font-semibold text-blue-700 underline">
                   {c.guide.identityLink}
                 </a>
               )}
-              <p className="mt-1 text-[13px] leading-snug text-slate-500">{identityIq.url ? c.guide.identityNote : c.guide.monitorNote}</p>
-              <p className="mt-1 text-[13px] leading-snug text-slate-500">{identityIq.disclosure[locale]}</p>
             </section>
           </div>
         )}
@@ -465,9 +496,9 @@ export default function LiveContent({
               <CharacterAvatar character="assistant" size={64} className="ring-4 ring-blue-100" />
             </div>
             <p className="mt-2 text-[12px] font-semibold text-slate-500">{c.altiTag}</p>
-            <h2 className="mt-1 font-display text-[24px] font-bold text-blue-800">{step === "done" ? c.report.done : c.report.later}</h2>
-            <p className="mx-auto mt-2 max-w-md text-[15.5px] leading-relaxed text-slate-600">{step === "done" ? c.report.doneBody : c.report.laterNote}</p>
-            {step === "done" && <p className="mx-auto mt-2 max-w-md text-[14px] text-slate-500">{c.report.reading}</p>}
+            <h2 className="mt-1 font-display text-[24px] font-bold text-blue-800">{step === "done" ? demo ? "Demo" : c.report.done : c.report.later}</h2>
+            <p className="mx-auto mt-2 max-w-md text-[15.5px] leading-relaxed text-slate-600">{step === "done" ? demo ? (locale === "es" ? "Archivo de prueba validado. No se guardó ni se enviará a revisión." : "Sample file checked. It was not saved or sent for review.") : c.report.doneBody : c.report.laterNote}</p>
+            {step === "done" && !demo && <p className="mx-auto mt-2 max-w-md text-[14px] text-slate-500">{c.report.reading}</p>}
             {step === "later" && (
               <button type="button" onClick={() => setStep("report")} className={`${BIG_BUTTON} mx-auto mt-4 max-w-sm bg-amber-400 text-blue-900`}>
                 {c.report.upload}

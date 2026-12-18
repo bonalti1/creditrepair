@@ -6,6 +6,7 @@ import OptionComparison, { type ComparisonPrice } from "@/components/service/Opt
 import { useLocale } from "@/lib/i18n";
 import { OPTION_NAME, type ServiceOption } from "@/lib/service/options";
 import { useServiceOption } from "@/lib/service/useServiceOption";
+import { COMPLETE_RESPONSIBILITIES } from "@/lib/service/clientAvailability";
 import { offeredOptions } from "@/lib/service/diyLaunch";
 import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 
@@ -37,18 +38,16 @@ export default function OptionSwitcher({
   const diy = useDiyOffered();
   if (!hydrated) return null;
 
-  const options = offeredOptions(diy || signed === "diy" || option === "diy");
+  const options = offeredOptions(diy || signed === "diy");
   const single = options.length === 1;
-  const current = single ? "full_service" : (signed ?? chosen);
+  const current = signed ?? chosen;
   return (
     <main className="animate-rise space-y-5">
       <header className="px-1">
         <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-slate-900">{single ? (es ? "Mi servicio" : "My service") : es ? "Mi opción" : "My option"}</h1>
         <p className="mt-2 text-[15px] leading-relaxed text-slate-500">
           {single
-            ? es
-              ? `Tienes ${OPTION_NAME.full_service.es}: tú decides qué es inexacto, y nuestro equipo prepara y envía tus cartas.`
-              : `You have ${OPTION_NAME.full_service.en}: you decide what is inaccurate, and our team prepares and mails your letters.`
+            ? COMPLETE_RESPONSIBILITIES[locale]
             : current
             ? es
               ? `Hoy tienes ${OPTION_NAME[option].es}. Puedes cambiar cuando quieras: conservas todo lo que ya hiciste.`

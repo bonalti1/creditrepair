@@ -63,6 +63,7 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
   const base = `/webinar/${slug}/sala/clase`;
   const [snap, setSnap] = useState<ViewerSnapshot | null>(null);
   const revision = useRef<number | null>(null);
+  const [pollFailure, setPollFailure] = useState(false);
   useEffect(() => {
     if (!live) return;
     let stop = false;
@@ -70,13 +71,20 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
     const poll = async () => {
       try {
         const res = await fetch(revision.current === null ? base : `${base}?rev=${revision.current}`, { cache: "no-store" });
+        if (stop) return;
+        setPollFailure(res.status !== 200 && res.status !== 204);
+        if ([401, 404, 409].includes(res.status)) {
+          setSnap(null);
+          revision.current = null;
+          return;
+        }
         if (res.status === 200) {
           const next = (await res.json()) as ViewerSnapshot;
           revision.current = next.revision;
           setSnap(next);
         }
       } catch {
-        // A dropped connection: try again on the next beat.
+        if (!stop) setPollFailure(true);
       }
       if (!stop) timer = window.setTimeout(poll, (document.hidden ? 10_000 : 3_000) + Math.random() * 700);
     };
@@ -96,9 +104,13 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
   const videoWanted = (live && Boolean(snap?.started) && !snap?.ended) || demo;
   const [videoOff, setVideoOff] = useState(false);
   const [videoTry, setVideoTry] = useState(0);
+  const attempted = useRef(-1);
+  const [missingMedia, setMissingMedia] = useState(false);
   const { join: joinVideo, leave: leaveVideo, status: videoStatus } = video;
   useEffect(() => {
-    if (!videoWanted || videoOff || (videoStatus !== "idle" && !(demo && videoStatus === "left"))) return;
+    if (!videoWanted || videoOff || videoStatus === "joined" || videoStatus === "joining") return;
+    if (live && attempted.current === videoTry) return;
+    if (demo && videoStatus === "error") return;
     let stop = false;
     let again: number | undefined;
     void (async () => {
@@ -106,18 +118,21 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
       if (stop) return;
       if (!res || res.status !== 200) {
         // 204: the video isn't set up; the class goes on without it. 202: the demo's host isn't in yet.
-        if (res?.status === 204) setVideoOff(true);
+        if (live || res?.status === 204) setVideoOff(true);
         else if (demo) again = window.setTimeout(() => setVideoTry((n) => n + 1), 15_000);
         return;
       }
       const pass = (await res.json().catch(() => null)) as { url?: string; token?: string } | null;
-      if (!stop && pass?.url && pass.token) await joinVideo({ url: pass.url, token: pass.token }, { camera: false, mic: false });
+      if (stop) return;
+      attempted.current = videoTry;
+      if (!pass?.url || !pass.token) return setVideoOff(true);
+      await joinVideo({ url: pass.url, token: pass.token }, { camera: false, mic: false });
     })();
     return () => {
       stop = true;
       window.clearTimeout(again);
     };
-  }, [videoWanted, videoOff, videoStatus, slug, joinVideo, demo, firstName, videoTry]);
+  }, [videoWanted, videoOff, videoStatus, slug, joinVideo, demo, firstName, videoTry, live]);
   // The demo: when the host has left for a minute, leave too (no minutes spent on an empty room), and wait for them again.
   const hostIn = video.people.some((p) => p.team);
   useEffect(() => {
@@ -126,8 +141,24 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
     return () => window.clearTimeout(timer);
   }, [demo, videoStatus, hostIn, leaveVideo]);
   useEffect(() => {
-    if (live && snap?.ended && videoStatus === "joined") void leaveVideo();
-  }, [live, snap?.ended, videoStatus, leaveVideo]);
+    if (live && !videoWanted && videoStatus === "joined") void leaveVideo();
+  }, [live, videoWanted, videoStatus, leaveVideo]);
+
+  // A room pass or a connected socket is not proof of media. Record only
+  // intervals where the browser is receiving a playable track from the team.
+  const playing = videoStatus === "joined" && video.people.some(p => p.team && !p.local && (p.audio || p.video || p.screen || p.screenAudio));
+  useEffect(() => {
+    if (!live || !videoWanted || playing || videoStatus !== "joined") return;
+    const timer = window.setTimeout(() => setMissingMedia(true), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [live, videoWanted, playing, videoStatus]);
+  const videoFailed = live && videoWanted && !playing && (videoOff || videoStatus === "error" || videoStatus === "left" || missingMedia);
+  async function retryVideo() {
+    await leaveVideo();
+    setVideoOff(false);
+    setMissingMedia(false);
+    setVideoTry(n => n + 1);
+  }
   const picture = mainPicture(video.people);
   const others = video.people.filter((p) => !p.local && p.video && p.video !== picture?.track).slice(0, 3);
   const onStageNow = Boolean(video.me && (video.me.canSend.includes("video") || video.me.canSend.includes("audio")));
@@ -157,6 +188,14 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
     },
     [base],
   );
+  useEffect(() => {
+    if (!live || !videoWanted || (!playing && !videoFailed)) return;
+    const beat = () => void post({ action: "presence", playing });
+    beat();
+    const timer = window.setInterval(beat, playing ? 30_000 : 60_000);
+    return () => window.clearInterval(timer);
+  }, [live, videoWanted, playing, videoFailed, post]);
+
   const problem = useCallback(
     (status: number) => setNotice(status === 429 ? CLASS_COPY[locale].tooMany : status === 409 ? CLASS_COPY[locale].ended : CLASS_COPY[locale].failed),
     [locale],
@@ -375,6 +414,16 @@ export default function LiveClass({ slug, locale: initialLocale, host, firstName
           </div>
         )}
 
+        {live && (pollFailure || videoFailed) && (
+          <div className="absolute inset-x-4 top-16 z-30 mx-auto max-w-sm rounded-xl bg-white p-4 text-sm text-slate-900 shadow-lg" role="alert" data-testid="class-connection-error">
+            {pollFailure
+              ? locale === "es" ? "Se perdió la conexión con la clase." : "Class connection lost."
+              : locale === "es" ? "No recibimos el audio o video del equipo. Puedes usar el chat." : "No audio or video from the team yet. You can still use chat."}
+            <button type="button" className="mt-2 block min-h-10 rounded-full bg-slate-900 px-4 font-semibold text-white" onClick={() => pollFailure ? window.location.reload() : void retryVideo()}>
+              {locale === "es" ? "Volver a conectar" : "Reconnect"}
+            </button>
+          </div>
+        )}
         {/* top bar */}
         <div className="absolute inset-x-3 top-3 flex items-center gap-2">
           <span className="flex items-center gap-1.5 rounded-lg bg-[#E5484D] px-[9px] py-[5px] text-[12px] font-semibold tracking-[0.08em]">

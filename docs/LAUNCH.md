@@ -15,8 +15,7 @@ the accounts to open). This screen is the same list, checked.
 **Go live** (the first tab):
 
 - A navy band: **N of M ready** (required items only), a progress bar, and
-  one line: either "Every required item is ready. The business can serve real
-  clients." or "Not ready to go live yet". It says *ready* only when **every**
+  a summary of readiness for the approved pilot. It says *ready* only when **every**
   required item is "Ready": "Needs a check", "Owner ticks by hand", "late" and
   "Failing" never count (`summarize` in `src/lib/launch/status.ts`, tested
   item by item). Recommended and later items are counted apart and never hold
@@ -50,6 +49,24 @@ health card links here.
 **On the Overview** (`/equipo/control`): while the business is not live, an
 administrator sees a compact "9 · Launch readiness: N of M ready" card with the
 next item and a link here.
+
+## Pilot checks
+
+The checklist records the owner’s decisions without enabling services.
+Follow [GO-LIVE.md](GO-LIVE.md) to verify the production domain and health
+alerts, restore a case and private file in isolation, assign the daily report
+reviewer and backup, and record the pilot scope approved by the owner.
+Reopen a check when the setup or approval changes. Keep notes free of
+personal information, documents and credentials.
+
+Use `MONITORING_PROVIDER=manual` for reviewed uploads. Missing, demo and
+unimplemented report sources block readiness and report a failed rounds
+heartbeat. A live Lob key and webhook secret are both required for the
+controlled mail test. Confirm actual posting before considering work complete.
+
+Public `/api/health` checks uptime only. The protected response requires
+both the full launch checklist and integration checks for
+`readyForCustomers`. Only outstanding item keys are shown from the checklist.
 
 ## Statuses
 

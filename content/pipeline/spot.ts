@@ -1,3 +1,4 @@
+import { selfServiceOffer } from "../../src/lib/content/positioning";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -130,6 +131,7 @@ export function checkSpot(spot: Spot, lock: Lock): SpotProblem[] {
   const problems: SpotProblem[] = [];
 
   for (const { where, text } of spotTexts(spot, lock)) {
+    if (selfServiceOffer(text)) problems.push({ where, problem: "Only Credalti Complete can be offered." });
     for (const v of checkMarketingCopy(text) as GuardrailViolation[]) {
       problems.push({ where, problem: `claim rule "${v.rule}" matched "${v.match}"` });
     }

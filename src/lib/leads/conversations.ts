@@ -28,18 +28,20 @@ const VERSION = "2021-04-15";
 const CONTACT_ID = /^[A-Za-z0-9_-]{4,64}$/;
 
 export function conversationProviderName(env: Record<string, string | undefined> = process.env): ConversationProviderName {
-  return env.LEAD_CONVERSATIONS_PROVIDER === "highlevel" && env.HIGHLEVEL_API_TOKEN && env.HIGHLEVEL_LOCATION_ID ? "highlevel" : "none";
+  return env.LEAD_CONVERSATIONS_PROVIDER === "highlevel" && env.HIGHLEVEL_API_TOKEN?.trim() && env.HIGHLEVEL_LOCATION_ID?.trim() ? "highlevel" : "none";
 }
 
 type Fetch = typeof fetch;
 
 export function highlevelConversations(env: Record<string, string | undefined>, fetcher: Fetch = fetch): ConversationProvider {
-  const token = env.HIGHLEVEL_API_TOKEN ?? "";
-  const location = env.HIGHLEVEL_LOCATION_ID ?? "";
+  const token = env.HIGHLEVEL_API_TOKEN?.trim() ?? "";
+  const location = env.HIGHLEVEL_LOCATION_ID?.trim() ?? "";
   const get = async (path: string) => {
     const res = await fetcher(`${API}${path}`, {
       headers: { Authorization: `Bearer ${token}`, Version: VERSION, Accept: "application/json" },
       signal: AbortSignal.timeout(6000),
+      redirect: "error",
+      cache: "no-store",
     });
     if (!res.ok) throw new Error(`HighLevel ${res.status}`);
     return (await res.json()) as Record<string, unknown>;
@@ -47,19 +49,29 @@ export function highlevelConversations(env: Record<string, string | undefined>, 
   return {
     name: "highlevel",
     async messages(contactId) {
+      if (!token || !location) return { ok: false, reason: "missing_configuration" };
       if (!CONTACT_ID.test(contactId)) return { ok: false, reason: "bad_contact" };
       try {
         const search = await get(`/conversations/search?locationId=${encodeURIComponent(location)}&contactId=${encodeURIComponent(contactId)}&limit=1`);
-        const conversation = (search.conversations as Array<Record<string, unknown>> | undefined)?.[0];
-        if (!conversation?.id) return { ok: true, messages: [] };
+        if (!Array.isArray(search.conversations)) return { ok: false, reason: "invalid_search" };
+        if (search.conversations.length === 0) return { ok: true, messages: [] };
+        const conversation = search.conversations[0] as Record<string, unknown>;
+        if (!conversation?.id || (conversation.contactId && conversation.contactId !== contactId)
+            || (conversation.locationId && conversation.locationId !== location)) {
+          return { ok: false, reason: "conversation_mismatch" };
+        }
         const page = await get(`/conversations/${encodeURIComponent(String(conversation.id))}/messages?limit=40`);
-        const raw = ((page.messages as Record<string, unknown> | undefined)?.messages ?? page.messages ?? []) as Array<Record<string, unknown>>;
-        const messages = (Array.isArray(raw) ? raw : [])
+        const raw = ((page.messages as Record<string, unknown> | undefined)?.messages ?? page.messages) as Array<Record<string, unknown>>;
+        if (!Array.isArray(raw) || raw.some((m) => !m || (m.contactId && m.contactId !== contactId)
+          || (m.locationId && m.locationId !== location) || (m.conversationId && m.conversationId !== conversation.id))) {
+          return { ok: false, reason: "invalid_messages" };
+        }
+        const messages = raw
           .filter((m) => typeof m.body === "string" && m.body.trim())
           .map(
-            (m): LeadMessage => ({
-              id: `hl-${String(m.id ?? Math.random())}`,
-              at: new Date(String(m.dateAdded ?? m.createdAt ?? Date.now())).toISOString(),
+            (m, i): LeadMessage => ({
+              id: `hl-${String(m.id ?? `${conversation.id}-${i}`)}`,
+              at: new Date(String(m.dateAdded ?? m.createdAt)).toISOString(),
               role: m.direction === "inbound" ? "user" : "assistant",
               source: "highlevel",
               text: String(m.body).slice(0, 4000),
@@ -68,7 +80,7 @@ export function highlevelConversations(env: Record<string, string | undefined>, 
           .sort((a, b) => a.at.localeCompare(b.at));
         return { ok: true, messages };
       } catch (error) {
-        return { ok: false, reason: error instanceof Error ? error.message.slice(0, 80) : "error" };
+        return { ok: false, reason: error instanceof Error && /^HighLevel \d{3}$/.test(error.message) ? error.message : "unavailable" };
       }
     },
   };

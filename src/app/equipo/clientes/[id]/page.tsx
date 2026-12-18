@@ -105,7 +105,7 @@ const ROUND_STATUS: Record<RoundStatus, { label: { es: string; en: string }; ton
   draft: { label: { es: "En preparación", en: "Being prepared" }, tone: "bg-slate-100 text-slate-600" },
   ready: { label: { es: "Lista para enviar", en: "Ready to send" }, tone: "bg-blue-50 text-blue-700" },
   mailed: { label: { es: "Enviada", en: "Mailed" }, tone: "bg-green-50 text-green-700" },
-  responded: { label: { es: "Con respuesta", en: "Answered" }, tone: "bg-green-50 text-green-700" },
+  responded: { label: { es: "Reporte recibido", en: "Report received" }, tone: "bg-green-50 text-green-700" },
 };
 
 const MAIL_STATUS: Record<MailStatus, { label: { es: string; en: string }; tone: string }> = {
@@ -831,7 +831,21 @@ export default function ClientePage() {
             <SectionTitle>
               <span id="cartas" className="scroll-mt-28">{t("Rondas y cartas", "Rounds and letters")}</span>
             </SectionTitle>
-            {rounds.length === 0 ? (
+            {client.awaitingMailConfirmation && (
+              <div className="mb-3 rounded-2xl bg-amber-50 px-5 py-4 text-[14px] text-blue-900" data-testid="posting-pending">
+                <p className="font-semibold">{t(`Ronda ${client.mailPendingRound} · envío sin confirmar`, `Round ${client.mailPendingRound} · posting unconfirmed`)}</p>
+                <p>{t("Verifica cada envío con el proveedor. No dupliques las cartas ni cobres esta ronda.", "Check each submission with the provider. Do not duplicate letters or charge for this round.")}</p>
+                <ul className="mt-2 space-y-1">
+                  {client.pendingLetters?.map((letter, i) => (
+                    <li key={i} className="break-words">
+                      {letter.recipient} · {letter.state === "posted" ? t("Envío confirmado", "Posted") : letter.state === "pending" ? t("Pendiente", "Unconfirmed") : t("Revisar", "Needs review")}
+                      {letter.reference && <span className="block font-mono text-xs">{letter.reference}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {rounds.length === 0 ? client.awaitingMailConfirmation ? null : (
               <div className="card px-5 py-6 text-[15px] leading-snug text-slate-500">
                 {t("Todavía no hay cartas. El sistema las prepara cuando el cliente termina su revisión.", "No letters yet. The system prepares them when the client finishes their review.")}
               </div>

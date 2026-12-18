@@ -1,4 +1,6 @@
-import { BRAND } from "../brand";
+import { getAdminClient } from "../supabase/admin";
+import { contactOptedOut } from "../autopilot/consent";
+import { optReply } from "../autopilot/optout";
 import { assertClaimGuardrails } from "../compliance/guardrails";
 import { DEFAULT_SERVICE_MODE as SERVICE_MODE, type ServiceMode } from "../service/mode";
 
@@ -104,28 +106,23 @@ function renderMessageEs(event: WhatsAppEvent, mode: ServiceMode): string {
   }
 }
 
-// What the assistant says on WhatsApp without the model. Every automated message is
-// sent with the AI mark in front (see the webhook), and says it is AI itself.
+export { CLIENT_FALLBACK_REPLIES, CLIENT_FALLBACK_REPLY, LEAD_GREETING, LEAD_GREETINGS } from "./whatsappReplies";
 
-/** To a client, when the coach is not available or its reply was held back (Spanish). */
-export const CLIENT_FALLBACK_REPLY = `¡Gracias por tu mensaje! Soy ${BRAND.assistant}, el asistente de IA de ${BRAND.name}. En la app puedes revisar tu reporte y ver cómo van tus cartas. Si tienes una pregunta sobre tu crédito, escríbela y te respondo aquí mismo. Si prefieres hablar con una persona del equipo, dilo y te conectamos. 🙂`;
-
-/**
- * To someone who is not a client yet. Sales comes first: the assistant introduces
- * itself once, says a person will write, and then stays quiet.
- */
-export const LEAD_GREETING = `¡Hola! Soy ${BRAND.assistant}, el asistente de IA de ${BRAND.name}. Gracias por escribir. Una persona de nuestro equipo te responde aquí mismo en un momento para explicarte cómo trabajamos. 🙂`;
-
-/** Both, in each language: the client's (profiles.locale), or the language a lead wrote in; English otherwise. */
-export const CLIENT_FALLBACK_REPLIES: Record<"es" | "en", string> = {
-  en: `Thanks for your message! I'm ${BRAND.assistant}, ${BRAND.name}'s AI assistant. In the app you can review your report and see how your letters are doing. If you have a question about your credit, write it here and I'll answer right here. If you'd rather talk to a person on our team, just say so and we'll connect you. 🙂`,
-  es: CLIENT_FALLBACK_REPLY,
-};
-
-export const LEAD_GREETINGS: Record<"es" | "en", string> = {
-  en: `Hi! I'm ${BRAND.assistant}, ${BRAND.name}'s AI assistant. Thanks for writing. A person on our team will answer you right here in a moment to explain how we work. 🙂`,
-  es: LEAD_GREETING,
-};
+/** Check again at provider dispatch, including staff/partner reminders and
+ * legacy direct sends. Only a fixed acknowledgement of STOP may pass while
+ * suppressed. A read failure or missing admin connection prevents dispatch. */
+async function allowDispatch(to: string, context: string, body: string): Promise<boolean> {
+  const phone = "+" + to.replace(/^\+/, "");
+  if (!/^\+[1-9]\d{7,14}$/.test(phone)) return false;
+  const db = getAdminClient();
+  if (!db) throw new Error("Message preferences unavailable");
+  const stopped = await contactOptedOut(db, { phone });
+  if (context === "whatsapp:opt-keyword") {
+    const kind = stopped ? "opt_out" : "opt_in";
+    return body === optReply(kind, "en") || body === optReply(kind, "es");
+  }
+  return !stopped;
+}
 
 /** A status message in the client's language and in the words of the client's option (full service when not given). */
 export async function sendWhatsApp(
@@ -150,10 +147,11 @@ export async function sendWhatsAppText(
 
   const token = process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  if (!token || !phoneId) return { sent: false };
+  if (!token || !phoneId || !(await allowDispatch(toPhoneE164, context, message))) return { sent: false };
 
   const res = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       messaging_product: "whatsapp",
@@ -181,10 +179,11 @@ export async function sendWhatsAppTemplate(
 
   const token = process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  if (!token || !phoneId) return { sent: false, id: null };
+  if (!token || !phoneId || !(await allowDispatch(toPhoneE164, context, template.rendered))) return { sent: false, id: null };
 
   const res = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       messaging_product: "whatsapp",

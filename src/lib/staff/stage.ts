@@ -14,7 +14,7 @@ import { addressBookHref, missingFurnisherAddresses } from "../mail/sendPlan";
 import { responseWindowStart, returnReason } from "../mail/tracking";
 import { billingContextFor } from "./billing";
 import { intakeExceptions } from "../intake/exceptions";
-import { documentRejected } from "../fulfillment/documents";
+import { currentReview, documentRejected, pendingDocumentReview } from "../fulfillment/documents";
 import { REQUIRED_DOCUMENTS, type DocumentKind, type StaffClient, type StaffLetter, type StaffMailRequest, type StaffRound } from "./types";
 import { dateLocale, listJoin, type StaffLocale, staffLocaleFallback } from "./i18n/locale";
 
@@ -86,6 +86,7 @@ export const STAGE_ORDER = [
   "report_pending",
   "client_review_pending",
   "ready_to_send",
+  "mail_pending",
   "waiting_on_bureaus",
   "results_in",
   "next_round_ready",
@@ -150,8 +151,8 @@ const STAGES_ES: Record<Stage, StageInfo> = {
   report_pending: {
     label: "Falta el reporte",
     short: "Reporte",
-    description: "El cliente activa su monitoreo de crédito. El sistema importa el reporte en cuanto tiene acceso.",
-    actor: "client",
+    description: "El equipo verifica la fuente e importa el primer reporte completo.",
+    actor: "staff",
   },
   client_review_pending: {
     label: "En revisión del cliente",
@@ -165,17 +166,23 @@ const STAGES_ES: Record<Stage, StageInfo> = {
     description: "El cliente terminó su revisión y la primera ronda de cartas está preparada. El equipo la envía.",
     actor: "staff",
   },
+  mail_pending: {
+    label: "Envío postal sin confirmar",
+    short: "Sin confirmar",
+    description: "El equipo verifica cada carta con el proveedor antes de reenviar o contar la ronda como enviada.",
+    actor: "staff",
+  },
   waiting_on_bureaus: {
     label: "Esperando a los burós",
     short: "Con los burós",
-    description: `Las cartas van en camino. Los burós tienen ${RESPONSE_WINDOW_DAYS} días para responder y el sistema vuelve a importar el reporte solo.`,
+    description: `El equipo revisa la confirmación del envío y la fecha estimada del próximo reporte.`,
     actor: "system",
   },
   results_in: {
-    label: "Llegaron respuestas",
-    short: "Respuestas",
-    description: "Llegó el reporte nuevo. El sistema lo compara con el anterior y prepara la siguiente ronda.",
-    actor: "system",
+    label: "Reporte nuevo",
+    short: "Revisión",
+    description: "El equipo revisa el reporte nuevo y confirma las respuestas de los burós antes de decidir el siguiente paso.",
+    actor: "staff",
   },
   next_round_ready: {
     label: "Siguiente ronda lista",
@@ -242,8 +249,8 @@ const STAGES_EN: Record<Stage, StageInfo> = {
   report_pending: {
     label: "Report missing",
     short: "Report",
-    description: "The client turns on their credit monitoring. The system imports the report as soon as it has access.",
-    actor: "client",
+    description: "The team checks the source and imports the first complete report.",
+    actor: "staff",
   },
   client_review_pending: {
     label: "Client reviewing",
@@ -257,17 +264,23 @@ const STAGES_EN: Record<Stage, StageInfo> = {
     description: "The client finished their review and the first round of letters is ready. The team sends it.",
     actor: "staff",
   },
+  mail_pending: {
+    label: "Posting unconfirmed",
+    short: "Unconfirmed",
+    description: "Verify every letter with the provider before resending or counting the round as mailed.",
+    actor: "staff",
+  },
   waiting_on_bureaus: {
     label: "Waiting on the bureaus",
     short: "With bureaus",
-    description: `The letters are on their way. The bureaus have ${RESPONSE_WINDOW_DAYS} days to answer, and the system pulls the report again on its own.`,
+    description: `Check mailing confirmation and the estimated report review date.`,
     actor: "system",
   },
   results_in: {
-    label: "Answers are in",
-    short: "Answers",
-    description: "The new report is in. The system compares it with the last one and prepares the next round.",
-    actor: "system",
+    label: "New report received",
+    short: "Review",
+    description: "Review the new report and confirm any bureau replies before deciding the next step.",
+    actor: "staff",
   },
   next_round_ready: {
     label: "Next round ready",
@@ -426,6 +439,12 @@ export function missingDocuments(client: StaffClient): DocumentKind[] {
   return REQUIRED_DOCUMENTS.filter((kind) => !client.documents.includes(kind) || documentRejected(client, kind));
 }
 
+/** A staff decision is distinct from a missing upload. Never ask the client to
+ * replace a valid photo just because a reviewer has not seen it yet. */
+export function pendingDocumentReviews(client: StaffClient) {
+  return (["government_id", "proof_of_address"] as const).filter((kind) => pendingDocumentReview(client, kind));
+}
+
 /** True once the client finished the program (graduation, program_completions): the service ended by their own choice. */
 export function graduated(client: StaffClient): boolean {
   return Boolean(client.graduation) && !client.agreementCancelledAt;
@@ -499,7 +518,8 @@ function baseStage(client: StaffClient, now: Date): Stage {
   if (!client.signedUpAt) return "lead";
   if (!client.agreementSignedAt) return "agreement_pending";
   if (workStartsAt(client, now)) return "cancellation_window";
-  if (missingDocuments(client).length > 0) return "documents_pending";
+  if (client.awaitingMailConfirmation) return "mail_pending";
+  if (missingDocuments(client).length > 0 || pendingDocumentReviews(client).length > 0) return "documents_pending";
   if (!client.report) return "report_pending";
 
   const latest = latestRound(client);
@@ -692,11 +712,8 @@ function responseOverdue(client: StaffClient, now: Date): StaffRound | null {
   // Overdue only once the system's own re-pull date has passed (rounds/timing.ts): before it, nobody
   // expects a new report. The window itself runs from receipt (mail/tracking.ts: responseWindowStart).
   const repull = roundRepullAt(latest);
-  if (!repull || now.getTime() <= repull.getTime()) return null;
-  // A report pulled once the window closed would already show the answers.
-  const start = responseWindowStart(latest) ?? latest.mailedAt;
-  const windowEnd = addDays(start, RESPONSE_WINDOW_DAYS);
-  if (client.report && new Date(client.report.pulledAt).getTime() >= windowEnd.getTime()) return null;
+  if (!repull || now.getTime() < repull.getTime()) return null;
+  if (client.report && Date.parse(client.report.pulledAt) >= repull.getTime()) return null;
   return latest;
 }
 
@@ -727,6 +744,9 @@ const DIY_MAILING_EXCEPTIONS: readonly ExceptionKind[] = ["furnisher_address_mis
 /** Every exception that applies right now, whether or not someone marked it handled. */
 function openExceptions(client: StaffClient, now: Date, context: StaffContext = {}): StaffException[] {
   const found = allOpenExceptions(client, now, context);
+  if (graduated(client) || serviceEndPending(client)) {
+    return found.filter((e) => ["question_waiting", "service_end_requested", "payment_past_due"].includes(e.kind));
+  }
   if (!isDiy(client)) return found;
   const mailing = Boolean(openMailRequest(client));
   const kept = found.filter((e) => DIY_EXCEPTIONS.includes(e.kind) || (mailing && DIY_MAILING_EXCEPTIONS.includes(e.kind)));
@@ -833,7 +853,7 @@ function allOpenExceptions(client: StaffClient, now: Date, context: StaffContext
   }
 
   const missing = missingDocuments(client);
-  if (client.agreementSignedAt && missing.length > 0) {
+  if (client.agreementSignedAt && !workStartsAt(client, now) && missing.length > 0) {
     const days = daysSince(client.agreementSignedAt, now);
     if (days > DOCUMENTS_GRACE_DAYS) {
       found.push({
@@ -875,17 +895,18 @@ function allOpenExceptions(client: StaffClient, now: Date, context: StaffContext
 
     // While letters are out, the response window decides when a new report is
     // due, so an old report is only a problem before sending or after answers.
-    if (reportAge > FRESH_REPORT_DAYS && latestRound(client)?.status !== "mailed") {
+    if (reportAge > FRESH_REPORT_DAYS && !client.awaitingMailConfirmation && latestRound(client)?.status !== "mailed") {
       found.push({
         key: "report_stale",
         kind: "report_stale",
         severity: "medium",
         sentence: L(
-          `Su reporte tiene ${daysPhrase(reportAge, "es")} y no se actualizó solo. Puede que su monitoreo esté inactivo.`,
-          `Their report is ${daysPhrase(reportAge, "en")} old and didn't refresh on its own. Their monitoring may be inactive.`,
+          `Su reporte tiene ${daysPhrase(reportAge, "es")} y se necesita uno nuevo. Verifica la fuente antes de contactar al cliente.`,
+          `Their report is ${daysPhrase(reportAge, "en")} old and needs refreshing. Check the report source before contacting the client.`,
         ),
-        actionLabel: L("Pedirle que revise su monitoreo", "Ask them to check their monitoring"),
-        action: "whatsapp",
+        actionLabel: L("Revisar e importar el reporte", "Review and import report"),
+        action: "open_client",
+        href: `/equipo/clientes/${client.id}#reporte`,
         since: addDays(client.report.pulledAt, FRESH_REPORT_DAYS).toISOString(),
       });
     }
@@ -989,16 +1010,35 @@ function allOpenExceptions(client: StaffClient, now: Date, context: StaffContext
       kind: "response_overdue",
       severity: "medium",
       sentence: L(
-        `La ronda ${overdueRound.number} se envió hace ${daysPhrase(days, "es")} y no ha llegado un reporte nuevo. Sin él no se sabe qué respondieron los burós.`,
-        `Round ${overdueRound.number} went out ${daysPhrase(days, "en")} ago and no new report has come in. Without it, we can't tell what the bureaus answered.`,
+        `La ronda ${overdueRound.number} se envió hace ${daysPhrase(days, "es")} y falta comparar el reporte nuevo. Revisa por separado las respuestas de los burós.`,
+        `Round ${overdueRound.number} went out ${daysPhrase(days, "en")} ago and a new report is due for comparison. Review bureau replies separately.`,
       ),
-      actionLabel: L("Pedirle que revise su monitoreo", "Ask them to check their monitoring"),
-      action: "whatsapp",
+      actionLabel: L("Revisar e importar el reporte", "Review and import report"),
+      action: "open_client",
+      href: `/equipo/clientes/${client.id}#reporte`,
       since: (roundRepullAt(overdueRound) ?? addDays(overdueRound.mailedAt, RESPONSE_WINDOW_DAYS)).toISOString(),
     });
   }
 
-  found.push(...intakeExceptions(client.intake, client.id, locale));
+  const checks = (client.intake ?? []).filter((record) => {
+    if (record.kind !== "government_id" && record.kind !== "proof_of_address") return true;
+    const at = client.documentUploadedAt?.[record.kind];
+    return !currentReview(client, record.kind) && (!at || at === record.documentUploadedAt);
+  });
+  for (const kind of pendingDocumentReviews(client)) {
+    const check = checks.filter((r) => r.kind === kind).sort((a, b) => b.at.localeCompare(a.at))[0];
+    if (check?.status === "needs_person") continue;
+    const at = client.documentUploadedAt?.[kind] ?? check?.at ?? client.createdAt;
+    found.push({
+      key: `document_check_needs_person:${kind}:${at}`,
+      kind: "document_check_needs_person",
+      severity: "medium",
+      sentence: L(`Revisa su ${documentNames([kind], "es")}. Falta confirmar la versión actual.`, `Review their ${documentNames([kind], "en")}. The latest upload needs confirmation.`),
+      actionLabel: L("Revisar el documento", "Review the document"),
+      action: "open_client", since: at, href: `/equipo/clientes/${client.id}#documentos`,
+    });
+  }
+  found.push(...intakeExceptions(checks, client.id, locale));
 
   // The post office's data could not confirm the client's own address (the
   // check before mailing, or a letter that came back). The client was asked
@@ -1112,6 +1152,7 @@ export function nextBillingStep(client: StaffClient, now: Date, locale: StaffLoc
 }
 
 function nextWorkStep(client: StaffClient, now: Date, locale: StaffLocale): AutomaticStep | null {
+  if (client.awaitingMailConfirmation) return null;
   const stage = clientStage(client, now);
   // Credalti DIY: preparing the next round is the client's (with Alti), not the team's.
   if (isDiy(client) && (stage === "with_client" || stage === "results_in" || stage === "ready_to_send")) return null;
@@ -1127,23 +1168,16 @@ function nextWorkStep(client: StaffClient, now: Date, locale: StaffLocale): Auto
   if (stage === "waiting_on_bureaus") {
     const round = latestRound(client);
     if (!round?.mailedAt || responseOverdue(client, now)) return null;
+    const scheduled = roundRepullAt(round);
+    if (scheduled && scheduled <= now && client.report && Date.parse(client.report.pulledAt) >= scheduled.getTime()) return null;
     // The re-pull date: 30 days from receipt plus the answer's buffer (rounds/timing.ts).
     const due = roundRepullAt(round) ?? addDays(responseWindowStart(round) ?? round.mailedAt, RESPONSE_WINDOW_DAYS);
     const when = onDay(due, now, locale);
-    return { text: es ? `Re-importar el reporte ${when}` : `Pull the report again ${when}`, at: due.toISOString() };
+    return { text: es ? `Re-importar el reporte ${when}` : `Report review due ${when}`, at: due.toISOString() };
   }
 
-  if (stage === "results_in") {
-    const mailed = lastMailedRound(client);
-    if (!mailed?.mailedAt) return null;
-    const cycleEnd = roundRepullAt(mailed) ?? addDays(mailed.mailedAt, RESPONSE_WINDOW_DAYS);
-    const due = cycleEnd.getTime() > now.getTime() ? cycleEnd : now;
-    const when = onDay(due, now, locale);
-    return {
-      text: es ? `Preparar las cartas de la ronda ${mailed.number + 1} ${when}` : `Prepare the round ${mailed.number + 1} letters ${when}`,
-      at: due.toISOString(),
-    };
-  }
+  // A report shows changes. Staff must check any reply before escalating.
+  if (stage === "results_in") return null;
 
   if (stage === "ready_to_send" && latestRound(client)?.status !== "ready") {
     // The review just finished and the letters are still being written.
@@ -1184,10 +1218,11 @@ export function nextStep(client: StaffClient, now: Date, locale: StaffLocale = s
       return person("client", L("Terminó el programa: sigue con su plan para construir crédito", "Finished the program: keeps building credit with their plan"));
     case "documents_pending": {
       const kinds = missingDocuments(client);
+      if (pendingDocumentReviews(client).length) return person("staff", L("Verificar los documentos actuales", "Review the latest documents"));
       return person("client", L(`Subir su ${documentNames(kinds, "es")}`, `Upload their ${documentNames(kinds, "en")}`));
     }
     case "report_pending":
-      return person("client", L("Activar su monitoreo de crédito", "Turn on their credit monitoring"));
+      return person("staff", L("Verificar la fuente e importar el primer reporte", "Check the source and import the first report"));
     case "client_review_pending": {
       const review = reviewProgress(client);
       return person("client", L(`Terminar su revisión (faltan ${review.pending} de ${review.total})`, `Finish their review (${review.pending} of ${review.total} left)`));
@@ -1195,16 +1230,20 @@ export function nextStep(client: StaffClient, now: Date, locale: StaffLocale = s
     case "ready_to_send":
     case "next_round_ready": {
       const round = latestRound(client);
-      if (sendBlockReason(client, now)) return person("client", L("Actualizar su reporte antes de enviar", "Refresh their report before sending"));
+      const block = sendBlockReason(client, now, { locale });
+      if (block) return person("staff", block);
       if (isDiy(client)) return person("staff", L(`Enviar las cartas que pidió («Envíenlas por mí»), ronda ${round?.number ?? 1}`, `Mail the letters they asked for ("Mail them for me"), round ${round?.number ?? 1}`));
       return person("staff", L(`Enviar la ronda ${round?.number ?? 1}`, `Send round ${round?.number ?? 1}`));
     }
     case "with_client":
       return person("client", L("Imprimir y enviar sus cartas (DIY); el equipo responde sus preguntas", "Print and mail their letters (DIY); the team answers their questions"));
+    case "mail_pending":
+      return person("staff", L("Verificar el envío con el proveedor antes de reenviar", "Verify posting with the provider before resending"));
     case "waiting_on_bureaus":
-      return person("client", L("Revisar su monitoreo: falta el reporte nuevo", "Check their monitoring: the new report is missing"));
+      if (!responseOverdue(client, now)) return person("staff", L("Conciliar el reporte guardado con la ronda abierta", "Reconcile the saved report with the open round"));
+      return person("staff", L("Verificar la fuente e importar el reporte nuevo", "Check the source and import the new report"));
     case "results_in":
-      return person("staff", L("Revisar el caso", "Review the case"));
+      return person("staff", L("Revisar el reporte y confirmar las respuestas antes de otra carta", "Check the report and confirm any replies before sending another letter"));
     case "paused":
       if (pausedForPayment(client)) return person("client", L("Actualizar su método de pago", "Update their payment method"));
       return person("staff", L("Nada marcado como inexacto: nada que enviar", "Nothing marked inaccurate: nothing to send"));
@@ -1235,6 +1274,7 @@ export function sendBlockReason(client: StaffClient, now: Date, context: StaffCo
     if (gate.code === "cancelled") return L("El cliente canceló su acuerdo. Sus cartas no se envían.", "The client cancelled their agreement. Their letters don't go out.");
     return gate.reason[locale];
   }
+  if (client.awaitingMailConfirmation) return L("En espera de confirmación postal.", "Awaiting mailing confirmation.");
   const stale = openExceptions(client, now).find((e) => e.kind === "report_stale");
   if (stale) {
     return L(
@@ -1242,6 +1282,7 @@ export function sendBlockReason(client: StaffClient, now: Date, context: StaffCo
       `The report is more than ${FRESH_REPORT_DAYS} days old. A recent one is needed before letters go out.`,
     );
   }
+  if (pendingDocumentReviews(client).length) return L("Revisa los documentos actuales antes de enviar.", "Review the latest documents before sending.");
   // A letter that says "this is identity theft" must not go out until the
   // client's identity theft report is on file to back it and to enclose.
   const identityTheft = openExceptions(client, now).find((e) => e.kind === "identity_theft_report_missing");

@@ -22,11 +22,10 @@ Database: migration `0017_partners_highlevel.sql` (`prospects.source…`,
 
 ## Rules that do not bend
 
-- **Sales happens in WhatsApp chat, never on a phone call.** A sale closed on a
-  call would fall under the FTC Telemarketing Sales Rule, which forbids
-  charging for credit repair before the results it promises; our per-round fee
-  depends on the sale being written. No HighLevel step may call the lead, or
-  book a call, to sell.
+- **Keep sales in writing.** No HighLevel step may call the lead or book a
+  call to sell. Require independent review of the full acquisition path,
+  sales practices and payment timing. Written chat alone cannot establish
+  which laws apply or authorize a charge.
 - **Do not send SMS offers.** Carriers forbid credit-repair marketing by text
   message, and a blocked number takes the whole sub-account with it. No SMS
   campaign, no SMS step in a workflow, no "text us" button. Conversations
@@ -48,7 +47,7 @@ Set these on the server (Render → Environment) and redeploy:
 | Variable | What |
 | --- | --- |
 | `HIGHLEVEL_WEBHOOK_SECRET` | A long random string (`openssl rand -hex 32`). HighLevel sends it with every lead. Without it the endpoint refuses everything (503). |
-| `HIGHLEVEL_INBOUND_WEBHOOK_URL` | The HighLevel Inbound Webhook URL from step 4. Falls back to `SALES_WEBHOOK_URL` (a Slack or n8n ping) when empty. https only. |
+| `HIGHLEVEL_INBOUND_WEBHOOK_URL` | Use the dedicated HTTPS workflow URL from step 4. Missing or invalid destinations leave stages queued. General sales alerts never receive stage payloads. |
 | `N8N_WEBHOOK_SECRET` | Already set for the other crons; the stage sync uses the same one. |
 | `PARTNER_LANDING_URL` | Optional: a HighLevel funnel where partners' links land (`docs/PARTNERS.md`). |
 
@@ -59,7 +58,11 @@ Set these on the server (Render → Environment) and redeploy:
 Every HighLevel form that feeds the app must show this text beside an
 **unchecked** checkbox that the person ticks themselves, and the workflow must
 send the same text in `consentText` (step 3). A lead without it is refused
-(422). The attorney should review the wording before ads run.
+(422). Include the recorded checkbox timestamp in `consentAt` using an ISO 8601
+date and time with its time zone. Map the actual form field in HighLevel.
+A missing, invalid or future timestamp leaves the lead in the inbox without
+permission for WhatsApp follow-up outside the reply window. The attorney
+should review the wording before ads run.
 
 > **Español:** Acepto que Credalti me contacte por WhatsApp sobre su servicio.
 > Puedo pedir que dejen de escribirme cuando quiera. No me pidan aquí mi número
@@ -105,6 +108,7 @@ from scratch**.
   "state": "{{contact.state}}",
   "goal": "{{contact.meta}}",
   "consentText": "Acepto que Credalti me contacte por WhatsApp sobre su servicio. Puedo pedir que dejen de escribirme cuando quiera. No me pidan aquí mi número de Seguro Social ni mi fecha de nacimiento.",
+  "consentAt": "<actual checkbox timestamp from this submission>",
   "campaign": "Formulario Casa propia",
   "utm": {
     "source": "{{contact.attribution_source.utm_source}}",
@@ -132,24 +136,35 @@ What the app does with a lead:
 
 | Case | Result |
 | --- | --- |
-| Same HighLevel contact again | The prospect is updated (email, consent if missing); the first campaign stays, the new one is kept as `lastTouch` |
+| Restricted state (Georgia) | Refused (422), with no prospect or waitlist entry |
+| Unopened state | Waitlisted, with no sales invitation |
+| Same HighLevel contact with a different phone | Refused (409). Verify both identifiers before resubmitting. Permission stays with the original number. |
+| Same HighLevel contact and phone again | The prospect is updated (email, consent if missing); the first campaign stays, the new one is kept as `lastTouch` |
 | Same phone, prospect open, less than 90 days old | Updated, not duplicated |
 | Same phone, prospect older than 90 days | The old prospect is closed (`lost_at`) and a new one starts |
 | Phone or contact already belongs to a client | Nothing new; the client's HighLevel contact id is linked |
-| The exact same delivery twice (a retry) | Answered from `webhook_receipts`; nothing happens twice |
+| The exact same delivery twice (a retry) | The receipt and all intake changes commit together. Concurrent retries return the original result. |
 | `ssn`, `dob`, `fecha_nacimiento`, `seguro_social`… anywhere | Dropped, name logged, value never stored |
 | No consent text, no US phone, no state | 422 with the reasons |
 
-Who gets the lead: the salesperson HighLevel assigned (if they are an active
-member of sales or an administrator), else the partner's salesperson, else the
-next active salesperson in turn (`team_settings.last_sales_assigned`), else the
-first administrator. With the team's round-robin on, a specialist is assigned
-too, as for a person added by hand.
+An existing active owner keeps the lead. New leads go to the named salesperson,
+then the partner's salesperson if available, then the next available sales rep
+in rotation, with an administrator as fallback. Only accepted, active accounts
+qualify. If no one qualifies the lead remains unassigned. The leads cron
+rechecks unassigned leads and those with an inactive owner.
+
+A fresh submission on a closed or stale unsigned lead puts that thread in
+priority review. Its first touch and prior stage history remain intact.
+A form submission never opens the WhatsApp reply window. Include a distinct
+form submission identifier or the actual consent timestamp for a new request.
+Keep the body unchanged when retrying an earlier submission.
 
 Then the salesperson opens the person in `/equipo`, presses **Preparar su
 invitación** (or **Invitar** on the home screen), and sends the usual message
-(`src/lib/sales/invite.ts`). Sending or copying it records the invitation, which
-HighLevel receives as "Invitado".
+(`src/lib/sales/invite.ts`). Check the state and permission first. Copying
+the link only prepares a draft. Use the Control inbox for WhatsApp and follow
+its reply window and approved templates. Confirm the actual send on the
+invitation page to record "Invitado" for the HighLevel stage workflow.
 
 ### Trust: what is verified and what is assumed
 
@@ -222,8 +237,7 @@ That is all it carries: the HighLevel contact id when known (`null`
 otherwise), the phone, the stage, its date, and the event's id. **No name, no
 email, nothing from the credit file (no report, items, scores, letters), no
 amounts.** The database refuses any other key (`integration_outbox_guard`), and
-a test checks every demo client's events. `text` is for a Slack or n8n
-fallback. `eventId` is the same for a repeat, so a workflow may ignore one it
+a test checks every demo client's events. `text` is a short label for the dedicated pipeline workflow. `eventId` is the same for a repeat, so a workflow may ignore one it
 has seen.
 
 Delivery: each event is queued once (`integration_outbox.dedupe_key`), claimed
@@ -331,9 +345,8 @@ What the app sends (one reminder per request; made-up values):
 
 ### 5c. Workflow "Credalti · STOP"
 
-1. **Trigger:** *Customer Replied*, channel WhatsApp. Add the filter
-   *message contains* STOP or BAJA (or no filter: the app ignores everything
-   that is not a keyword).
+1. Use the **Customer Replied** trigger on WhatsApp. Forward replies so Credalti
+   can recognize English and Spanish keywords.
 2. **Action:** *Custom Webhook*:
    - Method `POST` to `https://<your app>/api/webhooks/highlevel/optout`.
    - Header `x-credalti-secret` = `HIGHLEVEL_WEBHOOK_SECRET` (the same
@@ -344,8 +357,13 @@ What the app sends (one reminder per request; made-up values):
 { "phone": "{{contact.phone}}", "message": "{{message.body}}" }
 ```
 
-**What the app does with it.** Only a message that *is* a keyword counts:
-STOP, BAJA, PARAR… to stop, or ALTA or START to turn reminders back on
+To enable START or ALTA, map the provider's original message identifier to
+`messageId` and its original send time to `sentAt` (ISO 8601 with time zone).
+Never use the workflow run time. The app accepts STOP with the two fields
+above. It ignores START without an ID and a timestamp from the last 24 hours.
+A replay cannot undo a newer STOP. These fields are also useful for STOP.
+
+STOP, BAJA and PARAR stop reminders. ALTA or START can restore them with the original message ID and time
 (`src/lib/autopilot/optout.ts`). "Stop by tomorrow" changes nothing. The app
 records the keyword for that number (`message_opt_outs`), and the next run
 sends that number nothing more. The answer is

@@ -1,17 +1,31 @@
 # n8n setup — the round loop
 
-The app exposes everything n8n needs; n8n only provides the clock.
+The app runs each job. Use n8n as the scheduler and keep the shared secret
+in its credential store. The launch checklist requires Workflows 1, 3, 4,
+6 and 13. Verify a current successful heartbeat for each and alert the
+operator on failures or missed runs. Test with isolated accounts first.
 
-## Workflow 1: hourly round check (the only required one)
+## Workflow 1: hourly round check
 
 - **Trigger:** Cron, every hour.
 - **Node:** HTTP Request → `POST {APP_URL}/api/cron/rounds`
   - Header `x-webhook-secret: {N8N_WEBHOOK_SECRET}`
-- The endpoint is idempotent: it finds rounds past `next_round_due_at`,
-  re-pulls via the monitoring adapter, imports + diffs, and marks rounds
-  complete. The client hears about the new report from the import itself: a
-  factual status message queued in the outbound log and sent by Workflow 3.
-  Response lists what it processed.
+- Set `MONITORING_PROVIDER=manual` for staff uploads. The job checks up to
+  50 due rounds per run and returns `pendingManual`. Staff check **No new report**
+  (**Sin reporte nuevo**) daily, verify the original report and date, then
+  import through the client's Reports tab. Each round stays mailed until
+  reviewed. Running this check creates no sample data or customer messages.
+- Missing, demo, unrecognized or unimplemented providers return HTTP 503
+  and a failed rounds heartbeat, even with no rounds due. Alert the operator
+  on non-2xx responses. Review the staff queue and configuration before retrying.
+- Automatic pulls require a tested partner adapter and credentials, a linked
+  active account, permission to work and a complete three-bureau report dated
+  at or after the recheck. IdentityIQ, SmartCredit and Array are unavailable
+  in this release. Uploads go through staff review. `/api/reports/import`
+  cannot save arbitrary JSON. Never forward partner credentials or reports to n8n.
+- Check per-round results on partial failure. A failed pull keeps its round
+  open. Verify the report history before retrying any interrupted import.
+  Workflow 3 handles eligible client notifications after a successful import.
 
 ## Workflow 3: the autopilot (hourly)
 
@@ -134,14 +148,12 @@ Launch readiness marks a required one as missing (never ran), late (no good
 run in three of its intervals) or failing (the last run failed). The
 Overview's Tech health card keeps reading the leads job's own heartbeat.
 
-## Workflow 2 (optional): notification relays
+## Retired workflow 2
 
-For ad-hoc messages (e.g. manual "attack ready" nudges), call
-(these go straight to WhatsApp, outside the autopilot's outbound log, so they
-do not check opt-outs or quiet hours: prefer the autopilot for anything
-recurring),
-`POST {APP_URL}/api/webhooks/n8n` with the same secret header and body
-`{ "action": "attack_ready" | "day40_reengage", "userId": "...", ... }`.
+Remove calls to `/api/webhooks/n8n`. The legacy manual notification relay
+returns HTTP 410 for authenticated callers. Verified report and round events
+already enter the normal outbound queue. The autopilot checks opt-outs, quiet
+hours, daily limits and channel permissions before sending them.
 
 ## Inbound WhatsApp
 

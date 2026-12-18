@@ -71,14 +71,14 @@ export function systemHealth(facts: LaunchFacts, report: LaunchReport, errors: R
     database: set("NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"),
     phone_login: set("NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY"),
     anthropic: set("ANTHROPIC_API_KEY"),
-    lob: set("LOB_API_KEY"),
+    lob: env.lobLiveConfigured,
     whatsapp: set("WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"),
     email: set("EMAIL_API_KEY", "EMAIL_FROM", "UNSUBSCRIBE_SECRET"),
     payments: env.gateway !== null && env.gatewayComplete,
     error_alerts: set("ERROR_WEBHOOK_URL"),
     phone_alerts: set("VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"),
     publishing: set("CONTENT_TOKEN_KEY") && (set("META_APP_ID", "META_APP_SECRET") || set("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET") || set("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET")),
-    highlevel: set("HIGHLEVEL_WEBHOOK_SECRET"),
+    highlevel: set("HIGHLEVEL_WEBHOOK_SECRET") && set("HIGHLEVEL_INBOUND_WEBHOOK_URL"),
   };
   const probeOf: Partial<Record<ServiceKey, ProbeService>> = { phone_login: "phone_login", anthropic: "anthropic", lob: "lob", whatsapp: "whatsapp", ...(env.gateway === "authorize_net" ? { payments: "authorize_net" as const } : {}) };
   const activity: Partial<Record<ServiceKey, string | null>> = {
@@ -104,7 +104,7 @@ export function systemHealth(facts: LaunchFacts, report: LaunchReport, errors: R
       const probeFailed = lastProbe && !lastProbe.ok && (!lastGood || Date.parse(lastProbe.checkedAt) >= Date.parse(lastGood));
       const recentError = lastErrorAt && now - Date.parse(lastErrorAt) < DAY && (!lastGood || Date.parse(lastErrorAt) > Date.parse(lastGood));
       if (probeFailed || recentError) state = "failing";
-      else if (lastGood && now - Date.parse(lastGood) < 7 * DAY) state = "working";
+      else if (key !== "highlevel" && lastGood && now - Date.parse(lastGood) < 7 * DAY) state = "working";
       else state = "configured";
     }
     return { key, state, mode: modeOf[key] ?? null, probe, lastProbe, lastActivityAt, lastErrorAt };

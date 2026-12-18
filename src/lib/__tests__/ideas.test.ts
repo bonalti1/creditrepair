@@ -134,7 +134,7 @@ describe("the numbers ideas name, and Alti reads", () => {
   });
 
   it("the Ads Manager's and SEO's numbers are in: filled in from what the server read, never a sample, never a zero for missing data", () => {
-    const ads: AdsSummary = { connected: true, sample: false, spend7dCents: 140_000, leads7d: 56, signed7d: 7, costPerLead7dCents: 2_500, turnOff: 1, syncedAt: NOW.toISOString() };
+    const ads: AdsSummary = { connected: true, sample: false, spend7dCents: 140_000, leads7d: 56, signed7d: 7, payers7d: 5, costPerPayer7dCents: 28_000, costPerLead7dCents: 2_500, turnOff: 1, syncedAt: NOW.toISOString() };
     const seo: SeoSignalInput = {
       search: { key: "all", clicks: 320, impressions: 12_000, ctr: 320 / 12_000, position: 14.2 },
       summary: { checked: true, toFix: 2, review: 1, changes: 0, published: 6 },

@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { isSupabaseConfigured } from "../supabase/config";
 import { OPTION_PENDING_KEY, readStoredOption, writeStoredOption } from "./optionLocal";
-import { effectiveOption, type ServiceOption } from "./options";
+import type { ServiceOption } from "./options";
+import { clientSelection } from "./clientAvailability";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 
 // The signed-in client's option (or this device's, in the demo), for any
 // client screen: Credalti Complete or Credalti DIY. `choose` records a choice
@@ -21,12 +23,14 @@ export interface ServiceOptionView {
 }
 
 export function useServiceOption(): ServiceOptionView {
+  const offered = useDiyOffered();
   const [chosen, setChosen] = useState<ServiceOption | null>(null);
   const [signed, setSigned] = useState<ServiceOption | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     const local = () => {
+      if (isSupabaseConfigured()) return;
       const stored = readStoredOption();
       setChosen(stored.chosen);
       setSigned(stored.signed);
@@ -40,7 +44,6 @@ export function useServiceOption(): ServiceOptionView {
           if (cancelled || !body?.authenticated) return;
           setChosen(body.chosen ?? null);
           setSigned(body.signed ?? null);
-          writeStoredOption({ chosen: body.chosen ?? null, signed: body.signed ?? null });
         })
         .catch(() => undefined)
         .finally(() => !cancelled && setHydrated(true));
@@ -56,6 +59,7 @@ export function useServiceOption(): ServiceOptionView {
 
   const choose = useCallback(
     async (option: ServiceOption, via: "signup_chat" | "invitation" | "onboarding" | "app" = "app") => {
+      if (option === "diy" && !offered && signed !== "diy") return false;
       if (isSupabaseConfigured()) {
         const res = await fetch("/api/service-option", {
           method: "POST",
@@ -74,17 +78,14 @@ export function useServiceOption(): ServiceOptionView {
         }
       }
       setChosen(option);
-      writeStoredOption({ chosen: option, signed: readStoredOption().signed });
+      if (!isSupabaseConfigured()) writeStoredOption({ chosen: option, signed });
       return true;
     },
-    [],
+    [offered, signed],
   );
 
   return {
-    option: effectiveOption({ signedOption: signed, chosenOption: chosen }),
-    chosen,
-    signed,
-    switchPending: signed !== null && chosen !== null && chosen !== signed,
+    ...clientSelection(chosen, signed, offered),
     hydrated,
     choose,
   };

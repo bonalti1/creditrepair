@@ -4,7 +4,7 @@ import { MAX_HTML_BYTES, MAX_LETTER_FILE_BYTES, MAX_PHOTO_FILE_BYTES, MAX_REPORT
 // the type the browser claims. Each intake takes only the kinds it can read:
 //
 //   credit report   PDF, or a saved page (HTML) / its text
-//   ID, address     JPEG, PNG or PDF
+//   ID, address     JPEG or PNG (mail enclosures)
 //   bureau letter   JPEG, PNG or PDF
 //
 // HEIC (an iPhone's default photo format) is recognised and refused with a
@@ -53,7 +53,7 @@ export type IntakePurpose = "credit_report" | "identity" | "bureau_letter";
 
 const ACCEPTS: Record<IntakePurpose, readonly FileKind[]> = {
   credit_report: ["pdf", "html", "text"],
-  identity: ["jpeg", "png", "pdf"],
+  identity: ["jpeg", "png"],
   bureau_letter: ["jpeg", "png", "pdf"],
 };
 
@@ -91,7 +91,7 @@ export function checkUpload(purpose: IntakePurpose, bytes: Uint8Array): FileChec
     };
   }
   if (kind === "unknown" || !ACCEPTS[purpose].includes(kind)) {
-    const accepted = purpose === "credit_report" ? "un PDF o la página del reporte guardada (.html)" : "una foto JPG o PNG, o un PDF";
+    const accepted = purpose === "credit_report" ? "un PDF o la página del reporte guardada (.html)" : purpose === "identity" ? "una foto JPG o PNG" : "una foto JPG o PNG, o un PDF";
     return { ok: false, status: 415, message: `Este archivo no es ${accepted}.` };
   }
   const limit = maxBytes(purpose, kind);

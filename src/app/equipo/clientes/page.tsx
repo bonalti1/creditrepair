@@ -6,7 +6,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { BILLING_STATE_LABELS, BILLING_STATES, clientRows, clientsCsv, filterRows } from "@/lib/staff/clientList";
 import { count, formatPhone, relativeDay, stateName } from "@/lib/staff/format";
 import { defaultsToMine, deniedReason, scopeOf } from "@/lib/staff/permissions";
-import { clientOption, EXCEPTION_KINDS, EXCEPTION_LABELS, RESPONSE_WINDOW_DAYS, sendableRound, STAGE_ORDER, STAGE_TEXT, type Stage } from "@/lib/staff/stage";
+import { sendRefsHref } from "@/lib/staff/printBatch";
+import { clientOption, EXCEPTION_KINDS, EXCEPTION_LABELS, sendableRound, STAGE_ORDER, STAGE_TEXT, type Stage } from "@/lib/staff/stage";
 import { OPTION_NAME, SERVICE_OPTIONS, type ServiceOption } from "@/lib/service/options";
 import { useTx } from "@/lib/staff/i18n/StaffLocale";
 import { staffMessage } from "@/lib/staff/i18n/messages";
@@ -63,7 +64,7 @@ function ClientList() {
   const stageParam = params.get("etapa") ?? "";
   const stage = (STAGE_ORDER as readonly string[]).includes(stageParam) ? (stageParam as Stage) : "";
   const noticeParam = params.get("aviso") ?? "";
-  const noticeFilter = noticeParam === "alguno" ? "any" : (EXCEPTION_KINDS as readonly string[]).includes(noticeParam) ? noticeParam : "";
+  const noticeFilter = noticeParam === "pagos" && can("billing.view") ? "payments" : noticeParam === "alguno" ? "any" : (EXCEPTION_KINDS as readonly string[]).includes(noticeParam) ? noticeParam : "";
   const filters = {
     mine: seesAll && mine,
     query,
@@ -99,7 +100,8 @@ function ClientList() {
 
   if (!ready || !viewer) return null;
 
-  const shown = filterRows(rows, filters, viewer).filter((r) => !optionFilter || clientOption(r.client) === optionFilter);
+  const activeOnly = params.get("activos") === "1" && filters.assigned === "none";
+  const shown = filterRows(rows, filters, viewer).filter(({client:c}) => !activeOnly || (c.signedUpAt && c.agreementSignedAt && !c.agreementCancelledAt && !c.serviceEndRequestedAt && !c.graduation)).filter((r) => !optionFilter || clientOption(r.client) === optionFilter);
   const base = filterRows(rows, { mine: filters.mine }, viewer);
   const chosen = shown.filter((r) => selected.has(r.client.id));
   const canAssign = can("clients.assign");
@@ -142,20 +144,8 @@ function ClientList() {
     await reload();
   };
 
-  const send = async () => {
-    if (readyToSend.length === 0 || busy) return;
-    setBusy(true);
-    // The same send the home screen uses: the data layer checks again that each round may go out now.
-    await data.markRoundsSent(readyToSend);
-    setBusy(false);
-    setNotice(
-      t(
-        `${count(readyToSend.length, "ronda enviada", "rondas enviadas")}. El sistema vuelve a importar cada reporte en ${RESPONSE_WINDOW_DAYS} días.`,
-        `${count(readyToSend.length, "round sent", "rounds sent")}. The system pulls each report again in ${RESPONSE_WINDOW_DAYS} days.`,
-      ),
-    );
-    setSelected(new Set());
-    await reload();
+  const send = () => {
+    if (readyToSend.length && !busy) router.push(sendRefsHref(readyToSend));
   };
 
   const exportCsv = () => {
@@ -259,8 +249,10 @@ function ClientList() {
             <option key={o} value={o === "diy" ? "diy" : "complete"}>{OPTION_NAME[o][locale]}</option>
           ))}
         </select>
+        {activeOnly && <button type="button" className={control} onClick={() => setParam("activos","")}>{t("Solo activos ×","Active only ×")}</button>}
         <select aria-label={t("Avisos", "Notices")} className={control} value={noticeParam} onChange={(e) => setParam("aviso", e.target.value)}>
           <option value="">{t("Con o sin avisos", "With or without notices")}</option>
+          {can("billing.view") && <option value="pagos">{t("Avisos de pago", "Payment notices")}</option>}
           <option value="alguno">{t("Necesita una persona", "Needs a person")}</option>
           {EXCEPTION_KINDS.map((k) => (
             <option key={k} value={k}>{EXCEPTION_LABEL[k]}</option>
@@ -357,7 +349,7 @@ function ClientList() {
             >
               {readyToSend.length === 0
                 ? t("Sin rondas listas", "No rounds ready")
-                : t(`Enviar ${count(readyToSend.length, "ronda lista", "rondas listas")}`, `Send ${count(readyToSend.length, "ready round", "ready rounds")}`)}
+                : t(`Revisar ${count(readyToSend.length, "ronda lista", "rondas listas")}`, `Review ${count(readyToSend.length, "ready round", "ready rounds")}`)}
             </button>
           )}
           <button type="button" onClick={() => setSelected(new Set())} className="text-[13px] font-medium text-slate-500 hover:text-slate-900">

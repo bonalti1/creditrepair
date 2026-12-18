@@ -5,7 +5,7 @@ import { demoErrorTimes, demoLaunchFacts, readDemoTicks, writeDemoTick } from ".
 import { systemHealth, type SystemHealth } from "./health";
 import type { ProbeOutcome } from "./probes";
 import { launchReport, type LaunchReport } from "./status";
-import { DIY_DEMO_COOKIE, parseDemoDiyCookie } from "../service/diyLaunch";
+import { DIY_PUBLIC_RELEASE_ENABLED, DIY_DEMO_COOKIE, parseDemoDiyCookie } from "../service/diyLaunch";
 
 // Where Launch readiness reads and writes. With a database: /api/staff/launch
 // (administrators only, checked again on the server). In the demo: the sample
@@ -25,6 +25,7 @@ export interface LaunchData {
 }
 
 function readDemoDiyOffered(): boolean {
+  if (!DIY_PUBLIC_RELEASE_ENABLED) return false;
   if (typeof document === "undefined") return false;
   const raw = document.cookie
     .split("; ")

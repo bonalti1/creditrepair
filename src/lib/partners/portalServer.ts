@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { availabilityFromEnv, chooseChannel } from "../autopilot/channels";
 import { clientTimeZone, isQuietHour } from "../autopilot/clock";
-import { currentOptOut } from "../autopilot/optout";
+import { contactOptedOut } from "../autopilot/consent";
 import { loadAutopilotSettings } from "../autopilot/store";
 import { FOOTER } from "../autopilot/templates";
 import type { ChannelAvailability } from "../autopilot/types";
@@ -193,14 +193,13 @@ export async function runShareRequestMessages(
       summary.skipped += 1;
     };
     // The email, when sales has one, is on the prospect the account came from (profiles hold none).
-    const [{ data: profile }, { data: opts }, { data: prospect }] = await Promise.all([
+    const [{ data: profile }, optedOut, { data: prospect }] = await Promise.all([
       db.from("profiles").select("full_name, phone_e164, locale, state").eq("id", userId).maybeSingle(),
-      db.from("message_opt_outs").select("kind, at").eq("user_id", userId),
+      contactOptedOut(db, { userId }),
       db.from("prospects").select("email").eq("converted_user_id", userId).limit(1).maybeSingle(),
     ]);
     const p = (profile as Row | null) ?? {};
-    const optRecords = ((opts as Row[] | null) ?? []).map((o) => ({ kind: o.kind === "opt_in" ? ("opt_in" as const) : ("opt_out" as const), at: text(o.at) }));
-    if (currentOptOut(optRecords)) {
+    if (optedOut) {
       await skip("opted_out");
       continue;
     }

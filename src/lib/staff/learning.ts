@@ -4,6 +4,7 @@ import { roundOutcomes, type RoundOutcome } from "../intake/outcomes";
 import type { LetterItemResult } from "../intake/types";
 import { getLetterMeta } from "../letters/library";
 import { reasonLabel } from "../ux/disputeReason";
+import { nextRoundDueForStaffRound } from "../rounds/timing";
 import { RESPONSE_WINDOW_DAYS } from "../ux/journey";
 import type { StaffClient, StaffRound } from "./types";
 import type { StaffLocale } from "./i18n/locale";
@@ -24,7 +25,7 @@ import type { StaffLocale } from "./i18n/locale";
 //      report imported after the round → deleted, on that report's date.
 //   2. A later mailed round that disputed the same item again: the item was
 //      still reported when that round was written → updated if its data
-//      changed between the two letters, verified otherwise.
+//      changed between the two letters. Unchanged does not mean verified.
 //   3. intake/outcomes.ts roundOutcomes(): the client's newest report against
 //      the letter's copy of the item, plus any bureau letters the AI intake
 //      read for that item after the round was mailed.
@@ -111,7 +112,8 @@ export function disputeAttempts(clients: readonly StaffClient[], now: Date): Dis
       // Bureau letters received after this round went out, and before the next one.
       const letterResults = letters.filter((l) => l.at > mailedAt && (!nextMailedAt || l.at <= nextMailedAt));
       const after: NormalizedReport | null = client.report && client.report.pulledAt > mailedAt ? client.report : null;
-      const windowEnds = new Date(mailedAt).getTime() + RESPONSE_WINDOW_DAYS * DAY_MS;
+      const schedule = nextRoundDueForStaffRound(round)!;
+      const windowEnds = Date.parse(schedule.windowEndsAt);
 
       for (const letter of round.letters) {
         for (const item of letter.items) {
@@ -123,13 +125,13 @@ export function disputeAttempts(clients: readonly StaffClient[], now: Date): Dis
           if (removed.has(fp)) {
             result = "deleted";
             evidenceAt = removed.get(fp)!;
-          } else if (laterCopy) {
-            result = JSON.stringify(laterCopy.data) === JSON.stringify(item.data) ? "verified" : "updated";
+          } else if (laterCopy && JSON.stringify(laterCopy.data) !== JSON.stringify(item.data)) {
+            result = "updated";
             evidenceAt = round.respondedAt ?? (client.reportImports ?? []).find((imp) => imp.closedRound === round.number)?.reportDate ?? null;
           } else {
             const outcomes = roundOutcomes({
               before: { pulledAt: mailedAt, source: "round", items: roundItems, scores: {} },
-              after,
+              after: laterCopy ? null : after,
               disputed: [fp],
               windowClosed: after ? new Date(after.pulledAt).getTime() >= windowEnds : false,
               letters: letterResults.flatMap((l) => l.items),
@@ -139,7 +141,7 @@ export function disputeAttempts(clients: readonly StaffClient[], now: Date): Dis
               result = fromOutcome(found.outcome);
               evidenceAt = found.source === "report" ? (after?.pulledAt ?? null) : (letterResults.find((l) => l.items.some((i) => i.fingerprint === fp))?.at ?? null);
             } else {
-              result = now.getTime() - new Date(mailedAt).getTime() > NO_ANSWER_AFTER_DAYS * DAY_MS ? "no_answer" : "waiting";
+              result = now.getTime() > Date.parse(schedule.dueAt) ? "no_answer" : "waiting";
             }
           }
 

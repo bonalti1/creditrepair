@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { loadStateOpenings } from "@/lib/compliance/stateOpenings";
+import { isStateOpen } from "@/lib/compliance/states";
 import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
@@ -80,15 +82,22 @@ export async function POST(req: Request) {
       const existing: Array<{ phone: string; firstName: string; lastName: string }> = [];
       if (e164) {
         const [prospects, profiles] = await Promise.all([
-          db.from("prospects").select("first_name, last_name, phone_e164").eq("phone_e164", e164).is("converted_user_id", null),
+          db.from("prospects").select("first_name, last_name, phone_e164").eq("phone_e164", e164).is("converted_user_id", null).is("lost_at", null),
           db.from("profiles").select("full_name, phone_e164").eq("phone_e164", e164),
         ]);
+        if (prospects.error || profiles.error) throw new Error("Could not check for duplicate clients");
         for (const p of prospects.data ?? []) existing.push({ phone: p.phone_e164, firstName: p.first_name, lastName: p.last_name });
         for (const p of profiles.data ?? []) existing.push({ phone: p.phone_e164, firstName: p.full_name || "un cliente", lastName: "" });
       }
       const check = checkNewClient(credited, existing);
       if (!check.ok) return NextResponse.json({ error: "Invalid", message: "Revisa los datos marcados.", problems: check.problems }, { status: 422 });
 
+      if (!isStateOpen(check.value.state, (await loadStateOpenings(db)).filter((s) => s.opened).map((s) => s.state))) {
+        return NextResponse.json({ error: "Invalid", message: "Todavía no abrimos en ese estado.", problems: { state: "not_open" } }, { status: 422 });
+      }
+      if (!state.members.some((m) => m.active && !m.pending && (m.role === "admin" || m.role === "sales") && m.handle === check.value.salesperson)) {
+        return NextResponse.json({ error: "Invalid", message: "Elige a una persona activa de ventas.", problems: { salesperson: "not_active" } }, { status: 422 });
+      }
       const next = state.settings.autoAssign ? roundRobinNext(state.members, state.settings.lastAutoAssigned) : null;
       const assignee = next ? (records.get(next)?.userId ?? null) : null;
       const { data: row, error } = await db

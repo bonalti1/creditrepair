@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { loadClientRound } from "../../clientCase/server";
 import { loadClientCaseFacts } from "../../case/server";
 import { caseState, caseStatusSentence } from "../../case/timeline";
 import { importReportForUser } from "../../domain/importReport";
@@ -58,6 +59,20 @@ describe("Mi caso on the database", () => {
     ]);
     expect(caseState(facts, new Date())).toBe("delivered");
     expect(caseStatusSentence(facts, "es")).toMatch(/^Tus cartas de la ronda 1 llegaron el/);
+  });
+
+  it("withholds simulated and unconfirmed provider work from both client timelines", async () => {
+    const original = await h.sql<{id: string; mail_provider: string | null}>(`select id, mail_provider from public.letters where user_id = $1`, [A]);
+    const letter = original[0]!;
+    try {
+      for (const provider of ["simulated", "lob"]) {
+        await h.sql(`update public.letters set mail_provider = $1 where id = $2`, [provider, letter.id]);
+        expect((await loadClientCaseFacts(h.as(A), A)).rounds).toEqual([]);
+        expect((await loadClientRound(h.as(A), A)).round).toBeNull();
+      }
+    } finally {
+      await h.sql(`update public.letters set mail_provider = $1 where id = $2`, [letter.mail_provider, letter.id]);
+    }
   });
 
   it("shows another client nothing of A's (row level security)", async () => {

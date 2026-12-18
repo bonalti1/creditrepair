@@ -1,4 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { confirmMail } from "./completion";
+import { POSTED_EVENTS } from "./evidence";
+import { recordResolution } from "../autopilot/resolutions";
 import { queueStatus } from "../autopilot/store";
 import type { FurnisherChange, FurnisherEntry, FurnisherField } from "./furnishers";
 import { eventRecord, mailState, type LobWebhookEvent } from "./tracking";
@@ -90,6 +93,7 @@ export interface MailEventRow {
 }
 
 export interface LetterMailUpdate {
+  postedAt?: string;
   mailStatus: MailStatus;
   trackingNumber: string | null;
   deliveredAt: string | null;
@@ -144,8 +148,10 @@ export async function recordLobEvent(store: MailStore, event: LobWebhookEvent): 
   });
 
   const events = await store.listEvents(letter.id);
-  const state = mailState(events, true);
+  const posting = events.filter((e) => POSTED_EVENTS.has(e.kind) && Date.parse(e.at) <= Date.now()).sort((a, b) => a.at.localeCompare(b.at))[0];
+  const state = mailState(events, !!posting || !!letter.mailedAt);
   const update: LetterMailUpdate = {
+    ...(posting ? { postedAt: posting.at } : {}),
     mailStatus: state.status,
     trackingNumber: event.trackingNumber,
     deliveredAt: state.deliveredAt,
@@ -174,6 +180,8 @@ export function supabaseMailStore(db: SupabaseClient): MailStore {
         .from("letters")
         .select("id, user_id, mail_class, mail_status, mailed_at")
         .eq("lob_id", lobId)
+        .eq("mail_provider", "lob")
+        .eq("mail_live", true)
         .maybeSingle();
       if (error) throw new Error(`letters: ${error.message}`);
       if (!data) return null;
@@ -221,7 +229,7 @@ export function supabaseMailStore(db: SupabaseClient): MailStore {
       }));
     },
     async updateLetter(letterId, update) {
-      const { error } = await db
+      const { data, error } = await db
         .from("letters")
         .update({
           mail_status: update.mailStatus,
@@ -230,11 +238,21 @@ export function supabaseMailStore(db: SupabaseClient): MailStore {
           returned_at: update.returnedAt,
           return_reason: update.returnReason,
           mail_updated_at: new Date().toISOString(),
-          // The older status column follows a delivery, for what still reads it.
-          ...(update.mailStatus === "delivered" ? { status: "delivered" } : {}),
+          ...(update.postedAt ? { status: update.mailStatus === "delivered" ? "delivered" : "mailed", mailed_at: update.postedAt } : {}),
         })
-        .eq("id", letterId);
+        .eq("id", letterId).eq("mail_live", true)
+        .select("round_id, user_id, remail_of, target_name").maybeSingle();
       if (error) throw new Error(`letters: ${error.message}`);
+      if (!data || !update.postedAt) return;
+      if (data.remail_of) {
+        const { data: round, error: roundError } = await db.from("attack_rounds").select("round_number").eq("id", data.round_id).single();
+        if (roundError) throw new Error(roundError.message);
+        const original = String(data.remail_of);
+        await recordResolution(db, { userId: data.user_id, kind: "letter_remailed", detail: { letterId: original, remailId: letterId, recipient: data.target_name }, dedupeKey: `letter_remailed:${original}`, at: new Date() });
+        await queueStatus(db, data.user_id, { kind: "letter_remailed", letterId: original, recipient: data.target_name, roundNumber: round.round_number });
+      } else {
+        await confirmMail(db, data.round_id);
+      }
     },
     async recordReturned(letter, update) {
       const { error } = await db.from("events").insert({

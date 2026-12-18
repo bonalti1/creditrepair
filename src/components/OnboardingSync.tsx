@@ -1,5 +1,6 @@
 "use client";
 
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
 import { useEffect } from "react";
 
 // Onboarding happens before sign-in, so its answers wait in the browser. Once
@@ -10,6 +11,7 @@ const KEYS = { goal: "bonalti.goal", state: "bonalti.state", assisted: "bonalti.
 const SYNCED = "bonalti.onboardingSynced";
 
 export default function OnboardingSync() {
+  const offered = useDiyOffered();
   useEffect(() => {
     try {
       // Signed in means Supabase has set its session cookie ("sb-…-auth-token").
@@ -19,7 +21,10 @@ export default function OnboardingSync() {
       const read = (key: string) => window.localStorage.getItem(key);
       // The service option chosen before sign-in (an invitation link, the website): sent once (migration 0042).
       const pendingOption = read("credalti.serviceOption.pending");
-      if (pendingOption === "diy" || pendingOption === "full_service") {
+      if (pendingOption === "diy" && !offered) {
+        // Discard a stale request without starting a switch on an existing agreement.
+        window.localStorage.removeItem("credalti.serviceOption.pending");
+      } else if (pendingOption === "diy" || pendingOption === "full_service") {
         fetch("/api/service-option", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ option: pendingOption, via: "invitation" }) })
           .then((res) => {
             if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429)) window.localStorage.removeItem("credalti.serviceOption.pending");
@@ -99,6 +104,6 @@ export default function OnboardingSync() {
     } catch {
       // localStorage unavailable — nothing to sync.
     }
-  }, []);
+  }, [offered]);
   return null;
 }

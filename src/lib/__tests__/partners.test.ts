@@ -93,6 +93,12 @@ describe("HighLevel lead: what the webhook accepts", () => {
     expect(parsed.lead).toMatchObject({ contactId: "abcDEF12345", firstName: "José", lastName: "Luis Ramírez", phone: "+12105550199", state: "TX", goal: "auto", partnerCode: "jorge-trevino" });
   });
 
+  it("does not use webhook receipt time as evidence of consent", () => {
+    for (const consentAt of [undefined, "invalid", "2100-01-01T00:00:00Z"]) {
+      expect(parseHighLevelLead({ ...LEAD, consentAt }, NOW)).toMatchObject({ ok: true, lead: { consentAt: null } });
+    }
+  });
+
   it("refuses a lead without a name, a US phone, a state or the consent text", () => {
     const parsed = parseHighLevelLead({ phone: "12", state: "ZZ" }, NOW);
     expect(parsed.ok).toBe(false);
@@ -175,8 +181,9 @@ describe("a lead we already have is updated, not duplicated", () => {
     ...over,
   });
 
-  it("same HighLevel contact → update, even with another phone", () => {
-    expect(matchLead({ phone: "+12105550000", contactId: "hl1" }, { prospects: [prospect({ highlevelContactId: "hl1" })], clients: [] }, NOW)).toEqual({ action: "update", prospectId: "p1", by: "contact_id" });
+  it("same HighLevel contact updates only when the phone still matches", () => {
+    expect(matchLead({ phone: "+12105550000", contactId: "hl1" }, { prospects: [prospect({ highlevelContactId: "hl1" })], clients: [] }, NOW)).toEqual({ action: "identity_conflict" });
+    expect(matchLead({ phone: "+17135550140", contactId: "hl1" }, { prospects: [prospect({ highlevelContactId: "hl1" })], clients: [] }, NOW)).toEqual({ action: "update", prospectId: "p1", by: "contact_id" });
   });
 
   it("same phone within the window → update; older → the old one is closed and a new one starts", () => {
@@ -186,7 +193,7 @@ describe("a lead we already have is updated, not duplicated", () => {
 
   it("already a client (same phone, or a converted prospect with the contact) → nothing new", () => {
     expect(matchLead({ phone: "+17135550140", contactId: null }, { prospects: [], clients: [{ id: "u1", phone: "+17135550140", highlevelContactId: null }] }, NOW)).toEqual({ action: "existing_client", clientId: "u1" });
-    expect(matchLead({ phone: "+19995550000", contactId: "hl9" }, { prospects: [prospect({ highlevelContactId: "hl9", convertedUserId: "u9" })], clients: [] }, NOW)).toEqual({ action: "existing_client", clientId: "u9" });
+    expect(matchLead({ phone: "+17135550140", contactId: "hl9" }, { prospects: [prospect({ highlevelContactId: "hl9", convertedUserId: "u9" })], clients: [] }, NOW)).toEqual({ action: "existing_client", clientId: "u9" });
   });
 
   it("someone new → create; a closed prospect does not count", () => {
@@ -196,6 +203,12 @@ describe("a lead we already have is updated, not duplicated", () => {
 
 describe("who follows up a lead", () => {
   const team = buildDemoTeam(NOW).members;
+
+  it("routes past unaccepted invites, even with a matching partner or HighLevel hint", () => {
+    const roster = team.map((m) => ({ ...m, pending: m.handle !== "luis" }));
+    expect(chooseSalesperson(roster, { hint: "ana", partnerSalesperson: "ana", lastSales: null })).toEqual({ handle: "luis", how: "round_robin" });
+    expect(chooseSalesperson(roster.filter((m) => m.pending), { lastSales: null }).handle).toBeNull();
+  });
 
   it("the salesperson HighLevel named, by handle, email or name", () => {
     expect(memberFromHint(team, "luis")?.handle).toBe("luis");
@@ -279,9 +292,11 @@ describe("stage events for HighLevel", () => {
     expect(MAX_ATTEMPTS).toBeGreaterThanOrEqual(5);
   });
 
-  it("go to HIGHLEVEL_INBOUND_WEBHOOK_URL, else SALES_WEBHOOK_URL, and only over https", () => {
+  it("require a dedicated HTTPS workflow and never fall back to general sales alerts", () => {
     expect(stageWebhookUrl({ HIGHLEVEL_INBOUND_WEBHOOK_URL: "https://hl.test/a", SALES_WEBHOOK_URL: "https://slack.test/b" })).toBe("https://hl.test/a");
-    expect(stageWebhookUrl({ SALES_WEBHOOK_URL: "https://slack.test/b" })).toBe("https://slack.test/b");
+    expect(stageWebhookUrl({ SALES_WEBHOOK_URL: "https://slack.test/b" })).toBeNull();
+    expect(stageWebhookUrl({ HIGHLEVEL_INBOUND_WEBHOOK_URL: "https://user:pass@hl.test/in" })).toBeNull();
+    expect(stageWebhookUrl({ HIGHLEVEL_INBOUND_WEBHOOK_URL: "https://" })).toBeNull();
     expect(stageWebhookUrl({ HIGHLEVEL_INBOUND_WEBHOOK_URL: "http://insecure.test" })).toBeNull();
     expect(stageWebhookUrl({})).toBeNull();
   });

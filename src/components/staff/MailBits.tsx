@@ -37,17 +37,22 @@ export function SimulatedPill({ title }: { title?: string }) {
 
 export function MailModeNote({ mode }: { mode: MailMode }) {
   const t = useTx();
+  if (mode === "blocked") return (
+    <p role="alert" className="rounded-xl bg-amber-50 p-3 text-[14px] text-amber-900">
+      {t("Envío detenido. Configura Lob y la confirmación de seguimiento o registra el envío físico con comprobante.", "Mail is paused. Configure live Lob and tracking confirmation or record proof of physical mailing.")}
+    </p>
+  );
   if (mode === "lob") {
     return (
       <p className="text-[13px] leading-snug text-slate-600">
-        {t("Las cartas salen por Lob, el servicio de correo, en cuanto confirmas.", "The letters go out through Lob, the mail service, as soon as you confirm.")}
+        {t("Al confirmar, solicitas el envío a Lob. La ronda queda pendiente hasta que Lob confirme el envío de cada carta.", "Confirm to submit letters to Lob. The round stays pending until Lob confirms mailing for every letter.")}
       </p>
     );
   }
   return (
     <p className="flex flex-wrap items-center gap-2 text-[13px] leading-snug text-slate-600">
       <SimulatedPill />
-      <span>{t("No hay clave de Lob configurada: el envío queda registrado y no sale nada por correo.", "No Lob key is set up: the send is recorded and nothing goes out by mail.")}</span>
+      <span>{t("Solo la demostración admite simulaciones. En cuentas reales, configura el correo o registra el envío físico con comprobante.", "Only the demo supports simulation. For real accounts, configure live mail or record proof of physical mailing.")}</span>
     </p>
   );
 }

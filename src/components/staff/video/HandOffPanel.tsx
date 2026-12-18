@@ -8,7 +8,9 @@ import { emptyCopy, THEMES, type ChecklistKey, type ContentPiece, type Theme } f
 import { can, deniedReason } from "@/lib/staff/permissions";
 import { useStaffLocale, useTx } from "@/lib/staff/i18n/StaffLocale";
 import { aiByline } from "@/lib/brand";
-import { approvalHolds } from "@/lib/video/hash";
+import { META_AD_TEMPLATE } from "@/lib/ads/creative";
+import { acceptsVideo, videoApprovalBlockers } from "@/lib/video/check";
+import { approvalHolds, currentExport } from "@/lib/video/hash";
 import { FORMAT_CHANNELS } from "@/lib/video/labels";
 import type { VideoStudio } from "@/lib/video/store";
 import type { VideoProject } from "@/lib/video/types";
@@ -36,9 +38,11 @@ export function HandOffPanel({ project, studio }: { project: VideoProject; studi
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; tone: "info" | "error" } | null>(null);
-  const exportRecord = project.exports.find((e) => project.approval && e.hash === project.approval.hash) ?? null;
+  const exportRecord = currentExport(project);
   const piece = project.contentPieceId ? content.pieces.find((p) => p.id === project.contentPieceId) ?? null : null;
-  const candidates = useMemo(() => content.pieces.filter((p) => OPEN.includes(p.status) || p.status === "review"), [content.pieces]);
+  const isAd = project.brief.source === "ads";
+  const candidates = useMemo(() => content.pieces.filter((p) =>
+    (OPEN.includes(p.status) || p.status === "review") && acceptsVideo(project, p)), [content.pieces, project]);
   const mayHandOff = can(studio.role, "content.edit");
 
   if (project.status === "published") {
@@ -55,7 +59,7 @@ export function HandOffPanel({ project, studio }: { project: VideoProject; studi
     );
   }
 
-  if (project.status !== "approved" || !approvalHolds(project)) {
+  if (project.status !== "approved" || !approvalHolds(project) || videoApprovalBlockers(project, studio.tracks).length > 0) {
     return (
       <div className="card px-4 py-5 text-[15px] text-slate-700" data-testid="handoff-wait">
         {t("Un video pasa a Contenido cuando está aprobado tal como se exportó. Termina la revisión primero.", "A video goes to Content once it is approved as exported. Finish the check first.")}
@@ -91,9 +95,11 @@ export function HandOffPanel({ project, studio }: { project: VideoProject; studi
         action: "create",
         title: project.title,
         type: project.edit.aspect === "16:9" ? "youtube" : "short_video",
-        channels: FORMAT_CHANNELS[project.brief.format],
+        channels: isAd ? ["facebook", "instagram"] : FORMAT_CHANNELS[project.brief.format],
+        templateId: isAd ? META_AD_TEMPLATE : null,
+        aiDraft: project.plan.aiDraft,
         language: lang,
-        audience: lang === "es" ? "hispanic" : "consumers",
+        audience: !isAd && lang === "es" ? "hispanic" : "consumers",
         theme,
         goal: project.brief.goal,
         copy,
@@ -114,7 +120,8 @@ export function HandOffPanel({ project, studio }: { project: VideoProject; studi
     await content.reload();
     const current = (await currentPiece(content, pieceId)) ?? null;
     if (!current) return fail(t("La pieza de Contenido ya no existe.", "The Content piece no longer exists."));
-    if (!current.assets.some((a) => a.name.includes(exportRecord.id))) {
+    if (!acceptsVideo(project, current)) return fail(t("Elige un anuncio en el idioma del video.", "Choose an ad in the video’s language."));
+    if (!current.assets.some((a) => a.kind === "upload" && a.mediaType === "video/mp4" && a.bytes === exportRecord.bytes && a.name.endsWith(`-${exportRecord.id}.mp4`))) {
       setStep(t("Pasando el MP4 a la pieza…", "Handing the MP4 to the piece…"));
       const blob = await studio.getFile(exportRecord.ref);
       if (!blob) return fail(t("El MP4 aprobado no está disponible. Exporta otra vez desde el editor.", "The approved MP4 isn't available. Export it again from the editor."));
@@ -125,13 +132,15 @@ export function HandOffPanel({ project, studio }: { project: VideoProject; studi
 
     // 3. What the Video Studio already made sure of, ticked on the piece's checklist; then the piece goes to its review.
     const after = await currentPiece(content, pieceId);
-    if (after && OPEN.includes(after.status)) {
+    if (!after || (!OPEN.includes(after.status) && after.status !== "review")) return fail(t("Elige una pieza que esté en proceso o en revisión.", "Choose a Content piece in progress or in review."));
+    if (OPEN.includes(after.status)) {
       setStep(t("Mandando la pieza a revisión…", "Sending the piece for review…"));
-      const checklist: Partial<Record<ChecklistKey, boolean>> = { colours: true, fonts: true };
+      const checklist: Partial<Record<ChecklistKey, boolean>> = isAd ? {} : { colours: true, fonts: true };
       if (project.edit.logo.enabled || project.edit.intro.enabled || project.edit.outro.enabled) checklist.logo = true;
       if (project.edit.alti.enabled) checklist.altiLabel = true;
       if (project.checklist.captionsMatch) checklist.captions = true;
-      await content.act({ action: "update", id: pieceId, patch: { checklist } });
+      const saved = await content.act({ action: "update", id: pieceId, patch: { checklist } });
+      if (!saved.ok) return fail(saved.message[locale]);
       const submitted = await content.act({ action: "submit", id: pieceId });
       if (!submitted.ok) return fail(submitted.message[locale]);
     }
@@ -152,7 +161,10 @@ export function HandOffPanel({ project, studio }: { project: VideoProject; studi
       </SectionTitle>
       <div className="card space-y-4 px-4 py-4 md:px-5" data-testid="handoff">
         <p className="text-[14px] leading-relaxed text-slate-700">
-          {t(
+          {isAd ? t(
+            "El video pasa a revisión como anuncio de Meta. Se debe aprobar en Contenido y lanzar manualmente en Meta.",
+            "The video goes to Content for ad review. After approval, launch it manually in Meta.",
+          ) : t(
             "La pieza de Contenido lleva el MP4 aprobado y las palabras del video. Allí pasa por su revisión y se publica (por una persona o por la app, cuando las cuentas estén conectadas). Aquí no se publica nada.",
             "The Content piece carries the approved MP4 and the video's words. There it goes through its review and is posted (by a person, or by the app once the accounts are connected). Nothing is posted from here.",
           )}

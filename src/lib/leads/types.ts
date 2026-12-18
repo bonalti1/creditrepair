@@ -52,6 +52,8 @@ export interface Lead {
   /** The stage a person chose. */
   stage: PersonStage;
   stageAt: string | null;
+  /** Fresh form on an older thread. Never opens the WhatsApp window. */
+  reenteredAt?: string | null;
   invitedAt: string | null;
   signedAt: string | null;
   clientUserId: string | null;
@@ -64,6 +66,8 @@ export interface Lead {
   createdAt: string;
   /** The number said STOP (and not START since). */
   optedOutAt: string | null;
+  /** Explicit messaging consent recorded by /live or a WhatsApp-specific prospect form. */
+  whatsappConsentAt?: string | null;
   /** HighLevel's contact, when the lead came from there. */
   highlevelContactId?: string | null;
   goal?: string | null;

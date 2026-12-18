@@ -1,21 +1,18 @@
 # Sales first, then the service
 
-The client tells us what is inaccurate on their report, and chooses how the
-letters go out: **Credalti Complete** (done for you: our team prepares and
-mails them) or **Credalti DIY** (do it yourself, guided by Alti: Alti prepares
-them, the client prints and mails them). `docs/SERVICE-OPTIONS.md`. Most
-clients do not sign up on their own. They see an ad, write on WhatsApp, talk
-with a salesperson, and only then open the app. The product is built around
-that order.
+January enrollment is for **Credalti Complete**. Clients tell us what
+they believe is inaccurate and why. The team prepares and mails dispute
+letters for them. Use the [Control walkthrough](RELEASE-CHECKS.md#january-sales-rehearsal)
+to practice the handoff from an ad to a signed account.
 
 ## The path
 
 | Step | Who | What happens | Where it lives |
 | --- | --- | --- | --- |
 | 1 | Lead | Sees an ad and taps the button, which opens WhatsApp | `/empezar` and the landing page (the button goes to WhatsApp when `NEXT_PUBLIC_WHATSAPP_NUMBER` is set) |
-| 2 | Alti (AI assistant) | Greets the lead once, in the language they wrote in (English unless Spanish), says it is AI, and says a person will write | `LEAD_GREETINGS` in `src/lib/integrations/whatsapp.ts`, sent by `src/app/api/webhooks/whatsapp/route.ts` |
-| 3 | Salesperson | Talks with the lead in WhatsApp: what they want, where they live, how the service works, the plan | WhatsApp, following the rules below |
-| 4 | Salesperson | Fills in a few fields, including **the client's language** (English unless they talked in Spanish) and, only if the person already chose, **the option** (Credalti Complete or Credalti DIY; by default "they choose in the app"), and sends the personal link with a message in that language | `/equipo/invitar` (the link carries `o=complete` or `o=diy`) |
+| 2 | Control | Records the conversation and source. Alti identifies itself as AI when it replies. Sensitive questions require a person. | `/equipo/leads?prioridad=1` |
+| 3 | Salesperson | Check contact permission, claim the lead, confirm their goals, language and eligible state, then explain Complete in writing. | WhatsApp and the lead inbox |
+| 4 | Salesperson | Prepare an invitation in the person's language. Verify the details before sharing. Copying the link does not send it. | `/equipo/invitar` |
 | 5 | Client | Opens the link: a welcome screen in their language, with their name, goal and state already filled in | `/onboarding?n=…&g=…&s=…&r=…&lang=…` |
 | 6 | Client | Signs the service agreement, uploads ID and proof of address, activates monitoring, signs in with their phone | `/acuerdo`, `/onboarding` → `/login` |
 | 7 | Client | Reviews each item on their report with Alti and says which ones are inaccurate and why | `/asistente`, `/items` |
@@ -69,13 +66,10 @@ Two more ways in, both ending at step 4 with the same invitation:
   the keyword once, automatically and labelled as AI, with the link to `/live`;
   the person gives a few details with their consent and uploads their own
   report; the team reads the review overview and sends a short private video
-  (`/equipo/revisiones`); its «Get started» opens this same invitation, with
-  the package they chose (`option=complete|diy`). Both packages are named
-  Complete first: **Credalti Complete** (done for you; charged each month
-  right after the letters are mailed) and **Credalti DIY** (guided by Alti; a
-  monthly subscription from the start). The video says what the report shows
-  and what the law lets them dispute; it never promises a result or says what
-  to mark.
+  (`/equipo/revisiones`). Its **Get started** button opens the invitation
+  for Credalti Complete. Explain what the report shows and invite the
+  person to review discrepancies. Never promise a result or tell them
+  which items to dispute.
 
 None of these changes the rules below: the conversation is still in WhatsApp
 chat, never a sales call, and never an SMS offer (the live funnel's SMS
@@ -95,15 +89,16 @@ consented on `/live`).
 
 ## Who answers on WhatsApp
 
-- **A number that is not yet a client is a lead.** Alti sends one greeting
-  and then stays quiet, so it never talks over the salesperson. Set
-  `SALES_WEBHOOK_URL` to get a ping in Slack or n8n for each new lead.
-- **A number that belongs to a client gets Alti**, with the last day of the
-  conversation as context, always marked as AI. Alti explains the report and
-  the service, never quotes a price, never says which items to mark, and passes
-  what it cannot answer to the team (`src/lib/coach/systemPrompt.ts`).
-- `WHATSAPP_LEAD_REPLIES=ai` lets Alti answer leads too, for hours when nobody
-  is on sales. Alti is then told the person is not a client yet.
+- **New prospects go to the Control inbox.** With lead autopilot off, only
+  an initial greeting like "hello" receives a fixed introduction. The team
+  handles questions. With it on, the scheduled job uses approved FAQ text,
+  a greeting or a signup link. It holds sensitive or unsupported requests
+  for a person. Set `SALES_WEBHOOK_URL` for an optional inbox notification.
+- **Client accounts can reach the coach.** Its replies are labeled as AI.
+  Lead questions never go to the client coach, even with old settings.
+- **STOP / BAJA and START / ALTA** update messaging preferences separately.
+  The webinar keyword has its own approved reply. Attachments and detected
+  personal information are replaced with a notice in the conversation.
 
 ## The client's language
 
@@ -132,27 +127,29 @@ language they use (`src/lib/i18n/detect.ts`, migration 0024).
 
 ## Rules for the salesperson
 
-These are on the invite page (`SALES_MAY_SAY` and `SALES_MAY_NOT_SAY` in
-`src/lib/sales/invite.ts`) and repeated here because they are what keeps the
-business legal. The line between the two lists is process against outcome:
-what we do may be described; what the bureaus will do may not be promised.
+Use the current written guidance on the invite page
+(`salesRules` in `src/lib/sales/invite.ts`). Explain the service and its
+limits in the client's preferred language. These examples describe the
+workflow. Counsel still needs to review the terms and disclosures.
 
-**What you may say**
+**English**
 
-1. How we work: the client reviews their report and says what is inaccurate.
-   There are two options and they choose: with Credalti Complete our team
-   prepares and mails the letters, in rounds of about 40 days; with Credalti
-   DIY, Alti prepares them and the client prints and mails them. They can
-   change to Complete anytime.
-2. What the client has to do: sign the agreement, upload ID and proof of
-   address, connect monitoring, and review their report.
-3. Monitoring is a separate subscription: the client pays it to the monitoring
-   service, not to us.
-4. The plan is explained before signing, as it is written in the agreement.
-   With Complete, they're charged each month right after their letters are
-   mailed, never before the work. DIY is a simple monthly subscription, after
-   the 3 business days.
-5. After signing, the client has 3 business days to cancel at no cost.
+> With Credalti Complete, you review your report and tell us what looks
+> inaccurate and why. Our team prepares and mails the dispute letters for
+> you. The bureaus investigate. Results vary. You can also dispute errors
+> yourself for free.
+
+**Español**
+
+> Con Credalti Complete, revisas tu reporte y nos dices qué datos crees que
+> son inexactos y por qué. Nuestro equipo prepara y envía las cartas de
+> disputa por ti. Los burós investigan. Los resultados varían. También
+> puedes disputar errores por tu cuenta sin costo.
+
+Before sending an invitation, explain the separate monitoring subscription,
+its renewal, any commission and the client's right to cancel the service
+agreement within three business days. Quote only the approved written plan.
+Use the private portal for identity documents and credit reports.
 
 **What you may not say or do**
 
@@ -161,10 +158,8 @@ what we do may be described; what the bureaus will do may not be promised.
 2. What to mark. The answers are the client's: do not give them for the
    client, and do not say we dispute everything negative.
 3. Prices or discounts that are not in the plan.
-4. Pressure: no "today only", no "last spots". The client decides in their
-   own time, between Complete and DIY too: explain the difference if they ask,
-   never push either. Complete is usually faster for someone buying a home
-   soon; you may say so once.
+4. Avoid pressure, countdowns, home-loan promises or claims that the
+   service speeds up an approval. Give the client time to decide.
 5. Payment by phone. Everything in writing on WhatsApp: do not close a sale or
    take a payment on a call.
 
@@ -173,18 +168,12 @@ conversation, the invitation message, every WhatsApp template and Alti's
 replies are checked against the claim rules in
 `src/lib/compliance/guardrails.ts` before they are sent.
 
-## Service options
+## Existing agreements
 
-How the service is delivered is chosen **per client**: Credalti Complete or
-Credalti DIY (`docs/SERVICE-OPTIONS.md`). The old switch
-`NEXT_PUBLIC_SERVICE_MODE` is retired. The client's option changes the app's
-wording, the letters page (print, "I mailed them", "Mail them for me" for
-DIY), the WhatsApp templates, Alti's instructions and one claim rule: saying
-"we dispute" is allowed for Complete and banned for DIY. Promising an outcome
-is banned in both. A DIY client whose letters wait 14 days unmailed creates a
-gentle follow-up for their salesperson ("DIY follow-up" in the console): one
-WhatsApp asking whether they need help printing or mailing, and Complete
-mentioned without pressure.
+New clients can enroll in Complete only. Do not advertise a second plan.
+An existing signed agreement remains in force on its original terms.
+The [service options guide](SERVICE-OPTIONS.md) covers internal testing
+and service for existing DIY accounts.
 
 ## Open questions for the attorney
 

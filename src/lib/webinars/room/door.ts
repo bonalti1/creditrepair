@@ -20,7 +20,7 @@ import type { Webinar } from "../types";
 //     registration, never the phone: the door shows "Continue as Rosa
 //     (•••• 0142)", so a forwarded link never shows a stranger the number.
 //   - The device remembers them (a signed, http-only cookie) for rejoining.
-//   - A phone that matches a registration means "registered and came";
+//   - An entry links to the registration when the phone matches;
 //     any other phone is a new walk-in for the team.
 //
 // Pure: no database and no network. The server side is ../roomServer.ts.

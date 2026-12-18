@@ -1,5 +1,6 @@
 import { cancellationDeadline, firstWorkingDay } from "../agreement/businessDays";
-import { AGREEMENT_VERSION } from "../agreement/documents";
+import { AGREEMENT_VERSION, type AgreementLocale } from "../agreement/documents";
+import { makeSignedPacket } from "../agreement/packet";
 import { EMPTY_AGREEMENT, type AgreementState } from "../agreement/record";
 import { resolveTerms } from "../agreement/terms";
 import { feeToCents } from "../billing/rules";
@@ -129,9 +130,10 @@ export function exampleCaseDates(now: Date) {
  * Load the example case into this device's stores. Every screen reads it from
  * there, so they all agree. Demo only: the callers check isDemoMode().
  */
-export function loadExampleCase(now: Date = new Date()): void {
+export function loadExampleCase(now: Date = new Date(), locale: AgreementLocale = "es"): void {
   const d = exampleCaseDates(now);
   const terms = resolveTerms();
+  const signedPacket = makeSignedPacket(terms, locale, locale, d.deadline);
   const agreement: AgreementState = {
     ...EMPTY_AGREEMENT,
     disclosureAcknowledgedAt: d.acknowledged.toISOString(),
@@ -140,9 +142,10 @@ export function loadExampleCase(now: Date = new Date()): void {
     cancelledAt: null,
     serviceEndRequestedAt: null,
     version: AGREEMENT_VERSION,
-    locale: "es",
-    signerName: "Rosa Martínez (ejemplo)",
-    terms,
+    locale,
+    signerName: locale === "es" ? "Rosa Martínez (ejemplo)" : "Rosa Martínez (example)",
+    documentHash: signedPacket.documentHash,
+    terms: { ...terms, signedPacket },
   };
   writeStoredAgreement(agreement);
 

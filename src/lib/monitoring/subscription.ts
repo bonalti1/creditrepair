@@ -16,6 +16,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const FRESH_REPORT_DAYS = 45;
 
+/** A demo, blank template or sample can never establish monitoring access. */
+export function isSampleReportSource(source: unknown): boolean {
+  return typeof source !== "string" || !source.trim() ||
+    /(?:^|[^a-z0-9])(?:demo|sample|test|template|plantilla|example|ejemplo|muestra|fixture|mock)(?:[^a-z0-9]|$)/i.test(source);
+}
+
 export type MonitoringReason = "fresh_report" | "no_report" | "stale_report" | "canceled" | "past_due";
 
 export interface MonitoringState {
@@ -38,7 +44,7 @@ export function monitoringState(input: {
 
   if (input.subscriptionStatus === "canceled") return { active: false, reason: "canceled", reportAgeDays: age };
   if (input.subscriptionStatus === "past_due") return { active: false, reason: "past_due", reportAgeDays: age };
-  if (age === null) return { active: false, reason: "no_report", reportAgeDays: null };
+  if (age === null || !Number.isFinite(age) || age < 0) return { active: false, reason: "no_report", reportAgeDays: null };
   if (age > FRESH_REPORT_DAYS) return { active: false, reason: "stale_report", reportAgeDays: age };
   return { active: true, reason: "fresh_report", reportAgeDays: age };
 }
@@ -60,32 +66,31 @@ export function monitoringMessageEs(state: MonitoringState): string {
 }
 
 export async function loadMonitoringState(db: SupabaseClient, userId: string): Promise<MonitoringState> {
-  const [{ data: sub }, { data: pull }] = await Promise.all([
+  const [{ data: sub, error: subError }, { data: pull, error: pullError }] = await Promise.all([
     db.from("monitoring_subscriptions").select("status").eq("user_id", userId).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
-    db.from("report_pulls").select("pulled_at").eq("user_id", userId).order("pulled_at", { ascending: false }).limit(1).maybeSingle(),
+    db.from("report_pulls").select("pulled_at, source, reconciled").eq("user_id", userId).order("pulled_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   return monitoringState({
     subscriptionStatus: (sub?.status as string | undefined) ?? null,
-    lastPulledAt: (pull?.pulled_at as string | undefined) ?? null,
+    lastPulledAt: subError || pullError || pull?.reconciled !== true || isSampleReportSource(pull.source) ? null : pull?.pulled_at ?? null,
   });
 }
 
-/**
- * Called after every successful report import: a report that just arrived is
- * proof of access, so the subscription record is created or marked active.
- */
-export async function recordReportAsProof(db: SupabaseClient, userId: string, provider: string): Promise<void> {
-  const now = new Date().toISOString();
-  const { data: existing } = await db
+/** Only a fresh report counts as proof. Explicit provider holds always win. */
+export async function recordReportAsProof(db: SupabaseClient, userId: string, provider: string, pulledAt: string): Promise<void> {
+  if (isSampleReportSource(provider) || !monitoringState({ subscriptionStatus: null, lastPulledAt: pulledAt }).active) return;
+  const { data: existing, error } = await db
     .from("monitoring_subscriptions")
-    .select("id")
+    .select("id, status")
     .eq("user_id", userId)
     .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (existing) {
-    await db.from("monitoring_subscriptions").update({ status: "active", updated_at: now }).eq("id", existing.id);
-  } else {
-    await db.from("monitoring_subscriptions").insert({ user_id: userId, provider, status: "active" });
-  }
+  if (error) throw new Error("Could not verify the monitoring subscription.");
+  if (existing && existing.status !== "pending") return;
+  const result = existing
+    ? await db.from("monitoring_subscriptions").update({ status: "active", updated_at: new Date().toISOString() })
+        .eq("id", existing.id).eq("status", "pending")
+    : await db.from("monitoring_subscriptions").insert({ user_id: userId, provider, status: "active" });
+  if (result.error) throw new Error("Could not record the monitoring subscription.");
 }

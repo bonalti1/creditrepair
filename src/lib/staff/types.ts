@@ -278,6 +278,11 @@ export interface StaffClient {
   report: NormalizedReport | null;
   /** The client's answer per report item, by fingerprint. A missing entry means pending. */
   answers: Record<string, ItemAnswer>;
+  /** Submitted to the print provider, with no posting confirmation yet. */
+  awaitingMailConfirmation?: boolean;
+  mailPendingSince?: string;
+  mailPendingRound?: number;
+  pendingLetters?: Array<{ recipient: string; state: "posted" | "pending" | "review"; reference: string | null }>;
   rounds: StaffRound[];
   /**
    * The monthly fee printed in the agreement the client signed ("89.00"), from

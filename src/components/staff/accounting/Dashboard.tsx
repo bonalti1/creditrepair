@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { expensesAdSpend, unitEconomics } from "@/lib/accounting/economics";
 import { category } from "@/lib/accounting/categories";
 import { testChargesExcluded } from "@/lib/accounting/ledger";
 import { formatCents } from "@/lib/accounting/money";
@@ -32,6 +33,7 @@ export default function Dashboard({ acc, month }: { acc: Acc; month: MonthKey })
   const { locale } = useStaffLocale();
   const d = dashboard(acc.input, month, acc.staff.now, acc.commissionsOn);
   const tests = testChargesExcluded(acc.facts);
+  const u = unitEconomics(acc.staff.clients, acc.facts, expensesAdSpend(acc.book.expenses), acc.staff.now);
   // Revenue by service option (docs/SERVICE-OPTIONS.md): what was collected this month, Credalti Complete and Credalti DIY.
   const byOption = Object.fromEntries(SERVICE_OPTIONS.map((o) => [o, { cents: 0, clients: new Set<string>() }])) as Record<ServiceOption, { cents: number; clients: Set<string> }>;
   for (const f of realCharges(acc.facts)) {
@@ -94,6 +96,27 @@ export default function Dashboard({ acc, month }: { acc: Acc; month: MonthKey })
           {d.partnerPayableCents === null ? <span className="text-[15px] font-medium text-slate-500">{t("Apagado (pendiente del abogado)", "Off (attorney-pending)")}</span> : <Money cents={d.partnerPayableCents} />}
         </Tile>
       </TileGrid>
+
+      <section aria-labelledby="economics-title" data-testid="economics-summary">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="economics-title" className="font-display text-base font-semibold text-blue-900">{t("Últimos 90 días", "Last 90 days")} · {u.from} – {u.to}</h2>
+          <Link href="/equipo/contabilidad?tab=economics" className="text-sm font-semibold text-blue-700 underline">
+            {t("Revisar cálculos", "Review calculations")}
+          </Link>
+        </div>
+        <TileGrid>
+          <Tile label={t("Nuevos clientes que pagaron", "New paying clients")} note={t(`De ${u.leads} contactos registrados`, `From ${u.leads} recorded contacts`)}>{u.paying}</Tile>
+          <Tile label={t("Costo por cliente que paga", "Cost per payer")} note={u.costPerPayerCents.missing?.[locale]}>
+            <Money cents={u.costPerPayerCents.value} />
+          </Tile>
+          <Tile label={t("Margen antes de publicidad", "Contribution before ads")} note={u.contributionCents.missing?.[locale] ?? t("Empresa completa, estimado", "Company-wide estimate")}>
+            <Money cents={u.contributionCents.value} />
+          </Tile>
+          <Tile label={t("Después de publicidad", "After ad spend")} note={u.afterAdsCents.missing?.[locale] ?? t("Antes de gastos generales", "Before overhead")}>
+            <Money cents={u.afterAdsCents.value} />
+          </Tile>
+        </TileGrid>
+      </section>
 
       {d.thisMonth.openChargebacksCents > 0 && (
         <Note tone="warn">

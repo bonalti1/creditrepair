@@ -11,6 +11,7 @@ import { BRAND } from "@/lib/brand";
 import { requestLocale } from "@/lib/i18n/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { doorPhase, maskPhone, readPass, ROOM_COOKIE } from "@/lib/webinars/room/door";
+import { liveLandingPath } from "@/lib/webinars/offer";
 import { DOOR_COPY } from "@/lib/webinars/room/doorCopy";
 import { personForPass } from "@/lib/webinars/roomServer";
 import { endsAt, webinarTime, webinarWhen } from "@/lib/webinars/time";
@@ -86,7 +87,7 @@ export default async function RoomPage({ params, searchParams }: { params: Promi
             host: webinar.host,
             demo,
             links: {
-              upload: `/live?src=webinar&kw=${encodeURIComponent(webinar.keyword)}&c=${encodeURIComponent(webinar.campaignTag ?? webinar.slug)}`,
+              upload: liveLandingPath(webinar, { platform: null, locale }),
               report: MONITORING_OFFER.signupUrl,
               reportProvider: MONITORING_OFFER.providerName,
               call: humanHelpHref(locale),

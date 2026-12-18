@@ -1,4 +1,6 @@
-import { MINUTES_BY_KIND, workQueue } from "../autopilot/queue";
+import { chargeFacts } from "../accounting/facts";
+import { buildLedger } from "../accounting/ledger";
+import { MINUTES_BY_KIND, workQueue, workSummary } from "../autopilot/queue";
 import { DEFAULT_AUTOPILOT, NO_CHANNELS, type AutopilotEnv } from "../autopilot/types";
 import { unpaidCharge } from "../billing/dunning";
 import type { FurnisherEntry } from "../mail/furnishers";
@@ -11,7 +13,7 @@ import { upcomingCharges } from "../billing/schedule";
 import { nextRoundDueForStaffRound } from "../rounds/timing";
 import { actorHandle } from "./activity";
 import { pulseSummary, type PulseSummary } from "../pulse/pulse";
-import { clientBilling, clientBillingOutlook, clientExceptions, clientOption, clientStage, daysSince, roundItemCount, STAFF_TIME_ZONE } from "./stage";
+import { clientBilling, clientBillingOutlook, clientExceptions, clientOption, clientStage, daysSince, graduated, roundItemCount, STAFF_TIME_ZONE } from "./stage";
 import { memberName, type TeamMember } from "./team";
 import type { StaffClient, StaffRole, StaffRound } from "./types";
 import { dateLocale, type StaffLocale } from "./i18n/locale";
@@ -97,6 +99,13 @@ export type MetricKey =
   | "active"
   | "paused"
   | "ended"
+  | "graduated"
+  | "clientsReviewed"
+  | "clientsWithChanges"
+  | "noticesHandled"
+  | "noticesWaiting"
+  | "noticesOverdue"
+  | "lostDisputes"
   | "conversion"
   | "churn"
   | "roundsMailed"
@@ -135,14 +144,21 @@ const METRIC_INFO_ES: Record<MetricKey, MetricInfo> = {
   cancelled: { label: "Cancelaciones", definition: "Clientes que cancelaron su acuerdo en el periodo, dentro o fuera del plazo de 3 días hábiles." },
   active: { label: "Activos hoy", definition: "Hoy: acuerdo firmado y vigente (sin cancelar y sin pedir terminar) y el caso no está en pausa." },
   paused: { label: "En pausa hoy", definition: "Hoy: casos en pausa por un cobro que no pasó, o porque el cliente no marcó nada como inexacto." },
-  ended: { label: "Terminados", definition: "Hoy: clientes que cancelaron su acuerdo o pidieron terminar el servicio. Su registro se conserva." },
+  ended: { label: "Bajas acumuladas", definition: "Clientes que cancelaron o pidieron terminar el servicio hasta hoy, sin incluir graduaciones." },
+  graduated: { label: "Graduaciones", definition: "Clientes con fin de programa registrado en el periodo. Se cuentan aparte de las bajas." },
+  clientsReviewed: { label: "Clientes con seguimiento", definition: "Clientes distintos con un reporte posterior a una ronda enviada, registrado en el periodo." },
+  clientsWithChanges: { label: "Clientes con puntos ausentes", definition: "Clientes con al menos un punto disputado que ya no figura en un reporte del periodo. No indica la causa ni garantiza que siga ausente." },
+  noticesHandled: { label: "Avisos atendidos", definition: "Avisos distintos cuya última marca de atención se registró en el periodo. Cada aviso cuenta una vez por cliente." },
+  noticesWaiting: { label: "Avisos en espera", definition: "Avisos de la cola que aún requieren atención humana. Los minutos son una estimación del trabajo pendiente." },
+  noticesOverdue: { label: "Avisos vencidos", definition: "Avisos pendientes que ya superaron el plazo de atención de su prioridad." },
+  lostDisputes: { label: "Contracargos perdidos", definition: "Importes de contracargos perdidos o aceptados, por fecha de recepción en el periodo." },
   conversion: {
     label: "Prospecto → acuerdo",
     definition: "De los prospectos con primer contacto en el periodo, qué parte ya firmó su acuerdo a la fecha de hoy.",
   },
   churn: {
     label: "Bajas",
-    definition: "Clientes que cancelaron o pidieron terminar en el periodo, entre todos los que tuvieron un acuerdo vigente en algún momento del periodo.",
+    definition: "Clientes que cancelaron o pidieron terminar en el periodo, sin graduaciones, entre todos los que tuvieron un acuerdo vigente en algún momento del periodo.",
   },
   roundsMailed: { label: "Rondas enviadas", definition: "Rondas marcadas como enviadas en el periodo, por su fecha de envío." },
   lettersMailed: { label: "Cartas enviadas", definition: "Cartas de esas rondas: una por destinatario (buró o acreedor)." },
@@ -166,7 +182,7 @@ const METRIC_INFO_ES: Record<MetricKey, MetricInfo> = {
   },
   charged: { label: "Cobrado", definition: "Cobros que pasaron en el periodo, por su fecha de cobro. Incluye los que después se devolvieron." },
   refunded: { label: "Reembolsado", definition: "Reembolsos hechos en el periodo, por su fecha. Siempre el cobro completo." },
-  net: { label: "Neto", definition: "Cobrado menos reembolsado, en el periodo." },
+  net: { label: "Neto", definition: "Cobros reales tras créditos, menos devoluciones confirmadas y contracargos perdidos o aceptados en el periodo." },
   failedPayments: {
     label: "Cobros que no pasaron",
     definition: "Cobros todavía sin pagar cuyo último intento fue rechazado en el periodo: el sistema los reintenta, o el caso quedó en pausa.",
@@ -211,14 +227,21 @@ const METRIC_INFO_EN: Record<MetricKey, MetricInfo> = {
   cancelled: { label: "Cancellations", definition: "Clients who cancelled their agreement in the period, inside or outside the 3-business-day window." },
   active: { label: "Active today", definition: "Today: agreement signed and in effect (not cancelled, no request to end) and the case isn't paused." },
   paused: { label: "Paused today", definition: "Today: cases paused for a charge that didn't go through, or because the client didn't mark anything as inaccurate." },
-  ended: { label: "Ended", definition: "Today: clients who cancelled their agreement or asked to end the service. Their record is kept." },
+  ended: { label: "Total exits", definition: "Clients who cancelled or asked to stop through today, excluding graduations." },
+  graduated: { label: "Graduations", definition: "Clients with a recorded program completion during the period. Counted separately from churn." },
+  clientsReviewed: { label: "Clients with follow-up reports", definition: "Distinct clients with a follow-up report recorded in the period after a mailed round." },
+  clientsWithChanges: { label: "Clients with items now absent", definition: "Clients with at least one disputed item absent on a report during the period. The cause and duration are unknown." },
+  noticesHandled: { label: "Notices handled", definition: "Distinct notices last marked handled during the period, counted once per client and notice." },
+  noticesWaiting: { label: "Notices waiting", definition: "Queue items still requiring a person. Minutes estimate the outstanding work." },
+  noticesOverdue: { label: "Overdue notices", definition: "Outstanding notices past the response deadline for their priority." },
+  lostDisputes: { label: "Lost chargebacks", definition: "Lost or accepted chargebacks received during the period." },
   conversion: {
     label: "Lead → agreement",
     definition: "Of the leads with first contact in the period, the share that has signed their agreement as of today.",
   },
   churn: {
     label: "Churn",
-    definition: "Clients who cancelled or asked to end in the period, out of everyone who had an agreement in effect at some point in the period.",
+    definition: "Clients who cancelled or asked to end in the period, excluding graduates, out of everyone who had an agreement in effect at some point in the period.",
   },
   roundsMailed: { label: "Rounds mailed", definition: "Rounds marked as mailed in the period, by their mailing date." },
   lettersMailed: { label: "Letters mailed", definition: "Letters in those rounds: one per recipient (bureau or creditor)." },
@@ -243,7 +266,7 @@ const METRIC_INFO_EN: Record<MetricKey, MetricInfo> = {
   },
   charged: { label: "Charged", definition: "Charges that went through in the period, by charge date. Includes ones refunded later." },
   refunded: { label: "Refunded", definition: "Refunds made in the period, by their date. Always the full charge." },
-  net: { label: "Net", definition: "Charged minus refunded, in the period." },
+  net: { label: "Net", definition: "Cash collected after credits, less confirmed refunds and lost or accepted chargebacks in the period." },
   failedPayments: {
     label: "Failed charges",
     definition: "Charges still unpaid whose last attempt was declined in the period: the system retries them, or the case was paused.",
@@ -293,7 +316,7 @@ function isMailed(round: StaffRound): boolean {
 
 /** When the client stopped: the cancellation or the request to end, whichever came first. */
 export function endedAt(client: StaffClient): string | null {
-  const dates = [client.agreementCancelledAt, client.serviceEndRequestedAt].filter((d): d is string => Boolean(d)).sort();
+  const dates = [client.agreementCancelledAt, client.serviceEndRequestedAt, client.graduation?.completedAt].filter((d): d is string => Boolean(d)).sort();
   return dates[0] ?? null;
 }
 
@@ -346,6 +369,7 @@ export interface BusinessMetrics {
     active: number;
     paused: number;
     ended: number;
+    graduated: number;
     /** 0–1; null when no lead arrived in the period. */
     conversion: number | null;
     /** 0–1; null when nobody had an agreement in force. */
@@ -358,6 +382,13 @@ export interface BusinessMetrics {
     lettersMailed: number;
     itemsDisputed: number;
     itemsNoLongerReported: number;
+    clientsReviewed: number;
+    clientsWithChanges: number;
+    noticesHandled: number;
+    handledMinutes: number;
+    noticesWaiting: number;
+    openMinutes: number;
+    noticesOverdue: number;
     /** Null when no first round went out in the period. */
     daysToFirstRound: number | null;
     roundsOverdue: number;
@@ -371,6 +402,7 @@ export interface BusinessMetrics {
   money: {
     chargedCents: number;
     refundedCents: number;
+    lostDisputesCents: number;
     netCents: number;
     failedCount: number;
     failedCents: number;
@@ -418,8 +450,8 @@ export function businessMetrics(
   // Clients.
   const leads = clients.filter((c) => within(c.createdAt));
   const active = clients.filter((c) => isActiveClient(c, now));
-  const ended = clients.filter((c) => endedAt(c));
-  const stoppedInRange = clients.filter((c) => within(endedAt(c)));
+  const ended = clients.filter((c) => !graduated(c) && endedAt(c));
+  const stoppedInRange = ended.filter((c) => within(endedAt(c)));
   const inForceDuringRange = clients.filter((c) => {
     if (!c.agreementSignedAt || new Date(c.agreementSignedAt).getTime() > range.to.getTime()) return false;
     const end = endedAt(c);
@@ -431,21 +463,30 @@ export function businessMetrics(
     const first = client.rounds.filter(isMailed).sort((a, b) => a.number - b.number)[0];
     return first && within(first.mailedAt) && client.agreementSignedAt ? [(new Date(first.mailedAt!).getTime() - new Date(client.agreementSignedAt).getTime()) / DAY_MS] : [];
   });
-  const removed = clients.flatMap((client) =>
-    client.rounds.flatMap((round) => (round.results ?? []).filter((r) => r.outcome === "removed" && within(r.reportDate)).map((r) => `${client.id}:${r.fingerprint}`)),
-  );
+  const reviewed = new Set<string>();
+  const withChanges = new Set<string>();
+  const removed = new Set<string>();
+  for (const client of clients) {
+    for (const round of client.rounds.filter(isMailed)) {
+      if (within(round.respondedAt)) reviewed.add(client.id);
+      for (const result of (round.results ?? []).filter((r) => r.outcome === "removed" && within(r.reportDate))) {
+        reviewed.add(client.id);
+        withChanges.add(client.id);
+        removed.add(`${client.id}:${result.fingerprint}`);
+      }
+    }
+  }
   const working = active.filter((c) => lastMailed(c));
-  // A person's work, in estimated minutes: what was marked handled in the period, plus what waits today.
-  const handledMinutes = sum(
-    clients.flatMap((c) => Object.entries(c.handled).filter(([, at]) => within(at)).map(([key]) => MINUTES_BY_KIND[exceptionKindOfKey(key)] ?? 0)),
-  );
-  const openMinutes = sum(workQueue(clients, now, { autopilot, furnishers }).map((item) => item.minutes));
-  const humanMinutes = handledMinutes + openMinutes;
+  // Completed notices and the backlog are actual counts. Time is estimated.
+  const handled = clients.flatMap((c) => Object.entries(c.handled).filter(([, at]) => within(at)));
+  const handledMinutes = sum(handled.map(([key]) => MINUTES_BY_KIND[exceptionKindOfKey(key)] ?? 0));
+  const queue = workSummary(workQueue(clients, now, { autopilot, furnishers }));
+  const humanMinutes = handledMinutes + queue.minutes;
 
-  // Money: the billing records as they are.
-  const charges = clients.flatMap((c) => c.billing.charges);
-  const charged = charges.filter((ch) => ch.chargedAt && within(ch.chargedAt));
-  const refunds = charges.flatMap((ch) => (ch.refund && within(ch.refund.completedAt ?? ch.refund.at) ? [ch.refund] : []));
+  // Share the books' cash rules for referral credits, test gateways and reversals.
+  const charges = clients.flatMap((c) => c.billing.charges.filter((ch) => !ch.test));
+  const charged = charges.filter((ch) => within(ch.chargedAt) && collectedCents(ch) > 0);
+  const ledger = buildLedger(chargeFacts(clients), []).filter((e) => within(e.at));
   const failed = charges.filter((ch) => ch.status === "failed" && within(ch.lastAttemptAt));
   const recovered = charged.filter((ch) => ch.attempts > 1);
   const horizon = now.getTime() + 30 * DAY_MS;
@@ -462,14 +503,14 @@ export function businessMetrics(
           : (feeToCents(client.agreementMonthlyFee) ?? 0);
     return cents > 0 ? [cents] : [];
   });
-  const chargedCents = sum(charged.map((ch) => ch.amountCents));
+  const chargedCents = sum(charged.map(collectedCents));
   // By service option: a charge's own plan type decides (a DIY plan is Credalti DIY), else the client's option.
   const chargedByOption: Record<ServiceOption, number> = { full_service: 0, diy: 0 };
   for (const client of clients) {
     for (const ch of client.billing.charges) {
-      if (!ch.chargedAt || !within(ch.chargedAt)) continue;
+      if (ch.test || !ch.chargedAt || !within(ch.chargedAt)) continue;
       const type = ch.planType ?? client.agreementPlan?.terms.type ?? null;
-      chargedByOption[type ? planOption({ type }) : clientOption(client)] += ch.amountCents;
+      chargedByOption[type ? planOption({ type }) : clientOption(client)] += collectedCents(ch);
     }
   }
   const clientsByOption = (option: ServiceOption) => ({
@@ -485,8 +526,9 @@ export function businessMetrics(
   const cardCents = sum(charged.filter((ch) => methodOf.get(ch.id) !== "ach").map(collectedCents));
   const feesEstimateCents = sum(charged.map((ch) => feeEstimateCents({ ...ch, methodKind: methodOf.get(ch.id) ?? "card" })));
   const chargebacksInRange = charges.filter((ch) => ch.chargeback && within(ch.chargeback.receivedAt)).length;
-  const refundedCents = sum(refunds.map((r) => r.amountCents));
-  const netCents = chargedCents - refundedCents;
+  const refundedCents = sum(ledger.filter((e) => e.kind === "refund" || e.kind === "void").map((e) => -e.amountCents));
+  const lostDisputesCents = sum(ledger.filter((e) => e.kind === "chargeback_lost").map((e) => -e.amountCents));
+  const netCents = chargedCents - refundedCents - lostDisputesCents;
 
   // Team: everyone who is on it, and anyone no longer active who did something in the period.
   const team: MemberMetrics[] = members
@@ -530,7 +572,8 @@ export function businessMetrics(
       active: active.length,
       paused: clients.filter((c) => clientStage(c, now) === "paused").length,
       ended: ended.length,
-      conversion: leads.length === 0 ? null : leads.filter((c) => c.agreementSignedAt).length / leads.length,
+      graduated: clients.filter((c) => graduated(c) && within(c.graduation?.completedAt)).length,
+      conversion: leads.length === 0 ? null : leads.filter((c) => within(c.agreementSignedAt)).length / leads.length,
       churn: inForceDuringRange.length === 0 ? null : stoppedInRange.filter((c) => inForceDuringRange.includes(c)).length / inForceDuringRange.length,
       byOption: { full_service: clientsByOption("full_service"), diy: clientsByOption("diy") },
     },
@@ -538,7 +581,14 @@ export function businessMetrics(
       roundsMailed: mailedInRange.length,
       lettersMailed: sum(mailedInRange.map(({ round }) => round.letters.length)),
       itemsDisputed: sum(mailedInRange.map(({ round }) => roundItemCount(round))),
-      itemsNoLongerReported: new Set(removed).size,
+      itemsNoLongerReported: removed.size,
+      clientsReviewed: reviewed.size,
+      clientsWithChanges: withChanges.size,
+      noticesHandled: handled.length,
+      handledMinutes,
+      noticesWaiting: queue.count,
+      openMinutes: queue.minutes,
+      noticesOverdue: queue.overdue,
       daysToFirstRound: firstRounds.length === 0 ? null : sum(firstRounds) / firstRounds.length,
       roundsOverdue: working.filter((c) => behindCycle(c, now)).length,
       inCycle: working.length,
@@ -548,6 +598,7 @@ export function businessMetrics(
     money: {
       chargedCents,
       refundedCents,
+      lostDisputesCents,
       netCents,
       failedCount: failed.length,
       failedCents: sum(failed.map((ch) => ch.amountCents)),
@@ -588,6 +639,7 @@ export interface MonthPoint {
 export function monthlySeries(clients: StaffClient[], now: Date, months = 6, locale: StaffLocale = "es"): MonthPoint[] {
   const { year, month } = texasParts(now);
   const points: MonthPoint[] = [];
+  const ledger = buildLedger(chargeFacts(clients), []);
   for (let back = months - 1; back >= 0; back -= 1) {
     const index = year * 12 + (month - 1) - back;
     const y = Math.floor(index / 12);
@@ -596,16 +648,13 @@ export function monthlySeries(clients: StaffClient[], now: Date, months = 6, loc
     const next = startOfTexasMonth(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1);
     const range: PeriodRange = { from, to: new Date(Math.min(next.getTime() - 1, now.getTime())) };
     const within = (iso: string | null | undefined) => inRange(iso, range);
-    const charges = clients.flatMap((c) => c.billing.charges);
-    const charged = sum(charges.filter((ch) => within(ch.chargedAt)).map((ch) => ch.amountCents));
-    const refunded = sum(charges.flatMap((ch) => (ch.refund && within(ch.refund.completedAt ?? ch.refund.at) ? [ch.refund.amountCents] : [])));
     points.push({
       key: `${y}-${String(m).padStart(2, "0")}`,
       label: from.toLocaleDateString(dateLocale(locale), { month: "short", timeZone: STAFF_TIME_ZONE }).replace(".", ""),
       leads: clients.filter((c) => within(c.createdAt)).length,
       signed: clients.filter((c) => within(c.agreementSignedAt)).length,
       roundsMailed: clients.flatMap((c) => c.rounds).filter((r) => isMailed(r) && within(r.mailedAt)).length,
-      netCents: charged - refunded,
+      netCents: sum(ledger.filter((e) => within(e.at)).map((e) => e.amountCents)),
     });
   }
   return points;

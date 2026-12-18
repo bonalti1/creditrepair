@@ -1,5 +1,8 @@
 # Credalti Live Classes: step 2 report (Level A)
 
+> Historical implementation notes. See [the current class runbook](WEBINARS.md)
+> for video startup, attendance, capacity and follow-up procedures.
+
 Date: 2026-12-06. Plan: `docs/WEBINAR-PLAN.md`. Mockups 3 (host studio), 4–5b (the class on a phone and a
 computer) and 7 (Itzel and Alti's inbox).
 

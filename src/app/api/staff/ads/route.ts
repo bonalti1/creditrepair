@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { AD_COPY_LIMITS, AD_CTAS, AD_FORMATS, AD_GOALS, AD_LANGUAGES, checkAdDraft, draftAdCopy, type AdCopyOutput } from "@/lib/ads/copy";
+import { AD_COPY_LIMITS, AD_CTAS, AD_FORMATS, AD_GOALS, AD_LANGUAGES, checkAdDraft, checkAdText, draftAdCopy, selectedAdCopy } from "@/lib/ads/copy";
 import { adCopyCaller } from "@/lib/ads/copyModel";
 import { metaAdsConfig, MetaAdsError, readVideo } from "@/lib/ads/meta";
 import { loadAdsPayload, loadAdsSummary, loadBriefs, loadMonthlySpend, runAdsSync } from "@/lib/ads/server";
@@ -59,7 +59,8 @@ const bodySchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("brief"),
       title: z.string().trim().min(2).max(120),
-      format: z.enum(AD_FORMATS),
+      format: z.literal("video"),
+      source: z.enum(["model", "templates"]).optional(),
       goal: z.enum(AD_GOALS),
       language: z.enum(AD_LANGUAGES),
       sourceAdId: z.string().regex(/^\d{3,25}$/).nullable().optional(),
@@ -122,18 +123,23 @@ export async function POST(req: Request) {
   const { db, member } = allowed;
   try {
     if (input.action === "draft") {
+      const throttle = rateLimit(req, "staff-ads-draft", { limit: AD_COPY_LIMITS.perMemberPerHour, windowMs: 60 * 60_000, subject: member.userId });
+      if (throttle) return throttle;
       const request = { angle: input.angle, format: input.format, goal: input.goal, language: input.language, example: input.example ?? null };
       try {
         return NextResponse.json(await draftAdCopy(request, adCopyCaller()));
       } catch (error) {
         await reportError(error, { where: "api/staff/ads:draft", userId: member.userId });
-        return NextResponse.json(await draftAdCopy(request, null));
+        return NextResponse.json({ ...await draftAdCopy(request, null), note: "api_error" });
       }
     }
     if (input.action === "brief") {
-      const copy: AdCopyOutput = input.copy;
+      const copy = selectedAdCopy(input.copy, input.language);
       // The same check again, on the exact words: a brief is never made from words that break a rule.
-      const blocking = checkAdDraft(copy, input.language).filter((i) => i.severity === "block");
+      const blocking = [
+        ...checkAdDraft(copy, input.language, input),
+        ...checkAdText(input.title, "hook", input.language === "es" ? "es" : "en"),
+      ].filter((i) => i.severity === "block");
       if (blocking.length > 0) {
         return NextResponse.json(
           { error: "The draft breaks a rule.", code: "blocking_issues", issues: blocking.map((i) => i.rule), message: { en: "Fix what the check marks before sending it to Video Studio.", es: "Corrige lo que marca la revisión antes de mandarlo a Video Studio." } },
@@ -142,7 +148,7 @@ export async function POST(req: Request) {
       }
       const { data, error } = await db
         .from("ads_briefs")
-        .insert({ created_by: member.userId, created_by_handle: member.handle, title: input.title, source_ad_id: input.sourceAdId ?? null, format: input.format, goal: input.goal, language: input.language, copy, ai_draft: true, blocking_issues: 0 })
+        .insert({ created_by: member.userId, created_by_handle: member.handle, title: input.title, source_ad_id: input.sourceAdId ?? null, format: input.format, goal: input.goal, language: input.language, copy, ai_draft: input.source === "model", blocking_issues: 0 })
         .select("id, created_at, title, status")
         .single();
       if (error || !data) throw new Error(`ads_briefs: ${error?.message ?? "no row"}`);

@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadAgreement } from "../agreement/server";
 import type { ChargeStatus } from "../billing/types";
+import { isSampleReportSource } from "../monitoring/subscription";
+import { pendingRemail, unconfirmedProviderRounds } from "../mail/evidence";
 import type { MailClass, MailStatus } from "../mail/types";
 import type { CaseChargeFact, CaseDocumentFact, CaseFacts, CaseRoundFact } from "./timeline";
 
@@ -36,11 +38,11 @@ export async function loadClientCaseFacts(db: SupabaseClient, userId: string): P
   const [agreement, docs, pulls, items, flags, rounds, letters, charges, refunds] = await Promise.all([
     loadAgreement(db, userId),
     db.from("identity_documents").select("kind, uploaded_at").eq("user_id", userId),
-    db.from("report_pulls").select("pulled_at").eq("user_id", userId).order("pulled_at", { ascending: true }).limit(60),
-    db.from("report_items").select("id").eq("user_id", userId).eq("status", "active"),
+    db.from("report_pulls").select("pulled_at, reconciled, source").eq("user_id", userId).order("pulled_at", { ascending: false }).limit(60),
+    db.from("report_items").select("id, deleted_detected_at").eq("user_id", userId).eq("status", "active"),
     db.from("item_flags").select("item_id, state, attested_at, created_at").eq("user_id", userId),
     db.from("attack_rounds").select("id, round_number, status, created_at, mailed_at, responded_at").eq("user_id", userId),
-    db.from("letters").select("round_id, target_name, status, mail_class, mail_status, mailed_at, delivered_at, returned_at").eq("user_id", userId),
+    db.from("letters").select("id, round_id, target_name, status, mail_class, mail_status, mail_live, mail_provider, lob_id, remail_of, mailed_at, delivered_at, returned_at").eq("user_id", userId),
     db.from("charges").select("id, round_number, amount_cents, status, work_date, charged_at, last_attempt_at, created_at").eq("user_id", userId),
     db.from("refunds").select("charge_id, created_at, completed_at").eq("user_id", userId),
   ]);
@@ -52,15 +54,31 @@ export async function loadClientCaseFacts(db: SupabaseClient, userId: string): P
       return at ? [{ kind: d.kind as CaseDocumentFact["kind"], receivedAt: at, checkedAt: null }] : [];
     });
 
-  const active = new Set(rows(items, "report_items").map((i) => String(i.id)));
-  const answers = rows(flags, "item_flags").filter((f) => active.has(String(f.item_id)));
+  const active = new Map(rows(items, "report_items").map((i) => [String(i.id), iso(i.deleted_detected_at)]));
+  const answers = rows(flags, "item_flags").filter((f) => {
+    const removed = active.get(String(f.item_id));
+    return removed !== undefined && (f.state === "correct" ||
+      (f.state === "attested" && (!removed || Date.parse(String(f.attested_at)) > Date.parse(removed))));
+  });
   const answeredAt = answers.map((f) => iso(f.attested_at) ?? iso(f.created_at)).filter((v): v is string => v !== null);
   const reviewed = answers.length;
 
-  const letterRows = rows(letters, "letters").filter((l) => l.status !== "draft");
-  const roundFacts: CaseRoundFact[] = rows(rounds, "attack_rounds").map((r) => {
+  const letterRows = rows(letters, "letters").filter((l) => l.status !== "draft" && !pendingRemail(l));
+  const unconfirmed = unconfirmedProviderRounds(letterRows);
+  const replyAt = new Map<string, string>();
+  if (letterRows.length) {
+    const outcomes = await db.from("letter_items").select("letter_id, outcome_at, outcome, outcome_intake_id, outcome_reviewed_by")
+      .in("letter_id", letterRows.map((l) => String(l.id)));
+    for (const item of rows(outcomes, "letter_items")) {
+      const at = iso(item.outcome_at);
+      const id = String(item.letter_id);
+      if (item.outcome_reviewed_by && item.outcome_intake_id && at && ["verified", "deleted", "corrected"].includes(String(item.outcome)) && at > (replyAt.get(id) ?? "")) replyAt.set(id, at);
+    }
+  }
+  const roundRows = rows(rounds, "attack_rounds");
+  const roundFacts: CaseRoundFact[] = roundRows.filter((r) => !unconfirmed.has(String(r.id))).map((r) => {
       const mailedAt = r.status === "mailed" || r.status === "complete" ? iso(r.mailed_at) : null;
-      const respondedAt = iso(r.responded_at);
+      // A staff report import closes the review. It does not prove a bureau wrote back.
       return {
         number: Number(r.round_number),
         preparedAt: iso(r.created_at),
@@ -77,7 +95,11 @@ export async function loadClientCaseFacts(db: SupabaseClient, userId: string): P
                 returnedAt: iso(l.returned_at),
               }))
           : [],
-        answers: respondedAt ? [{ from: null, receivedAt: respondedAt }] : [],
+        answers: mailedAt ? letterRows.flatMap((l) => {
+          const receivedAt = replyAt.get(String(l.id));
+          return l.round_id === r.id && receivedAt && receivedAt >= (iso(l.mailed_at) ?? mailedAt)
+            ? [{ from: String(l.target_name ?? "") || null, receivedAt }] : [];
+        }) : [],
       };
     });
 
@@ -97,10 +119,14 @@ export async function loadClientCaseFacts(db: SupabaseClient, userId: string): P
     ];
   });
 
+  const reportRows = rows(pulls, "report_pulls");
+  const latest = reportRows[0];
   return {
     agreement,
     documents,
-    reportImports: rows(pulls, "report_pulls").map((p) => iso(p.pulled_at)).filter((v): v is string => v !== null),
+    reportImports: reportRows.map((p) => iso(p.pulled_at)).filter((v): v is string => v !== null).reverse(),
+    latestReconciledReportAt: latest?.reconciled === true && !isSampleReportSource(latest.source) ? iso(latest.pulled_at) : null,
+    openRound: unconfirmed.size > 0 || roundRows.some((r) => r.status !== "complete" || !iso(r.mailed_at)),
     review: {
       total: active.size,
       reviewed,

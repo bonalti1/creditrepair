@@ -208,7 +208,12 @@ function event(project: VideoProject, by: string, now: Date, kind: VideoEvent["k
 
 /** After a change: an approval or a "ready" that no longer matches the video goes back to Editing. */
 function settle(before: VideoProject, after: VideoProject, by: string, now: Date, events: VideoEvent[]): VideoProject {
-  if (projectHash(before) === projectHash(after)) return after;
+  const reviewChanged = before.approval && (
+    before.clientAppears !== after.clientAppears ||
+    JSON.stringify(before.consents) !== JSON.stringify(after.consents) ||
+    JSON.stringify(before.checklist) !== JSON.stringify(after.checklist)
+  );
+  if (!reviewChanged && projectHash(before) === projectHash(after) && before.exports === after.exports) return after;
   if (after.approval || after.status === "ready" || after.status === "approved") {
     const reset: VideoProject = { ...after, approval: null, status: "editing", checklist: after.approval ? {} : after.checklist };
     events.push(event(reset, by, now, "approval_reset", { from: before.status, to: "editing", hash: projectHash(reset) }));
@@ -246,7 +251,11 @@ export function applyVideoAction(projects: readonly VideoProject[], action: Vide
         if (patch.language !== "en" && patch.language !== "es") return fail("bad_input");
         next.language = patch.language;
       }
-      if (patch.brief !== undefined) next.brief = cleanBrief({ ...current.brief, ...patch.brief }, current.title);
+      // A project from Ads must keep the ad checks through every edit.
+      if (patch.brief !== undefined) {
+        const { source, ref } = current.brief;
+        next.brief = cleanBrief({ ...current.brief, ...patch.brief, source, ref }, current.title);
+      }
       if (patch.plan !== undefined) {
         next.plan = cleanPlan(patch.plan, current.plan);
         // Once a person edits Alti's script or shots, they are the person's.
@@ -290,12 +299,14 @@ export function applyVideoAction(projects: readonly VideoProject[], action: Vide
     }
     case "add_export": {
       if (current.status === "published" || current.status === "archived") return fail("published");
+      // A replacement file cannot inherit the previous file's approval.
+      if (current.status === "approved" && approvalHolds(current)) return fail("not_allowed_move");
       const e = action.export;
       if (!e || typeof e.id !== "string" || !/^ex_[a-z0-9]{6,40}$/.test(e.id) || typeof e.ref !== "string" || !mediaRefAllowed(e.ref, current.id) || !/^[0-9a-f]{64}$/.test(e.hash) || !(e.bytes > 0) || !(e.duration > 0)) return fail("bad_input");
       const record: VideoExport = { id: e.id.slice(0, 48), at: now.toISOString(), by, hash: e.hash, width: Math.round(e.width), height: Math.round(e.height), duration: e.duration, bytes: Math.round(e.bytes), ref: e.ref.slice(0, 300) };
       const next: VideoProject = { ...current, exports: [record, ...current.exports].slice(0, VIDEO_LIMITS.exportsKept), status: current.status === "planned" ? "editing" : current.status };
       events.push(event(next, by, now, "exported", { hash: e.hash, note: `${record.width}x${record.height} ${record.duration}s` }));
-      return { ok: true, project: stamp(next), events };
+      return { ok: true, project: stamp(settle(current, next, by, now, events)), events };
     }
     case "submit": {
       if (!["planned", "editing"].includes(current.status)) return fail("not_allowed_move");
@@ -323,6 +334,8 @@ export function applyVideoAction(projects: readonly VideoProject[], action: Vide
     }
     case "link_piece": {
       if (current.status !== "approved" || !approvalHolds(current)) return fail("not_approved");
+      if (!currentExport(current)) return fail("no_export");
+      if (videoApprovalBlockers(current, tracks).length) return fail("blocked");
       if (!ID.test(action.pieceId)) return fail("bad_input");
       const next: VideoProject = { ...current, contentPieceId: action.pieceId };
       events.push(event(next, by, now, "linked_piece", { note: action.pieceId }));
@@ -331,6 +344,8 @@ export function applyVideoAction(projects: readonly VideoProject[], action: Vide
     case "publish": {
       if (current.status === "published") return fail("published");
       if (current.status !== "approved" || !approvalHolds(current)) return fail("not_approved");
+      if (!currentExport(current)) return fail("no_export");
+      if (videoApprovalBlockers(current, tracks).length) return fail("blocked");
       if (!ID.test(action.pieceId) || (current.contentPieceId && current.contentPieceId !== action.pieceId)) return fail("bad_input");
       const next: VideoProject = { ...current, status: "published", contentPieceId: action.pieceId };
       events.push(event(next, by, now, "published", { from: "approved", to: "published", note: action.pieceId, hash: current.approval!.hash }));
@@ -343,6 +358,7 @@ export function applyVideoAction(projects: readonly VideoProject[], action: Vide
         ...current,
         id,
         title: clip(`${current.title} (2)`, 120),
+        brief: { ...current.brief, ref: null },
         status: current.edit.clips.length > 0 ? "editing" : "planned",
         checklist: {},
         exports: [],

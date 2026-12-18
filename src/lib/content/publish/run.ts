@@ -69,13 +69,14 @@ async function defaultAlert(text: string): Promise<void> {
   await reportError(new Error(text), { where: "content/publish" });
 }
 
-async function signedMedia(db: SupabaseClient, piece: ContentPiece, deps: RunDeps): Promise<PublishMedia[]> {
+async function signedMedia(db: SupabaseClient, piece: ContentPiece, deps: RunDeps): Promise<PublishMedia[] | null> {
   const out: PublishMedia[] = [];
   for (const asset of piece.assets) {
     if (asset.kind !== "upload" || !asset.mediaType) continue;
     if (!isImageAsset(asset) && !isVideoAsset(asset)) continue;
     const url = deps.mediaUrl ? await deps.mediaUrl(asset.ref) : (await db.storage.from(CONTENT_BUCKET).createSignedUrl(asset.ref, 6 * 60 * 60)).data?.signedUrl ?? null;
-    if (url) out.push({ url, mediaType: asset.mediaType, altText: asset.altText });
+    if (!url) return null;
+    out.push({ url, mediaType: asset.mediaType, altText: asset.altText });
   }
   return out;
 }
@@ -110,11 +111,26 @@ async function freshSecrets(db: SupabaseClient, secrets: ConnectionSecrets, deps
 async function finishFailed(db: SupabaseClient, schedule: ScheduleView, piece: ContentPiece | null, reason: string, deps: RunDeps, extra: { response?: Row | null } = {}): Promise<void> {
   await db.from("content_schedules").update({ status: "failed", last_error: reason.slice(0, 500) }).eq("id", schedule.id).in("status", ["scheduled", "retry", "publishing"]);
   await log(db, { event: "failed", actor: SYSTEM, scheduleId: schedule.id, pieceId: schedule.pieceId, channel: schedule.channel, note: reason, response: extra.response ?? null });
-  if (piece && ["approved", "scheduled"].includes(piece.status)) {
-    await db.from("content_pieces").update({ status: "failed", failure: reason.slice(0, 500) }).eq("id", piece.id).in("status", ["approved", "scheduled"]);
+  if (piece && piece.approval?.hash === schedule.approvalHash && ["approved", "scheduled"].includes(piece.status)) {
+    await db.from("content_pieces").update({ status: "failed", failure: reason.slice(0, 500) }).eq("id", piece.id).eq("approved_hash", schedule.approvalHash).in("status", ["approved", "scheduled"]);
     await db.from("content_events").insert({ piece_id: piece.id, actor: null, actor_handle: "system", kind: "failed", from_status: piece.status, to_status: "failed", note: `${schedule.channel}: ${reason}`.slice(0, 1000) });
   }
   await (deps.alert ?? defaultAlert)(`Content publishing failed: "${piece?.title ?? schedule.pieceId}" on ${schedule.channel}. ${reason}`);
+}
+
+async function recordPosted(db: SupabaseClient, schedule: ScheduleView, piece: ContentPiece, outcome: { externalId: string; url: string | null; note?: string | null }, now: Date) {
+  const url = outcome.url?.startsWith("https://") ? outcome.url.slice(0, 500) : null;
+  const { data, error } = await db.from("content_schedules").update({
+    status: "posted", posted_at: now.toISOString(), external_id: outcome.externalId.slice(0, 200), url, note: outcome.note?.slice(0, 300) ?? null, last_error: null,
+  }).eq("id", schedule.id).eq("status", "publishing").select("id");
+  if (error || !data?.length) throw new Error("Cannot record the post. Check the provider before rescheduling.");
+  await log(db, { event: "posted", actor: SYSTEM, scheduleId: schedule.id, pieceId: piece.id, channel: schedule.channel, response: { externalId: outcome.externalId, url, note: outcome.note ?? null } });
+  if (!approvalHolds(piece) || piece.approval?.hash !== schedule.approvalHash) return;
+  const posts = [...piece.posts, { channel: schedule.channel, url: url ?? "", postedAt: now.toISOString(), by: "system", via: "app" as const, externalId: outcome.externalId }];
+  const status = piece.status === "measured" ? "measured" : "posted";
+  const saved = await db.from("content_pieces").update({ status, posts, failure: null }).eq("id", piece.id).eq("approved_hash", schedule.approvalHash).in("status", ["approved", "scheduled", "posted", "measured", "failed"]).select("id");
+  if (saved.error || !saved.data?.length) throw new Error("Post confirmed. Reconcile the Content record before rescheduling.");
+  await db.from("content_events").insert({ piece_id: piece.id, actor: null, actor_handle: "system", kind: "posted", from_status: piece.status, to_status: status, note: `${schedule.channel} ${url ?? outcome.externalId}`.slice(0, 1000) });
 }
 
 async function publishOne(db: SupabaseClient, schedule: ScheduleView, deps: RunDeps, key: Buffer | null, now: Date, summary: RunSummary): Promise<void> {
@@ -156,12 +172,13 @@ async function publishOne(db: SupabaseClient, schedule: ScheduleView, deps: RunD
   }
 
   // Claim it: only the run that moves the row to "publishing" goes on.
-  const { data: claimed } = await db
+  const { data: claimed, error: claimError } = await db
     .from("content_schedules")
     .update({ status: "publishing", claimed_at: now.toISOString(), attempts: schedule.attempts + 1 })
     .eq("id", schedule.id)
     .in("status", ["scheduled", "retry"])
     .select("id");
+  if (claimError) throw new Error("Could not claim the schedule.");
   if (!claimed || (claimed as Row[]).length === 0) {
     summary.skipped += 1;
     return;
@@ -171,32 +188,40 @@ async function publishOne(db: SupabaseClient, schedule: ScheduleView, deps: RunD
   const providerId: ProviderId = PROVIDER_OF[schedule.channel];
   const secrets = key ? await loadSecrets(db, providerId, key) : null;
   const fresh = secrets && key ? await freshSecrets(db, secrets, deps, key, now) : null;
-  const media = await signedMedia(db, piece, deps);
-  const job = composePost(piece, schedule.channel, schedule.lang, media, schedule.id);
-  const payload = { text: job.text, title: job.title, contentType: job.contentType, language: job.language, assets: piece.assets.map((a) => a.id) };
-  await log(db, { event: "sent", actor: SYSTEM, scheduleId: schedule.id, pieceId: piece.id, channel: schedule.channel, approvedBy: piece.approval?.by ?? null, approvalHash: piece.approval?.hash ?? null, payload });
-
+  const media = fresh ? await signedMedia(db, piece, deps) : null;
   let outcome: PublishOutcome;
   if (!fresh) outcome = { ok: false, kind: "auth", reason: "The account's connection could not be read or renewed. An administrator has to connect it again." };
+  else if (!media) outcome = { ok: false, kind: "temporary", reason: "An approved attachment is unavailable. Nothing was sent." };
   else {
-    try {
-      outcome = await providerFor(schedule.channel).publish(job, fresh, deps.http, deps.env);
-    } catch (error) {
-      outcome = { ok: false, kind: "temporary", reason: `Unexpected error: ${error instanceof Error ? error.message.slice(0, 120) : "unknown"}` };
+    // Approval, global settings or a connection can change while signing files.
+    const [latest, switches, connections] = await Promise.all([
+      loadPiece(db, piece.id), loadPublishSettings(db), loadConnectionViews(db, deps.env, now),
+    ]);
+    const connection = connections.find((v) => v.provider === providerId) ?? null;
+    if (!latest || latest.piece.approval?.hash !== schedule.approvalHash ||
+        publishGates({ piece: latest.piece, channel: schedule.channel, settings: switches, connection, now }).length) {
+      const { error } = await db.from("content_schedules").update({ status: "cancelled", last_error: "Approval or publishing settings changed. Nothing was sent." }).eq("id", schedule.id).eq("status", "publishing");
+      if (error) throw new Error("Could not cancel the changed schedule.");
+      await log(db, { event: "blocked", actor: SYSTEM, scheduleId: schedule.id, pieceId: piece.id, channel: schedule.channel, note: "Changed while preparing media" });
+      summary.cancelled += 1;
+      return;
     }
+    const job = composePost(latest.piece, schedule.channel, schedule.lang, media, schedule.id);
+    const payload = { text: job.text, title: job.title, contentType: job.contentType, language: job.language, assets: piece.assets.map((a) => a.id) };
+    await log(db, { event: "sent", actor: SYSTEM, scheduleId: schedule.id, pieceId: piece.id, channel: schedule.channel, approvedBy: piece.approval?.by ?? null, approvalHash: piece.approval?.hash ?? null, payload });
+    outcome = await providerFor(schedule.channel).publish(job, fresh, deps.http, deps.env);
   }
 
   if (outcome.ok) {
-    const url = outcome.url && /^https:\/\//.test(outcome.url) ? outcome.url.slice(0, 500) : null;
-    await db.from("content_schedules").update({ status: "posted", posted_at: now.toISOString(), external_id: outcome.externalId.slice(0, 200), url, note: outcome.note?.slice(0, 300) ?? null, last_error: null }).eq("id", schedule.id).eq("status", "publishing");
-    await log(db, { event: "posted", actor: SYSTEM, scheduleId: schedule.id, pieceId: piece.id, channel: schedule.channel, response: { externalId: outcome.externalId, url, note: outcome.note ?? null } });
-    const posts = [...piece.posts, { channel: schedule.channel, url: url ?? "", postedAt: now.toISOString(), by: "system", via: "app" as const, externalId: outcome.externalId }].filter((p) => p.url || p.externalId);
-    const status = piece.status === "measured" ? "measured" : "posted";
-    if (approvalHolds(piece)) {
-      await db.from("content_pieces").update({ status, posts, failure: null }).eq("id", piece.id).in("status", ["approved", "scheduled", "posted", "measured", "failed"]);
-      await db.from("content_events").insert({ piece_id: piece.id, actor: null, actor_handle: "system", kind: "posted", from_status: piece.status, to_status: status, note: `${schedule.channel} ${url ?? outcome.externalId}`.slice(0, 1000) });
+    if (outcome.pending) {
+      // Keep the existing claim. A later run will only read the provider status.
+      const { data, error } = await db.from("content_schedules").update({ external_id: outcome.externalId.slice(0, 200), note: outcome.note ?? null }).eq("id", schedule.id).eq("status", "publishing").select("id");
+      if (error || !data?.length) throw new Error("Cannot record upload. Check the provider before rescheduling.");
+      summary.held += 1;
+    } else {
+      await recordPosted(db, schedule, piece, outcome, now);
+      summary.posted += 1;
     }
-    summary.posted += 1;
     return;
   }
 
@@ -226,10 +251,21 @@ export async function runContentPublishing(db: SupabaseClient, now: Date, deps: 
   const key = tokenKey(deps.env);
 
   // A claim older than 15 minutes: the run died mid-call. Never sent again blindly.
-  const { data: stuck } = await db.from("content_schedules").select("*").eq("status", "publishing").lte("claimed_at", new Date(now.getTime() - STUCK_MS).toISOString());
+  const { data: stuck, error: stuckError } = await db.from("content_schedules").select("*").eq("status", "publishing").lte("claimed_at", new Date(now.getTime() - STUCK_MS).toISOString());
+  if (stuckError) throw new Error("Could not check pending publication confirmations.");
   for (const row of (stuck ?? []) as Row[]) {
     const schedule = scheduleFromRow(row);
     const loaded = await loadPiece(db, schedule.pieceId);
+    const provider = providerFor(schedule.channel);
+    if (schedule.externalId && loaded && provider.confirm && key) {
+      const secrets = await loadSecrets(db, PROVIDER_OF[schedule.channel], key);
+      const confirmed = secrets ? await provider.confirm(schedule.externalId, secrets, deps.http).catch(() => null) : null;
+      if (confirmed) {
+        await recordPosted(db, schedule, loaded.piece, confirmed, now);
+        summary.posted += 1;
+        continue;
+      }
+    }
     await finishFailed(db, schedule, loaded?.piece ?? null, "The app could not confirm whether this was posted. Check the account before scheduling it again.", deps);
     summary.failed += 1;
   }
@@ -241,6 +277,7 @@ export async function runContentPublishing(db: SupabaseClient, now: Date, deps: 
     try {
       await publishOne(db, scheduleFromRow(row), deps, key, now, summary);
     } catch (e) {
+      summary.failed += 1;
       await reportError(e, { where: "content/publish", extra: { schedule: String(row.id) } });
     }
   }

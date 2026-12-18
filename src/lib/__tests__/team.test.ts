@@ -579,13 +579,18 @@ describe("team: adding a person by hand", () => {
     expect(clientsBodySchema.safeParse({ action: "add_prospect", firstName: "Lu", lastName: "He", phone: "7135550188", state: "TX", goal: "auto", ssn: "123-45-6789" }).success).toBe(false);
   });
 
-  it("produces the invite page's own link and message, not a copy of it", () => {
-    const add = readFileSync("src/components/staff/AddClient.tsx", "utf8");
-    expect(add).toMatch(/import \{ buildInvitePath, GOALS, inviteMessage, type GoalKey \} from "@\/lib\/sales\/invite"/);
-    // In the client's language, chosen on the panel: the link carries it and the message is written in it.
-    expect(add).toMatch(/buildInvitePath\(\{[^}]*\blang \}\)/);
-    expect(add).toMatch(/inviteMessage\(\{ name: added\.firstName \}, url, lang\)/);
-    expect(add).not.toMatch(/Aquí está tu enlace/);
+  it("routes invitations through one permission check and never records them from clipboard or chat links", () => {
+    for (const file of ["src/components/staff/AddClient.tsx", "src/components/staff/HouseholdMember.tsx", "src/app/equipo/importar/page.tsx"]) {
+      const src = readFileSync(file, "utf8");
+      expect(src).toContain("/equipo/invitar?cliente=");
+      expect(src).toContain("&lang=");
+      expect(src).not.toMatch(/whatsappHref|wa\.me|markInvited/);
+    }
+    const invite = readFileSync("src/app/equipo/invitar/page.tsx", "utf8");
+    expect(invite).toContain('action: "check"');
+    expect(invite).toContain("I confirm I sent it");
+    expect(invite).not.toMatch(/wa\.me/);
+    expect(invite.slice(invite.indexOf("const copy ="), invite.indexOf("if (loaded && !can"))).not.toContain("markInvited");
   });
 });
 
@@ -735,7 +740,9 @@ describe("team: what the staff routes accept", () => {
     // The learning center (migration 0047): every teammate saves their own progress; the board is the administrators'.
     expect(read("src/app/api/staff/training/progress/route.ts")).toMatch(/requireCapability\("clients\.followup"\)/);
     expect(read("src/app/api/staff/training/board/route.ts")).toMatch(/requireCapability\("team\.manage"\)/);
-    expect(staffRoutes.length).toBe(64);
+    expect(read("src/app/api/staff/webinars/operations/route.ts").match(/requireCapability\("leads\.work"\)/g)).toHaveLength(2);
+    expect(read("src/app/api/letters/outcome/route.ts")).toMatch(/requireCapability\("reports\.import"\)/);
+    expect(staffRoutes.length).toBe(66);
   });
 });
 
@@ -882,6 +889,31 @@ describe("team: business metrics", () => {
     expect(endedAt(clients[3]!)).toBe(ago(5));
     expect(isActiveClient(clients[3]!, NOW)).toBe(false);
     expect(businessMetrics([], [], "30d", NOW).clients).toMatchObject({ conversion: null, churn: null, newLeads: 0 });
+  });
+
+  it("separates graduations, actual follow-up clients, notices handled, and the outstanding workload", () => {
+    const clients = [
+      worked("graduate", { graduation: { completedAt: ago(2), reason: "disputes_done", keepTips: false }, serviceEndRequestedAt: ago(2) }, [{ mailed: 60, responded: 10, results: 2 }]),
+      worked("other", { handled: { "payment_past_due:x": ago(2), "payment_past_due:y": ago(50) } }, [{ mailed: 36, responded: 5 }]),
+    ];
+    const m = businessMetrics(clients, [], "30d", NOW);
+    expect(m.clients).toMatchObject({ ended: 0, graduated: 1, churn: 0 });
+    expect(m.work).toMatchObject({ clientsReviewed: 2, clientsWithChanges: 1, itemsNoLongerReported: 2, noticesHandled: 1 });
+    expect(m.work.noticesOverdue).toBeLessThanOrEqual(m.work.noticesWaiting);
+    expect(m.work.handledMinutes + m.work.openMinutes).toBe(m.work.humanMinutes);
+  });
+
+  it("matches the ledger for credits, pending refunds, test money and lost chargebacks", () => {
+    const client = worked("one", {}, [{ mailed: 10 }]);
+    const paid = { ...client.billing.charges[0]!, chargedAt: ago(2), creditCents: 1000 };
+    client.billing.charges = [
+      { ...paid, id: "real", refund: { id: "r", amountCents: 7900, reason: "r", by: "team", at: ago(1), completedAt: null } },
+      { ...paid, id: "test", test: true },
+      { ...paid, id: "lost", chargeback: { id: "cb", status: "lost", amountCents: 7900, source: "manual", receivedAt: ago(1), reasonCode: null, respondedAt: null } },
+    ];
+    const m = businessMetrics([client], [], "30d", NOW);
+    expect(m.money).toMatchObject({ chargedCents: 15800, refundedCents: 0, lostDisputesCents: 7900, netCents: 7900 });
+    expect(monthlySeries([client], NOW, 1)[0]!.netCents).toBe(7900);
   });
 
   it("counts the work: rounds, letters, distinct items, the days to the first round, and who is behind the 40-day cycle", () => {
@@ -1040,9 +1072,11 @@ describe("team: the clients list", () => {
     expect(csvCell("Ana")).toBe(`"Ana"`);
   });
 
-  it("the list sends ready rounds through the same send the home screen uses", () => {
+  it("the list opens the same mailing review as Home and never posts directly", () => {
     const page = readFileSync("src/app/equipo/clientes/page.tsx", "utf8");
-    expect(page).toMatch(/await data\.markRoundsSent\(readyToSend\)/);
+    expect(page).toContain("router.push(sendRefsHref(readyToSend))");
+    expect(page).not.toContain("data.markRoundsSent");
+    expect(readFileSync("src/app/equipo/enviar/page.tsx", "utf8")).toContain("await data.markRoundsSent(rounds, { mailClasses, via: \"mail\" })");
     expect(page).toMatch(/sendableRound\(r\.client, now\)/);
     expect(page).not.toMatch(/sent\[|mailedAt:/);
     // And the guarded data is what useStaff hands every page.

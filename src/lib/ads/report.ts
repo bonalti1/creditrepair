@@ -1,4 +1,4 @@
-import { attributeLead, attributionIndex, creditLeads, type Attribution } from "./attribution";
+import { attributeLead, attributionIndex, creditLeads, type Attribution, type AttributedCounts } from "./attribution";
 import type { Ad, AdCampaign, AdDay, AdLead, AdSet, AdsSnapshot, ResultKind } from "./types";
 import { AD_RULES, adVerdict, VERDICT_RANK, type AdRules, type VerdictResult } from "./verdict";
 import { addDays, dayInZone, inWindow, type AdWindow } from "./window";
@@ -27,6 +27,8 @@ export interface Metrics {
   /** Credalti's verified leads and signed clients. */
   leads: number;
   signed: number;
+  payers: number;
+  costPerPayerCents: number | null;
   costPerLeadCents: number | null;
   costPerSignedCents: number | null;
   daysWithSpend: number;
@@ -40,7 +42,8 @@ export interface AdRow {
   verdict: VerdictResult;
   /** What Meta's results mean for this ad (its ad set's goal). */
   resultKind: ResultKind;
-  /** On in Meta and spent on the last day of data or the day before. */
+  netCents: number | null;
+  /** Active, recently synced and spent today or yesterday. */
   stillSpending: boolean;
   /** "Turn off" and still spending: a person should look today. */
   needsYou: boolean;
@@ -75,13 +78,15 @@ export type NextInsight =
 
 export interface AdsReport {
   window: AdWindow;
-  /** The last day with any Meta data (the sync's "until"). */
+  current: boolean;
+  acquisition?: AdsSnapshot["acquisition"];
+  /** The last day with any Meta row, which can precede the last successful sync. */
   dataUntil: string | null;
   totals: Metrics & { metaUnknownLeads: number; metaUnknownSigned: number };
   campaigns: CampaignRow[];
   /** Every ad that spent in the window or is on, best first. */
   ads: AdRow[];
-  /** Winner and Looking good, best first, at most six. */
+  /** Verified acquisition winners, lowest cost per payer first, at most six. */
   winners: AdRow[];
   /** "Turn off" and still spending. */
   needsYou: AdRow[];
@@ -97,7 +102,7 @@ export const CREDIT_CATEGORIES = ["CREDIT", "FINANCIAL_PRODUCTS_SERVICES"] as co
 
 const per = (cents: number, n: number | null): number | null => (n !== null && n > 0 && cents > 0 ? Math.round(cents / n) : null);
 
-function metricsOf(days: readonly AdDay[], leads: number, signed: number): Metrics {
+function metricsOf(days: readonly AdDay[], { leads, signed, payers }: AttributedCounts): Metrics {
   let spendCents = 0;
   let impressions = 0;
   let clicks = 0;
@@ -119,6 +124,8 @@ function metricsOf(days: readonly AdDay[], leads: number, signed: number): Metri
     costPerResultCents: per(spendCents, results),
     leads,
     signed,
+    payers,
+    costPerPayerCents: per(spendCents, payers),
     costPerLeadCents: per(spendCents, leads),
     costPerSignedCents: per(spendCents, signed),
     daysWithSpend: spentOn.size,
@@ -135,7 +142,15 @@ export function buildReport(snapshot: AdsSnapshot, leads: readonly AdLead[], win
   const index = attributionIndex(snapshot);
   const credited = creditLeads(leads, index, (l) => inWindow(dayInZone(l.createdAt, tz), window));
   const dataUntil = snapshot.days.reduce<string | null>((max, d) => (max === null || d.day > max ? d.day : max), null);
-  const recent = dataUntil ? addDays(dataUntil, -1) : null;
+  const today = snapshot.asOf ? dayInZone(snapshot.asOf, tz) : window.until;
+  const recent = addDays(today, -1);
+  const syncTime = Date.parse(snapshot.syncedAt ?? "");
+  const referenceTime = snapshot.asOf ? Date.parse(snapshot.asOf) : Date.parse(today + "T23:59:59Z");
+  const age = referenceTime - syncTime;
+  const current = !snapshot.disconnected && snapshot.account?.currency === "USD"
+    && age >= -60_000 && age <= 86_400_000 && snapshot.lastRun?.ok === true
+    && !!snapshot.lastRun.until && snapshot.lastRun.until >= recent;
+  const acquisition = snapshot.acquisition?.since === window.since && snapshot.acquisition.until === window.until ? snapshot.acquisition : undefined;
 
   const windowDays = snapshot.days.filter((d) => inWindow(d.day, window));
   const byAd = new Map<string, AdDay[]>();
@@ -149,23 +164,30 @@ export function buildReport(snapshot: AdsSnapshot, leads: readonly AdLead[], win
   const rows: AdRow[] = [];
   for (const ad of snapshot.ads) {
     const days = byAd.get(ad.id) ?? [];
-    const counts = credited.ads.get(ad.id) ?? { leads: 0, signed: 0 };
-    const metrics = metricsOf(days, counts.leads, counts.signed);
+    const counts = credited.ads.get(ad.id) ?? { leads: 0, signed: 0, payers: 0 };
+    const metrics = metricsOf(days, counts);
     // An ad with nothing in the window and off in Meta is history: not listed.
     if (metrics.spendCents === 0 && counts.leads === 0 && !ON(ad.status)) continue;
     const adset = adsets.get(ad.adsetId) ?? null;
     const resultKind = adset?.resultKind ?? "results";
     // Meta's results judge an ad only when they are leads or conversations; clicks and page views are not leads.
-    const verdict = adVerdict({ spendCents: metrics.spendCents, results: LEAD_LIKE.includes(resultKind) ? metrics.results : null, leads: metrics.leads, signed: metrics.signed, daysWithSpend: metrics.daysWithSpend }, rules);
+    const cash = acquisition?.byAd[ad.id];
+    const verdict = adVerdict({
+      ...metrics, results: LEAD_LIKE.includes(resultKind) ? metrics.results : null,
+      netCents: cash?.netCents, awaiting: cash?.awaiting ?? Math.max(0, metrics.signed - metrics.payers),
+      atRisk: cash?.atRisk, unavailable: !current,
+    }, rules);
     const campaign = campaigns.get(ad.campaignId) ?? null;
     const last = lastSpend.get(ad.id) ?? null;
     const delivering = ON(ad.status) && (!adset || ON(adset.status)) && (!campaign || ON(campaign.status));
-    const stillSpending = delivering && last !== null && recent !== null && last >= recent;
+    const stillSpending = current && window.until === today && snapshot.account?.status === "active" &&
+      delivering && last !== null && last >= recent && last <= today;
     rows.push({
       ad,
       adset,
       campaign,
       metrics,
+      netCents: cash?.netCents ?? null,
       verdict,
       resultKind,
       stillSpending,
@@ -177,6 +199,10 @@ export function buildReport(snapshot: AdsSnapshot, leads: readonly AdLead[], win
   rows.sort(
     (a, b) =>
       VERDICT_RANK[a.verdict.verdict] - VERDICT_RANK[b.verdict.verdict] ||
+      (a.metrics.payers && b.metrics.payers
+        ? a.metrics.spendCents * b.metrics.payers - b.metrics.spendCents * a.metrics.payers
+        : b.metrics.payers - a.metrics.payers) ||
+      b.metrics.payers - a.metrics.payers ||
       (a.verdict.costPerResultCents ?? Number.MAX_SAFE_INTEGER) - (b.verdict.costPerResultCents ?? Number.MAX_SAFE_INTEGER) ||
       b.metrics.signed - a.metrics.signed ||
       b.metrics.spendCents - a.metrics.spendCents,
@@ -189,29 +215,31 @@ export function buildReport(snapshot: AdsSnapshot, leads: readonly AdLead[], win
     for (const adset of snapshot.adsets.filter((s) => s.campaignId === campaign.id)) {
       const adRows = rows.filter((r) => r.ad.adsetId === adset.id);
       const days = windowDays.filter((d) => d.adsetId === adset.id);
-      const counts = credited.adsets.get(adset.id) ?? { leads: 0, signed: 0 };
+      const counts = credited.adsets.get(adset.id) ?? { leads: 0, signed: 0, payers: 0 };
       if (adRows.length === 0 && days.length === 0 && counts.leads === 0) continue;
-      sets.push({ adset, metrics: metricsOf(days, counts.leads, counts.signed), ads: adRows });
+      sets.push({ adset, metrics: metricsOf(days, counts), ads: adRows });
     }
     if (sets.length === 0) continue;
-    const counts = credited.campaigns.get(campaign.id) ?? { leads: 0, signed: 0 };
+    const counts = credited.campaigns.get(campaign.id) ?? { leads: 0, signed: 0, payers: 0 };
     tree.push({
       campaign,
-      metrics: metricsOf(windowDays.filter((d) => d.campaignId === campaign.id), counts.leads, counts.signed),
+      metrics: metricsOf(windowDays.filter((d) => d.campaignId === campaign.id), counts),
       adsets: sets.sort((a, b) => b.metrics.spendCents - a.metrics.spendCents),
       specialCategory: campaign.specialAdCategories.some((c) => (CREDIT_CATEGORIES as readonly string[]).includes(c)),
     });
   }
   tree.sort((a, b) => b.metrics.spendCents - a.metrics.spendCents);
 
-  const totals = metricsOf(windowDays, credited.total.leads, credited.total.signed);
+  const totals = metricsOf(windowDays, credited.total);
   const leadsByAd = new Map<string, AdLead[]>();
   const byId = new Map(leads.map((l) => [l.id, l]));
   for (const [adId, row] of credited.ads) leadsByAd.set(adId, row.leadIds.map((id) => byId.get(id)!).filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
 
-  const winners = rows.filter((r) => r.verdict.verdict === "winner" || r.verdict.verdict === "good").slice(0, 6);
+  const winners = rows.filter((r) => r.verdict.verdict === "winner").slice(0, 6);
   return {
     window,
+    current,
+    acquisition,
     dataUntil,
     totals: { ...totals, metaUnknownLeads: credited.metaUnknown.leads, metaUnknownSigned: credited.metaUnknown.signed },
     campaigns: tree,
@@ -257,7 +285,7 @@ const median = (values: number[]): number | null => {
  * than two winners, and a line shows only when most winners share it.
  */
 export function whatToMakeNext(rows: readonly AdRow[], need = 2): NextInsight[] {
-  const winners = rows.filter((r) => r.verdict.verdict === "winner" || r.verdict.verdict === "good");
+  const winners = rows.filter((r) => r.verdict.verdict === "winner");
   if (winners.length < need) return [{ code: "too_few", winners: winners.length, need }];
   const out: NextInsight[] = [];
   const n = winners.length;
@@ -323,6 +351,12 @@ export interface AdsSummary {
   spend7dCents: number | null;
   leads7d: number | null;
   signed7d: number | null;
+  payers7d: number | null;
+  firstPayments7d?: number | null;
+  awaiting7d?: number | null;
+  cohortNetCents?: number | null;
+  fresh?: boolean;
+  costPerPayer7dCents: number | null;
   costPerLead7dCents: number | null;
   /** Ads marked "Turn off" that are still spending. */
   turnOff: number | null;
@@ -330,13 +364,19 @@ export interface AdsSummary {
 }
 
 export function adsSummary(report: AdsReport | null, input: { connected: boolean; sample: boolean; syncedAt: string | null }): AdsSummary {
-  if (!report) return { ...input, spend7dCents: null, leads7d: null, signed7d: null, costPerLead7dCents: null, turnOff: null };
+  if (!report) return { ...input, spend7dCents: null, leads7d: null, signed7d: null, payers7d: null, costPerPayer7dCents: null, costPerLead7dCents: null, turnOff: null };
   return {
     ...input,
     spend7dCents: report.totals.spendCents,
     leads7d: report.totals.leads,
     signed7d: report.totals.signed,
+    payers7d: report.totals.payers,
+    firstPayments7d: report.acquisition?.firstPayments ?? null,
+    awaiting7d: report.acquisition?.awaiting ?? null,
+    cohortNetCents: report.acquisition?.netCents ?? null,
+    fresh: report.current,
+    costPerPayer7dCents: report.totals.costPerPayerCents,
     costPerLead7dCents: report.totals.costPerLeadCents,
-    turnOff: report.needsYou.length,
+    turnOff: report.current ? report.needsYou.length : null,
   };
 }

@@ -6,6 +6,7 @@ import type { NormalizedReport, ReportItem } from "../domain/types";
 import { isSupabaseConfigured } from "../supabase/config";
 import type { ReappearedFact } from "../clientCase/server";
 import { fetchClientReport, type ReportAnswer } from "./caseApi";
+import type { RoundDue } from "../rounds/timing";
 import type { JourneyState } from "./journey";
 
 // The client's report, for every screen that shows it (Home, the review, the
@@ -37,6 +38,8 @@ export interface ClientReportView {
   ready: boolean;
   /** On the database, with no report on file yet. */
   waiting: boolean;
+  /** An expired session or network failure is distinct from waiting for a report. */
+  unavailable?: boolean;
   /** Items a past round saw disappear that this report lists again: marked "Reappeared" for review. */
   reappeared: ReappearedFact[];
 }
@@ -83,22 +86,26 @@ export function useClientReport(): ClientReportView {
       .then((a) => {
         if (!cancelled) setAnswer(a);
       })
-      // The server could not be reached: the screens say the report is on its way rather than show the sample.
+      // A failed fetch does not establish whether a report has been imported.
       .catch(() => {
-        if (!cancelled) setAnswer({ authenticated: true, report: null, scoreHistory: [], profile: { fullName: "", addressLines: [] } });
+        if (!cancelled) setAnswer({ authenticated: false });
       });
     return () => {
       cancelled = true;
     };
   }, [live]);
-  return live ? reportView(answer) : DEMO_VIEW;
+  if (!live) return DEMO_VIEW;
+  // The signed-in app must never substitute a sample report for an expired session.
+  if (answer && !answer.authenticated) return { ...reportView(null), ready: true, waiting: true, unavailable: true };
+  return reportView(answer);
 }
 
 /**
  * The journey with the report's real state: no report on file yet is the "import" step.
  * In the demo only the mailing date changes: the one this device saved, when there is one.
  */
-export function withReport(state: JourneyState, view: Pick<ClientReportView, "live" | "waiting">, mailedAt?: string | null): JourneyState {
+export function withReport(state: JourneyState, view: Pick<ClientReportView, "live" | "waiting">, mailedAt?: string | null, schedule?: RoundDue | null): JourneyState {
+  if (schedule && state.roundApproved) state = { ...state, nextRoundDueAt: schedule.dueAt, responseDueAt: schedule.windowEndsAt };
   if (!view.live) return mailedAt && state.roundApproved ? { ...state, mailedAt } : state;
   return { ...state, reportImported: !view.waiting, ...(mailedAt !== undefined ? { mailedAt: state.roundApproved ? mailedAt : null } : {}) };
 }

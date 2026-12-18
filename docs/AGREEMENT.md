@@ -305,22 +305,25 @@ to redisplay (see "Not done").
     company may say to a bureau), and anything we included that you would
     remove.
 
-## Not done
+## Printable records and review
 
-- The staff console still runs on demo data; its database implementation
-  (`src/lib/staff/data.ts`) must read `service_agreements` and apply the gate
-  on the server when it marks a round as sent.
-- No staff action closes a case after a request to end the service. The
-  request is an exception a person handles on WhatsApp; billing is a
-  placeholder. The table can record a late cancellation
-  (`cancelled_within_window = false`), but nothing writes it yet.
-- Old versions of the text are not kept in the app. A signed row records the
-  version and the hash; the printable copy warns when the signed version is
-  not the current one. Keep each approved version's PDF outside the app, or
-  add versioned text before the first change.
-- `/api/cron/rounds` re-imports reports for mailed rounds without looking at
-  the agreement; it should skip a client who cancelled or asked to end.
-- Cancellation by mail (the paper notice) has no screen: the team must record
-  it by hand in the database until one exists.
-- The identity-document upload on `/acuerdo` is the existing component and
-  only works for a signed-in client.
+Generate a local draft for counsel with `npm run --silent agreement:review > review.md`.
+For an offered Complete plan append `-- /path/to/plan-snapshot.json` before the
+redirection. Supply a PlanSnapshot with no client information. Load the public
+business settings into the shell before running the command. Unset terms stay
+visible as placeholders. Keep the output private. This command never grants
+approval. Review each offered version, fee and language separately.
+
+At signing, the service saves the documents, language for each step and filled
+cancellation date in the immutable agreement terms. The existing signature
+hash is preserved. A second checksum covers the filled copy. The authenticated
+copy page retrieves the latest signed record, including during an option change.
+Older records can be reproduced only when the original terms and document hashes
+still match. If verification fails, retrieve the original from the business
+archive. Keep reviewed originals and a secure retention schedule for all versions.
+
+The staff send path and scheduled report refresh check the agreement. Support
+must also handle cancellation received outside the app, including by mail,
+record its effective date and verify that pending work, billing and communications
+stop as applicable. Check the monitoring provider separately. Have counsel approve
+the procedure before taking a real signature.

@@ -13022,3 +13022,1348 @@ $$;
 create trigger report_imports_guard
   before update or delete on public.report_imports
   for each row execute function public.report_imports_guard();
+
+-- ===== 0052_mail_evidence.sql =====
+-- A provider submission is not proof of mailing. Only the new live send
+-- path sets this bit. Never infer it from old provider ids (test keys also
+-- issued ids). Reconcile historical Lob records individually before billing.
+alter table public.letters add column mail_live boolean not null default false;
+alter table public.letters add constraint letters_live_lob_only check (
+  not mail_live or (mail_provider is not distinct from 'lob' and lob_id is not null and lob_id ~ '^ltr_.+')
+);
+
+-- The authenticated webhook records the event before promoting a live letter
+-- to mailed. Staff may also explicitly confirm an office posting.
+create function public.letter_posted(l public.letters, r public.attack_rounds)
+returns boolean language sql stable set search_path = '' as $$
+  select coalesce(l.round_id = r.id and l.user_id = r.user_id
+    and l.status in ('mailed', 'delivered') and l.mailed_at <= now()
+    and (
+      (l.mail_provider = 'print' and r.mail_via = 'print' and r.sent_by is not null)
+      or (l.mail_provider = 'lob' and l.mail_live and exists (
+        select 1 from public.mail_events e where e.letter_id = l.id and e.user_id = l.user_id
+          and e.provider = 'lob' and e.occurred_at <= now()
+          and e.kind in ('mailed', 'in_transit', 'in_local_area', 'processed_for_delivery',
+                         'pickup_available', 're_routed', 'delivered', 'returned_to_sender')
+      ))
+    ), false)
+$$;
+
+create function public.round_posted(r public.attack_rounds)
+returns boolean language sql stable set search_path = '' as $$
+  select r.mail_via is distinct from 'client'
+    and exists (select 1 from public.letters l where l.round_id = r.id and l.remail_of is null)
+    and not exists (select 1 from public.letters l where l.round_id = r.id
+      and l.remail_of is null and not public.letter_posted(l, r))
+    and exists (select 1 from public.letters l where l.round_id = r.id
+      and public.letter_posted(l, r) and l.mail_status not in ('returned','undeliverable'))
+$$;
+
+create function public.request_posted(m public.mail_requests)
+returns boolean language sql stable set search_path = '' as $$
+  select m.letter_count > 0 and not exists (
+    select 1 from unnest(m.letter_ids) x where not exists (
+      select 1 from public.letters l join public.attack_rounds r on r.id = l.round_id
+      where l.id = x and l.round_id = m.round_id and l.user_id = m.user_id
+        and l.mail_provider = 'lob' and public.letter_posted(l, r)
+    )
+  )
+$$;
+
+create function public.mail_requests_verified()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.status = 'mailed' and old.status = 'requested' and not public.request_posted(new) then
+    raise exception 'mail_requests: every letter needs confirmed live mailing evidence';
+  end if;
+  return new;
+end;
+$$;
+create trigger mail_requests_verified before update on public.mail_requests
+  for each row execute function public.mail_requests_verified();
+
+-- Also apply to unplanned legacy charges, results (no round_id) and DIY
+-- requests. The other triggers still enforce pricing, timing and the contract.
+create function public.charges_verified_posting()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.unit = 'diy_period' then return new; end if;
+  if new.unit = 'mailing' then
+    if exists (select 1 from public.mail_requests m where m.id = new.mail_request_id
+       and m.user_id = new.user_id and public.request_posted(m)) then return new; end if;
+  elsif new.unit = 'results' then
+    if not exists (
+      select 1 from unnest(new.result_item_ids) x where not exists (
+        select 1 from public.letter_items i join public.letters l on l.id = i.letter_id
+          join public.attack_rounds r on r.id = l.round_id
+          join public.service_agreements a on a.id = new.agreement_id
+        where i.item_id = x and r.user_id = new.user_id and r.status in ('mailed','complete')
+          and r.mailed_at > a.cancellation_deadline and r.mailed_at < new.work_date
+          and public.letter_posted(l, r) and public.round_posted(r)
+      )
+    ) then return new; end if;
+  elsif exists (select 1 from public.attack_rounds r where r.id = new.round_id
+     and r.user_id = new.user_id and public.round_posted(r)) then
+    return new;
+  end if;
+  raise exception 'charges: confirmed live mailing or a recorded staff posting is required';
+end;
+$$;
+create trigger charges_verified_posting before insert on public.charges
+  for each row execute function public.charges_verified_posting();
+
+-- Preserve the audit trail. Suppress queued notices about old simulated work.
+update public.outbound_messages o set status = 'cancelled', note = 'simulated_mail'
+  where o.status = 'queued' and exists (
+    select 1 from public.letters l join public.attack_rounds r on r.id = l.round_id
+    where l.user_id = o.user_id and l.mail_provider = 'simulated'
+      and o.dedupe_key in (
+        'status:' || o.user_id || ':letters_mailed:r' || r.round_number,
+        'status:' || o.user_id || ':letter_remailed:' || l.remail_of,
+        'status:' || o.user_id || ':payment_method_needed:r' || r.round_number
+      )
+  );
+
+revoke all on function public.mail_requests_verified() from public;
+revoke all on function public.charges_verified_posting() from public;
+
+-- ===== 0053_apply_report.sql =====
+-- Store the checked report, its canonical items and the corresponding evidence
+-- as a unit. Existing rows predate this guarantee. Do not backfill from guesses.
+alter table public.report_pulls add column reconciled boolean not null default false;
+
+-- Only the service role calls this after validation. A second import must
+-- recompute its diff if the report it compared against has changed.
+create function public.apply_report_snapshot(p_user uuid, p_previous uuid, p_snapshot text)
+returns uuid language plpgsql security invoker set search_path = '' as $$
+declare
+  body jsonb := p_snapshot::jsonb;
+  incoming timestamptz := (body->>'pulledAt')::timestamptz;
+  latest public.report_pulls%rowtype;
+  pull uuid;
+  expected integer;
+  affected integer;
+begin
+  if p_user is null or incoming is null or incoming > clock_timestamp()
+    or not coalesce(jsonb_typeof(body->'items') = 'array' and jsonb_array_length(body->'items') > 0, false) then
+    raise exception 'invalid_report';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_user::text, 53));
+  select * into latest from public.report_pulls where user_id = p_user order by pulled_at desc limit 1;
+  if latest.id is distinct from p_previous or latest.pulled_at >= incoming or latest.reconciled is false then
+    raise exception 'report_baseline_changed';
+  end if;
+
+  insert into public.report_pulls (user_id, source, pulled_at, raw, import_summary, reconciled)
+    values (p_user, body->>'source', incoming, body->'raw', body->'summary', true)
+    returning id into pull;
+
+  insert into public.report_items (user_id, fingerprint, bureau, category, name, furnisher, data,
+                                   negative, status, first_seen_pull, last_seen_pull)
+    select p_user, x.fingerprint, x.bureau, x.category, x.name, x.furnisher, x.data,
+           x.negative, 'active', pull, pull
+    from jsonb_to_recordset(body->'items') as x(fingerprint text, bureau text, category text,
+      name text, furnisher jsonb, data jsonb, negative boolean)
+    on conflict (user_id, fingerprint) do update
+    set bureau = excluded.bureau, category = excluded.category, name = excluded.name,
+        furnisher = excluded.furnisher, data = excluded.data, negative = excluded.negative,
+        status = 'active', last_seen_pull = pull;
+
+  update public.report_items i set status = 'deleted', deleted_detected_at = now()
+    where i.user_id = p_user and i.last_seen_pull is distinct from pull
+      and i.fingerprint in (select jsonb_array_elements_text(body->'deleted'));
+
+  -- Reject a partial or contradictory change list instead of dropping proof.
+  expected := jsonb_array_length(body->'deleted') + jsonb_array_length(body->'changed');
+  insert into public.item_results (user_id, item_id, outcome, proof_pull_id)
+    select p_user, i.id, changes.outcome, pull
+    from (
+      select jsonb_array_elements_text(body->'deleted') as fp, 'deleted'::text as outcome
+      union all
+      select jsonb_array_elements_text(body->'changed'), 'updated'
+    ) changes join public.report_items i on i.user_id = p_user and i.fingerprint = changes.fp
+    where (changes.outcome = 'deleted' and i.status = 'deleted')
+       or (changes.outcome = 'updated' and i.last_seen_pull = pull);
+  get diagnostics affected = row_count;
+  if affected is distinct from expected then raise exception 'report_items_inconsistent'; end if;
+
+  insert into public.events(user_id, kind, payload)
+    values (p_user, 'report_imported', jsonb_build_object('pullId', pull, 'summary', body->'changes'));
+  return pull;
+end;
+$$;
+revoke execute on function public.apply_report_snapshot(uuid,uuid,text) from public, anon, authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.apply_report_snapshot(uuid,uuid,text) to service_role;
+  end if;
+end;
+$$;
+
+-- ===== 0054_partner_progress.sql =====
+-- Keep estimates, late scans and returned letters aligned with rounds/timing.ts.
+-- The partner projection retains the consent, terms and disclosure checks
+-- from 0028. Test mail must not show up as work or inflate either count.
+create function public.round_response_window_end(p_round uuid, p_mailed_at timestamptz)
+returns timestamptz
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select case when p_mailed_at is null then null else
+    coalesce(max(case
+      when lt.mail_class in ('certified', 'certified_return_receipt') and lt.delivered_at is not null
+        then greatest(lt.delivered_at, coalesce(lt.mailed_at, p_mailed_at))
+      else greatest(coalesce(lt.mailed_at, p_mailed_at) + interval '5 days', lt.delivered_at)
+    end), p_mailed_at + interval '5 days') + interval '30 days'
+    end
+  from public.letters lt
+  where lt.round_id = p_round
+    and lt.status in ('mailed', 'delivered')
+    and lt.mail_status not in ('returned', 'undeliverable')
+    and lt.mail_provider is distinct from 'simulated'
+    and (lt.mail_provider is distinct from 'lob' or (lt.mail_live and lt.mailed_at is not null));
+$$;
+
+revoke all on function public.round_response_window_end(uuid, timestamptz) from public, anon;
+grant execute on function public.round_response_window_end(uuid, timestamptz) to authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.round_response_window_end(uuid, timestamptz) to service_role;
+  end if;
+end;
+$$;
+
+create or replace function public.round_next_due(p_round uuid, p_mailed_at timestamptz)
+returns timestamptz
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with w as (select public.round_response_window_end(p_round, p_mailed_at) as window_end)
+  select greatest(w.window_end, least(w.window_end + interval '5 days', p_mailed_at + interval '45 days'))
+  from w;
+$$;
+
+update public.attack_rounds r
+   set next_round_due_at = public.round_next_due(r.id, r.mailed_at)
+ where r.status = 'mailed' and r.mailed_at is not null
+   and r.next_round_due_at is distinct from public.round_next_due(r.id, r.mailed_at);
+
+create or replace function public.partner_progress_rows(p_partner uuid, p_client uuid)
+returns table (
+  client_id uuid,
+  display_name text,
+  level text,
+  how text,
+  shared_at timestamptz,
+  goal text,
+  agreement_signed_at timestamptz,
+  work_starts_at timestamptz,
+  service_ended_at timestamptz,
+  documents_complete_at timestamptz,
+  review_finished_at timestamptz,
+  rounds jsonb,
+  disputing_count integer,
+  no_longer_reported_count integer
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with latest as (
+    select distinct on (c.user_id) c.user_id, c.level, c.how, c.seq
+    from public.partner_share_consents c
+    where c.partner_id = p_partner and (p_client is null or c.user_id = p_client)
+      and (auth.uid() is null or (p_partner = public.partner_id() and public.partner_terms_ok()))
+    order by c.user_id, c.seq desc
+  ),
+  sharing as (
+    select l.*,
+      (select min(c2.created_at) from public.partner_share_consents c2
+        where c2.user_id = l.user_id and c2.partner_id = p_partner
+          and c2.seq > coalesce((select max(c3.seq) from public.partner_share_consents c3
+                                 where c3.user_id = l.user_id and c3.partner_id = p_partner and c3.level = 'none'), 0)
+      ) as since
+    from latest l
+    join public.partners p on p.id = p_partner and p.status = 'approved'
+    where l.level <> 'none'
+  ),
+  visible_rounds as (
+    select r.id, r.user_id, r.round_number, r.mailed_at
+    from public.attack_rounds r
+    join sharing s on s.user_id = r.user_id
+    where r.status in ('mailed', 'complete') and r.mailed_at is not null
+      and not exists (
+        select 1 from public.letters l
+        where l.round_id = r.id and l.remail_of is null and l.status <> 'draft'
+          and (l.mail_provider = 'simulated'
+            or (l.mail_provider = 'lob' and (not l.mail_live or l.status not in ('mailed','delivered') or l.mailed_at is null)))
+      )
+  )
+  select
+    s.user_id,
+    btrim(pr.full_name),
+    s.level,
+    s.how,
+    s.since,
+    case when pr.goal in ('mortgage', 'auto', 'card', 'general') then pr.goal else null end,
+    a.signed_at,
+    case when a.signed_at is not null and a.cancelled_at is null then a.cancellation_deadline else null end,
+    coalesce(a.cancelled_at, a.service_end_requested_at),
+    (select max(d.first_at) from (
+        select min(i.uploaded_at) as first_at from public.identity_documents i
+        where i.user_id = s.user_id and i.kind in ('government_id', 'proof_of_address') group by i.kind
+      ) d having count(*) = 2),
+    (select case when count(*) > 0 and count(f.item_id) = count(*) then max(coalesce(f.attested_at, f.created_at)) else null end
+       from public.report_items ri
+       left join lateral (
+         select fl.item_id, fl.attested_at, fl.created_at from public.item_flags fl
+         where fl.item_id = ri.id order by fl.created_at desc limit 1
+       ) f on true
+       where ri.user_id = s.user_id and ri.status = 'active'),
+    coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'number', r.round_number,
+        'mailed_at', r.mailed_at,
+        'answer_due_at', public.round_response_window_end(r.id, r.mailed_at),
+        'next_round_at', public.round_next_due(r.id, r.mailed_at)
+      ) order by r.round_number)
+      from visible_rounds r where r.user_id = s.user_id
+    ), '[]'::jsonb),
+    case when s.level = 'summary' then (
+      select count(distinct li.item_id)::integer
+      from public.letter_items li
+      join public.letters lt on lt.id = li.letter_id
+      where lt.status in ('mailed', 'delivered') and lt.round_id = (
+        select r.id from visible_rounds r where r.user_id = s.user_id
+        order by r.round_number desc limit 1
+      )
+    ) else null end,
+    case when s.level = 'summary' then (
+      select count(distinct li.item_id)::integer
+      from public.letter_items li
+      join public.letters lt on lt.id = li.letter_id
+      join visible_rounds r on r.id = lt.round_id
+      join public.report_items ri on ri.id = li.item_id
+      where lt.status in ('mailed', 'delivered') and lt.user_id = s.user_id and ri.status = 'deleted'
+    ) else null end
+  from sharing s
+  join public.profiles pr on pr.id = s.user_id
+  left join lateral (
+    select sa.signed_at, sa.cancellation_deadline, sa.cancelled_at, sa.service_end_requested_at
+    from public.service_agreements sa where sa.user_id = s.user_id
+    order by sa.created_at desc limit 1
+  ) a on true
+  order by s.since desc;
+$$;
+
+-- ===== 0055_enrollment_handoff.sql =====
+-- A signature assigns responsibility for follow-up only. It never starts work,
+-- clears the cancellation window, approves letters, or changes billing.
+-- The team_settings row is the round-robin lock. Keep a manual assignment
+-- (including a deliberate decision to leave a file unassigned) intact.
+create function public.assign_signed_client(p_client uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  settings public.team_settings%rowtype;
+  previous public.client_assignments%rowtype;
+  specialist public.staff_members%rowtype;
+begin
+  select * into settings from public.team_settings where id for update;
+  if not exists (
+    select 1 from public.service_agreements
+    where user_id = p_client and signed_at is not null and cancelled_at is null
+      and superseded_at is null and service_end_requested_at is null
+  ) then return; end if;
+
+  select * into previous from public.client_assignments where user_id = p_client for update;
+  if previous.user_id is not null and (
+    (previous.staff_user_id is null and not previous.auto)
+    or exists (select 1 from public.staff_members
+      where user_id = previous.staff_user_id and active and role in ('specialist', 'admin'))
+  ) then return; end if;
+
+  if settings.auto_assign then
+    -- Only accepted staff accounts. Invitations never join the rotation.
+    select s.* into specialist from public.staff_members s
+    left join public.staff_members last_member on last_member.user_id = settings.last_auto_assigned
+      and last_member.active and last_member.role = 'specialist'
+    where s.active and s.role = 'specialist' and s.handle is not null and s.user_id <> p_client
+    order by case when (s.invited_at, coalesce(s.handle, left(s.user_id::text,8)), s.user_id) >
+      (last_member.invited_at, coalesce(last_member.handle, left(last_member.user_id::text,8)), last_member.user_id)
+      then 0 else 1 end,
+      s.invited_at, coalesce(s.handle, left(s.user_id::text,8)), s.user_id limit 1;
+  end if;
+  -- No eligible specialist: the admin's unassigned queue owns follow-up.
+  -- Remove a stale owner, but do not manufacture an assignment or an audit.
+  if specialist.user_id is not distinct from previous.staff_user_id then return; end if;
+  if previous.user_id is null then
+    insert into public.client_assignments(user_id,staff_user_id,auto)
+      values(p_client,specialist.user_id,true) on conflict (user_id) do nothing;
+    if not found then return; end if; -- manual assignment won the race
+  else
+    update public.client_assignments set staff_user_id = specialist.user_id,
+      auto = true, assigned_by = null, assigned_at = now() where user_id = p_client;
+  end if;
+  if specialist.user_id is not null then
+    update public.team_settings set last_auto_assigned = specialist.user_id where id;
+  end if;
+  insert into public.team_audit(kind,client_id,member,member_handle,detail)
+    values('client_assigned',p_client,specialist.user_id,specialist.handle,
+      jsonb_build_object('auto',true,'reason',case when specialist.user_id is null then 'awaiting_specialist'
+        when previous.staff_user_id is null then 'signed_client' else 'owner_unavailable' end,
+        'previous',previous.staff_user_id));
+end;
+$$;
+revoke all on function public.assign_signed_client(uuid) from public, anon, authenticated;
+
+-- Repair the existing queue and retry it as soon as a specialist joins or
+-- returns, a case owner leaves their role, or the team enables auto-assign.
+create function public.reconcile_signed_clients()
+returns void language plpgsql security definer set search_path = '' as $$
+declare client_id uuid;
+begin
+  perform 1 from public.team_settings where id for update;
+  for client_id in
+    select a.user_id from public.service_agreements a
+    left join public.client_assignments ca on ca.user_id = a.user_id
+    left join public.staff_members s on s.user_id = ca.staff_user_id and s.active and s.role in ('admin','specialist')
+    where a.signed_at is not null and a.cancelled_at is null and a.superseded_at is null
+      and a.service_end_requested_at is null and s.user_id is null
+      and (ca.user_id is null or ca.auto or ca.staff_user_id is not null)
+    order by a.signed_at, a.user_id
+  loop
+    perform public.assign_signed_client(client_id);
+  end loop;
+end;
+$$;
+revoke all on function public.reconcile_signed_clients() from public, anon, authenticated;
+
+create function public.enrollment_owner_changed()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.reconcile_signed_clients();
+  return null;
+end;
+$$;
+revoke all on function public.enrollment_owner_changed() from public, anon, authenticated;
+create trigger signed_clients_auto_enabled after update of auto_assign on public.team_settings
+  for each row when (new.auto_assign and not old.auto_assign)
+  execute function public.enrollment_owner_changed();
+create trigger signed_clients_member_joined after insert on public.staff_members
+  for each row when (new.active and new.role = 'specialist')
+  execute function public.enrollment_owner_changed();
+create trigger signed_clients_member_changed after update of role, active on public.staff_members
+  for each row when (new.role is distinct from old.role or new.active is distinct from old.active)
+  execute function public.enrollment_owner_changed();
+
+-- Called by the service role after profile onboarding. Use the verified
+-- account phone. Lock the profile to serialize repeat sign-ins. A repeated
+-- call must never convert another, older lost prospect on the same phone.
+create function public.link_verified_enrollment(p_user uuid, p_phone text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  prospect public.prospects%rowtype;
+  lead public.leads%rowtype;
+  rep text;
+  converted boolean := false;
+begin
+  if p_phone is null or p_phone !~ '^\+[1-9][0-9]{7,14}$' or not exists (
+    select 1 from auth.users u where u.id = p_user and '+' || ltrim(u.phone, '+') = p_phone
+  ) then return false; end if;
+  perform 1 from public.profiles where id = p_user for update;
+  if not found then return false; end if;
+  select * into lead from public.leads where phone_e164 = p_phone for update;
+  if lead.client_user_id is not null and lead.client_user_id <> p_user then return false; end if;
+
+  select * into prospect from public.prospects
+    where phone_e164 = p_phone and (converted_user_id is null or converted_user_id = p_user)
+    order by (converted_user_id is not null) desc, (lost_at is null) desc, created_at desc, id
+    limit 1 for update;
+  if prospect.id is not null and prospect.converted_user_id is null then
+    update public.prospects set converted_user_id = p_user, converted_at = now() where id = prospect.id;
+    converted := true;
+    insert into public.client_assignments (user_id,staff_user_id,auto)
+      select p_user, s.user_id, true from public.staff_members s
+      where s.user_id = prospect.assigned_to and s.active and s.role in ('admin','specialist')
+      on conflict (user_id) do nothing;
+    if found then
+      insert into public.team_audit(kind,client_id,member,detail)
+        values('client_assigned',p_user,prospect.assigned_to,jsonb_build_object('auto',true,'fromProspect',prospect.id));
+    end if;
+  end if;
+
+  select handle into rep from public.staff_members
+    where active and role in ('admin','sales') and handle = coalesce(lead.salesperson, prospect.salesperson);
+  update public.profiles set
+    referred_by = coalesce(referred_by, rep),
+    referred_partner_id = coalesce(referred_partner_id, prospect.partner_id, lead.partner_id),
+    highlevel_contact_id = coalesce(highlevel_contact_id, prospect.highlevel_contact_id)
+    where id = p_user;
+  update public.leads l set client_user_id = p_user,
+    partner_id = coalesce(l.partner_id, p.referred_partner_id)
+    from public.profiles p where p.id = p_user and l.id = lead.id;
+  return converted;
+end;
+$$;
+revoke all on function public.link_verified_enrollment(uuid,text) from public, anon, authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.link_verified_enrollment(uuid,text) to service_role;
+  end if;
+end;
+$$;
+
+-- The first touch is immutable. A returning client's current signup can
+-- change independently. Never merge two different verified accounts.
+create or replace function public.leads_from_signup()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  phone text;
+  touch jsonb := jsonb_build_object('caseRef', new.case_ref);
+  profile public.profiles%rowtype;
+  rep text;
+  first_signed timestamptz;
+begin
+  if new.user_id is null or (tg_op = 'UPDATE' and old.user_id is not null) then return null; end if;
+  select '+' || ltrim(u.phone, '+') into phone from auth.users u where u.id = new.user_id;
+  if phone is null or phone !~ '^\+[1-9][0-9]{7,14}$' then return null; end if;
+  select * into profile from public.profiles where id = new.user_id;
+  select handle into rep from public.staff_members where handle = profile.referred_by and active and role in ('admin','sales');
+  select min(signed_at) into first_signed from public.service_agreements where user_id = new.user_id;
+  if jsonb_typeof(new.attribution -> 'utm') = 'object' then touch := touch || jsonb_build_object('utm', new.attribution -> 'utm'); end if;
+  if jsonb_typeof(new.attribution -> 'ad') = 'object' then touch := touch || jsonb_build_object('ad', new.attribution -> 'ad'); end if;
+  insert into public.leads as l (phone_e164, locale, source, first_touch, signup_case_ref, client_user_id,
+                                created_at, partner_id, salesperson, assigned_at, signed_at)
+  values (phone, new.locale, 'signup_chat', touch, new.case_ref, new.user_id,
+          new.started_at, profile.referred_partner_id, rep, case when rep is not null then now() end, first_signed)
+  on conflict (phone_e164) do update set
+    signup_case_ref = case when exists (select 1 from public.signup_cases c where c.case_ref = l.signup_case_ref
+      and c.started_at > new.started_at) then l.signup_case_ref else new.case_ref end,
+    client_user_id = new.user_id, locale = coalesce(l.locale, new.locale),
+    partner_id = coalesce(l.partner_id, excluded.partner_id), salesperson = coalesce(l.salesperson, rep),
+    assigned_at = coalesce(l.assigned_at, excluded.assigned_at), signed_at = coalesce(l.signed_at, first_signed)
+    where l.client_user_id is null or l.client_user_id = new.user_id;
+  return null;
+end;
+$$;
+
+-- Support /onboarding invitations without a prospect or a chat reference.
+-- Signing is the source of truth, even if the browser closes immediately.
+create or replace function public.leads_from_agreement()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  phone text;
+  profile public.profiles%rowtype;
+  rep text;
+begin
+  if new.signed_at is null or (tg_op = 'UPDATE' and old.signed_at is not null) then return null; end if;
+  -- Match the intake worker's lock order: rotation before lead ownership.
+  perform public.assign_signed_client(new.user_id);
+  select '+' || ltrim(u.phone, '+') into phone from auth.users u where u.id = new.user_id;
+  select * into profile from public.profiles where id = new.user_id;
+  select handle into rep from public.staff_members where handle = profile.referred_by and active and role in ('sales','admin');
+  update public.leads l set signed_at = coalesce(l.signed_at, new.signed_at), client_user_id = new.user_id,
+    partner_id = coalesce(l.partner_id, profile.referred_partner_id), salesperson = coalesce(l.salesperson,rep),
+    assigned_at = coalesce(l.assigned_at, case when rep is not null then now() end)
+  where l.client_user_id = new.user_id or (l.client_user_id is null and
+    (l.phone_e164 = phone or l.prospect_id in (select id from public.prospects where converted_user_id = new.user_id)));
+  if not found and profile.onboarded_at is not null and phone ~ '^\+[1-9][0-9]{7,14}$' then
+    insert into public.leads(phone_e164, locale, source, first_touch, display_name, client_user_id, created_at,
+                             signed_at, salesperson, assigned_at, partner_id)
+      values(phone, profile.locale, case when profile.referred_partner_id is null then 'manual' else 'partner' end,
+        jsonb_build_object('channel','onboarding'), nullif(left(btrim(new.signer_name),80),''), new.user_id,
+        least(profile.onboarded_at,new.signed_at), new.signed_at, rep, case when rep is not null then now() end, profile.referred_partner_id)
+    on conflict (phone_e164) do nothing;
+  end if;
+  update public.signup_cases set step = 'done'
+    where case_ref = (select case_ref from public.signup_cases where user_id = new.user_id order by started_at desc limit 1)
+      and step <> 'done';
+  return null;
+end;
+$$;
+
+select public.reconcile_signed_clients();
+
+-- ===== 0056_contact_consent.sql =====
+-- A STOP may precede signup or reach another integration after signup.
+-- Compare the actual event times, with STOP winning a tie. Never let an
+-- older delivery (or a retry of START) start messages again.
+alter table public.message_opt_outs add column inbound_ref text unique;
+alter table public.live_sms_opt_outs add column inbound_ref text unique;
+create index message_opt_outs_phone_idx on public.message_opt_outs(phone_e164, at desc) where phone_e164 is not null;
+create index if not exists profiles_phone_idx on public.profiles(phone_e164) where phone_e164 is not null;
+
+create function public.contact_opt_out(p_user_id uuid, p_phone text)
+returns jsonb language sql stable set search_path = '' as $$
+  -- A booked number can differ from the profile's own. A START on a
+  -- different number must not override the account's current STOP.
+  with subjects as (
+    select id, phone_e164 from public.profiles where id = p_user_id or phone_e164 = p_phone
+    union all
+    select p_user_id, null where p_user_id is not null and not exists
+      (select 1 from public.profiles where id = p_user_id)
+    union all
+    select null, p_phone where p_phone is not null and not exists
+      (select 1 from public.profiles where phone_e164 = p_phone)
+  )
+  select jsonb_build_object('at', event.at, 'keyword', event.keyword, 'channel', event.channel)
+    from subjects s cross join lateral (
+      select kind, at, keyword, channel from public.message_opt_outs
+       where user_id = s.id or phone_e164 = s.phone_e164
+       order by at desc, kind desc limit 1
+    ) event
+   where event.kind = 'opt_out' order by event.at desc limit 1
+$$;
+
+-- Applies equally to direct app writes, email links, staff and provider
+-- callbacks. The row and cancellation commit together.
+create function public.stop_contact_queue() returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.kind = 'opt_out' and public.contact_opt_out(new.user_id, new.phone_e164) is not null then
+    update public.outbound_messages set status = 'cancelled', note = 'opted_out'
+      where status = 'queued' and (user_id = new.user_id or user_id in
+        (select id from public.profiles where phone_e164 = new.phone_e164));
+  end if;
+  return new;
+end
+$$;
+create trigger stop_contact_queue after insert on public.message_opt_outs
+  for each row execute function public.stop_contact_queue();
+
+-- One durable receipt per comment handoff. No social profile, message or
+-- credit information in the receipt. Only mark it received when saved.
+alter table public.live_leads add column comment_received_at timestamptz;
+alter table public.waitlist add column comment_receipt text unique;
+create table public.live_comment_receipts (
+  receipt text primary key check (length(receipt) = 64),
+  lead_id uuid not null references public.leads(id),
+  received_at timestamptz not null default now()
+);
+alter table public.live_comment_receipts enable row level security;
+-- The original form grant is immutable. When a viewer first submits
+-- the actual review form, its explicit grant supersedes earlier social
+-- wording, which may only have authorized one channel.
+create or replace function public.live_leads_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'live_leads: a funnel record goes with its lead, never alone';
+  end if;
+  if new.lead_id <> old.lead_id or new.first_at <> old.first_at then
+    raise exception 'live_leads: the lead and the first touch never change';
+  end if;
+  new.tag := old.tag;
+  new.platform := coalesce(old.platform, new.platform);
+  new.keyword := coalesce(old.keyword, new.keyword);
+  new.campaign := coalesce(old.campaign, new.campaign);
+  new.src := coalesce(old.src, new.src);
+  if old.consent_messages_at is not null and (old.form_at is not null or new.form_at is null) then new.consent_messages_at := old.consent_messages_at; new.consent_messages_text := old.consent_messages_text; end if;
+  if old.consent_report_at is not null then new.consent_report_at := old.consent_report_at; new.consent_report_text := old.consent_report_text; end if;
+  if old.form_at is not null then new.form_at := old.form_at; end if;
+  if old.video_sent_at is not null then new.video_sent_at := old.video_sent_at; end if;
+  if old.video_opened_at is not null then new.video_opened_at := old.video_opened_at; end if;
+  if old.video_watched_at is not null then new.video_watched_at := old.video_watched_at; end if;
+  if old.started_at is not null then new.started_at := old.started_at; end if;
+  return new;
+end;
+$$;
+
+create function public.save_live_comment(p_receipt text, p_lead_id uuid, p_details text)
+returns boolean language plpgsql set search_path = '' as $$
+declare
+  details jsonb := p_details::jsonb;
+begin
+  insert into public.live_comment_receipts(receipt, lead_id)
+    values (p_receipt, p_lead_id) on conflict do nothing;
+  if not found then return false; end if;
+  -- No handoff may overwrite a completed form or change an email recipient.
+  update public.live_leads set
+    first_name = coalesce(first_name, details->>'name'),
+    email = coalesce(email, details->>'email'),
+    state = coalesce(state, details->>'state'),
+    locale = coalesce(locale, details->>'locale'),
+    consent_messages_at = case when details->>'permission' is not null then (details->>'permissionAt')::timestamptz else consent_messages_at end,
+    consent_messages_text = coalesce(details->>'permission', consent_messages_text),
+    last_at = greatest(last_at, now()), comment_received_at = now()
+   where lead_id = p_lead_id;
+  if not found then raise exception 'live_lead_not_saved'; end if;
+  return true;
+end
+$$;
+
+-- Two different provider messages can arrive together. Serialize a claim
+-- per lead across workers and keep the same seven-day rule as replies.ts.
+create function public.live_reply_window() returns trigger language plpgsql set search_path = '' as $$
+begin
+  perform 1 from public.leads where id = new.lead_id for update;
+  if exists (
+    select 1 from public.live_replies where phone_e164 = new.phone_e164 and keyword = new.keyword
+      and status <> 'failed' and created_at > new.created_at - interval '168 hours'
+  ) then
+    raise unique_violation using message = 'recent_live_reply';
+  end if;
+  return new;
+end
+$$;
+create trigger live_reply_window before insert on public.live_replies
+  for each row execute function public.live_reply_window();
+
+-- Commit erasure of every related record together after storage deletion.
+-- An interrupted import or manual purge remains visible to the next sweep.
+alter table public.live_reviews add column purge_requested_at timestamptz;
+create function public.finish_live_purge(p_review uuid, p_at timestamptz)
+returns void language plpgsql set search_path = '' as $$
+declare
+  lead uuid;
+begin
+  select lead_id into strict lead from public.live_reviews where id = p_review for update;
+  update public.live_report_files set status = 'deleted', envelope = null, reasons = '{}', deleted_at = p_at
+    where review_id = p_review and deleted_at is null;
+  update public.live_videos set deleted_at = p_at where review_id = p_review and deleted_at is null;
+  update public.lead_audits set snapshot = null, token_hash = null, deleted_at = p_at
+    where review_id = p_review and deleted_at is null;
+  update public.live_leads set report_deleted_at = p_at where lead_id = lead;
+  update public.live_reviews set raw = null, overview = null, scores = null, problems = '{}',
+    deleted_at = coalesce(deleted_at, p_at), purge_requested_at = null,
+    status = case when imported_at is null then 'deleted' else 'imported' end
+    where id = p_review;
+end
+$$;
+
+revoke execute on function public.contact_opt_out(uuid,text), public.stop_contact_queue(),
+  public.save_live_comment(text,uuid,text), public.live_reply_window(), public.finish_live_purge(uuid,timestamptz)
+  from public, anon, authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.contact_opt_out(uuid,text), public.save_live_comment(text,uuid,text),
+      public.finish_live_purge(uuid,timestamptz) to service_role;
+  end if;
+end
+$$;
+
+-- ===== 0057_lead_intake.sql =====
+-- One incoming form, one transaction. Its delivery receipt, routing cursor,
+-- prospect, Control thread and audit trail either all commit or all retry.
+-- reentered_at is a request for human review, never a WhatsApp message or
+-- permission. It does not alter the original first touch or stage history.
+alter table public.leads add column reentered_at timestamptz;
+-- 0027 allowed unowned household referrals. Unstaffed leads of any
+-- source need the same state, without assigning a fake staff handle.
+alter table public.prospects drop constraint prospects_salesperson_present;
+
+-- Keep the sales inbox, prospect invitation permissions and conversion
+-- attribution together when a lead changes hands.
+create function public.sync_open_prospect_owner()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  update public.prospects set salesperson = new.salesperson
+  where id = new.prospect_id and lost_at is null and converted_user_id is null
+    and salesperson is distinct from new.salesperson;
+  return null;
+end;
+$$;
+revoke all on function public.sync_open_prospect_owner() from public;
+create trigger sync_open_prospect_owner after update of salesperson on public.leads
+  for each row when (new.prospect_id is not null) execute function public.sync_open_prospect_owner();
+
+-- Use staff_members only. staff_invitations do not identify accepted accounts.
+-- Serialize the cursor with intake, claim in creation order and rotate in bulk.
+-- No accepted owner means a visible unassigned lead, never a fictitious handle.
+create function public.route_waiting_leads(p_at timestamptz)
+returns integer language plpgsql set search_path = '' as $$
+declare
+  cursor_id uuid;
+  roster uuid[];
+  handles text[];
+  fallback text;
+  pos integer;
+  n integer;
+  changed integer;
+begin
+  select last_sales_assigned into cursor_id from public.team_settings where id for update;
+  select array_agg(user_id order by invited_at, handle), array_agg(handle order by invited_at, handle)
+    into roster, handles from public.staff_members where active and role = 'sales' and handle is not null;
+  select handle into fallback from public.staff_members where active and role = 'admin' and handle is not null
+    order by invited_at, handle limit 1;
+  pos := coalesce(array_position(roster, cursor_id), 0);
+  n := coalesce(cardinality(roster), 0);
+  with pending as (
+    select id, created_at from public.leads l
+    where l.signed_at is null and not exists (
+      select 1 from public.staff_members s where s.active and s.role in ('sales','admin') and s.handle = l.salesperson
+    ) and (l.salesperson is not null or n > 0 or fallback is not null)
+      and (l.stage not in ('archived','closed_lost','not_interested') or
+        l.reentered_at > l.stage_at or (l.stage = 'archived' and l.last_inbound_at > l.stage_at))
+    order by created_at, id for update skip locked
+  ), turns as (
+    select id, case when n > 0 then handles[1 + (pos + row_number() over (order by created_at, id) - 1) % n]
+      else fallback end as handle from pending
+  ), assigned as (
+    update public.leads l set salesperson = t.handle, assigned_at = case when t.handle is not null then p_at end
+      from turns t where t.id = l.id returning l.id, l.prospect_id, l.salesperson
+  )
+  insert into public.team_audit(kind, prospect_id, member_handle, detail)
+    select 'client_assigned', prospect_id, salesperson, jsonb_build_object('lead', id, 'auto', true,
+      'how', case when n > 0 then 'round_robin' when fallback is not null then 'admin_fallback' else 'unassigned' end)
+    from assigned;
+  get diagnostics changed = row_count;
+  if n > 0 and changed > 0 then
+    update public.team_settings set last_sales_assigned = roster[1 + (pos + changed - 1) % n] where id;
+  end if;
+  return case when n = 0 and fallback is null then 0 else changed end;
+end;
+$$;
+
+-- Input contains only parsed, allowlisted fields. The raw webhook is never
+-- passed into the database. The receipt key is a digest, never a phone number.
+create function public.receive_incoming_lead(p_input text)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  x jsonb := p_input::jsonb;
+  phone text := x->>'phone';
+  contact text := x->>'contactId';
+  delivery text := x->>'deliveryKey';
+  requested_at timestamptz := (x->>'at')::timestamptz;
+  touch jsonb := x->'touch';
+  partner uuid := (x->'partner'->>'id')::uuid;
+  partner_owner text;
+  prev public.prospects%rowtype;
+  prior public.leads%rowtype;
+  settings public.team_settings%rowtype;
+  rep public.staff_members%rowtype;
+  specialist public.staff_members%rowtype;
+  receipt public.webhook_receipts%rowtype;
+  account uuid;
+  prospect uuid;
+  result text;
+  how text;
+  matched text := 'create';
+  by_contact boolean;
+begin
+  select * into strict settings from public.team_settings where id for update;
+  if delivery is not null then
+    select * into receipt from public.webhook_receipts where source = 'highlevel' and delivery_key = delivery;
+    if found then
+      return jsonb_build_object('outcome',receipt.outcome,'duplicate',true,'prospectId',receipt.prospect_id);
+    end if;
+  end if;
+
+  if x->>'waitlist' = 'true' then
+    insert into public.waitlist(email, phone_e164, state, locale, source)
+      values(x->>'email',phone,x->>'state','en','highlevel');
+    result := 'waitlisted';
+  else
+    -- A contact changing phones needs manual verification. Never transfer
+    -- consent, conversation identity or a different client's account by ID.
+    if contact is not null and (
+      exists(select 1 from public.prospects where highlevel_contact_id = contact and phone_e164 is distinct from phone)
+      or exists(select 1 from public.profiles where highlevel_contact_id = contact and phone_e164 is distinct from phone)
+    ) then return jsonb_build_object('outcome','identity_conflict'); end if;
+    select * into prior from public.leads where phone_e164 = phone for update;
+    select id into account from public.profiles where phone_e164 = phone limit 1;
+    if account is null then
+      select converted_user_id into account from public.prospects
+        where converted_user_id is not null and highlevel_contact_id = contact;
+    end if;
+    if account is not null then
+      update public.profiles set highlevel_contact_id = contact where id = account
+        and contact is not null and highlevel_contact_id is null;
+      result := 'existing_client';
+    else
+      select * into prev from public.prospects where phone_e164 = phone and converted_user_id is null and lost_at is null for update;
+      by_contact := contact is not null and prev.highlevel_contact_id is not distinct from contact;
+      if prev.id is not null then
+        if by_contact or requested_at <= prev.created_at + make_interval(days => (x->>'dedupeDays')::int) then
+          matched := 'update';
+        else
+          matched := 'replace';
+          update public.prospects set lost_at = requested_at where id = prev.id;
+          insert into public.team_audit(kind,prospect_id,detail)
+            values ('prospect_updated',prev.id,'{"closed":true,"reason":"stale_returned"}');
+        end if;
+      end if;
+      -- A previously lost HighLevel contact can return. Move that external
+      -- association only to the same phone, never to a different identity.
+      if contact is not null and (matched <> 'update' or prev.highlevel_contact_id is null) then
+        update public.prospects set highlevel_contact_id = null
+          where highlevel_contact_id = contact and phone_e164 = phone and lost_at is not null and converted_user_id is null;
+      end if;
+      -- Never award a later referrer credit for a person who already
+      -- had a Control thread, even after the 90-day prospect reset.
+      if prior.id is not null then
+        partner := prior.partner_id;
+      end if;
+      if partner is not null then
+        select salesperson into partner_owner from public.partners where id = partner and status = 'approved';
+        if not found and prior.id is null then raise exception 'Partner unavailable'; end if;
+      end if;
+      -- Keep a current accepted owner before applying a new hint.
+      select * into rep from public.staff_members where active and role in ('sales','admin')
+        and handle in (prior.salesperson,prev.salesperson,x->>'hint',partner_owner)
+        order by case handle when prior.salesperson then 0 when prev.salesperson then 1 when x->>'hint' then 2 else 3 end limit 1;
+      if found then
+        how := case rep.handle when prior.salesperson then 'current' when prev.salesperson then 'current'
+          when x->>'hint' then 'highlevel' else 'partner' end;
+      else
+        select * into rep from public.staff_members where active and role = 'sales' and handle is not null
+          order by (invited_at,handle) <= (select invited_at,handle from public.staff_members where user_id = settings.last_sales_assigned),
+            invited_at,handle limit 1;
+        if found then
+          how := 'round_robin';
+          update public.team_settings set last_sales_assigned = rep.user_id where id;
+        else
+          select * into rep from public.staff_members where active and role = 'admin' and handle is not null order by invited_at,handle limit 1;
+          how := case when found then 'admin_fallback' else 'nobody' end;
+        end if;
+      end if;
+      if matched = 'update' then
+        prospect := prev.id;
+        update public.prospects set last_touch_at = requested_at, source_detail = coalesce(source_detail,'{}'::jsonb) || jsonb_build_object('lastTouch',touch),
+          email = coalesce(email,x->>'email'), highlevel_contact_id = coalesce(highlevel_contact_id,contact),
+          consent_text = coalesce(consent_text,x->>'consentText'),
+          consent_at = case when consent_text is null or consent_text = x->>'consentText' then coalesce(consent_at,(x->>'consentAt')::timestamptz) else consent_at end
+          where id = prospect;
+        insert into public.team_audit(kind, prospect_id, detail) values
+          ('prospect_updated',prospect,jsonb_build_object('source',x->>'source','by',case when by_contact then 'contact_id' else 'phone' end));
+        result := 'updated';
+      else
+        if settings.auto_assign then
+          select * into specialist from public.staff_members where active and role = 'specialist' and handle is not null
+            order by (invited_at,handle) <= (select invited_at,handle from public.staff_members where user_id = settings.last_auto_assigned),
+              invited_at,handle limit 1;
+        end if;
+        insert into public.prospects(first_name,last_name,phone_e164,email,state,goal,salesperson,assigned_to,source,source_detail,
+          highlevel_contact_id,partner_id,consent_text,consent_at,last_touch_at,created_at)
+          values (x->>'firstName',x->>'lastName',phone,x->>'email',x->>'state',x->>'goal',rep.handle,specialist.user_id,
+            x->>'source',jsonb_build_object('firstTouch',touch),contact,partner,x->>'consentText',(x->>'consentAt')::timestamptz,requested_at,requested_at)
+          returning id into prospect;
+        insert into public.team_audit(kind,prospect_id,member_handle,detail)
+          values ('prospect_added',prospect,rep.handle,jsonb_build_object('source',x->>'source','salesperson',rep.handle,'how',how));
+        if specialist.user_id is not null then
+          update public.team_settings set last_auto_assigned = specialist.user_id where id;
+          insert into public.team_audit(kind,prospect_id,member,member_handle,detail)
+            values ('client_assigned',prospect,specialist.user_id,specialist.handle,'{"auto":true}');
+        end if;
+        result := 'created';
+      end if;
+      update public.leads set prospect_id = prospect, salesperson = rep.handle,
+        assigned_at = case when rep.handle is null then null when rep.handle = prior.salesperson then coalesce(prior.assigned_at,requested_at) else requested_at end,
+        reentered_at = case when prior.id is not null and prior.signed_at is null and
+          (prior.stage in ('archived','closed_lost','not_interested') or matched = 'replace' or prior.created_at < requested_at - interval '90 days')
+          then requested_at else reentered_at end
+        where phone_e164 = phone;
+    end if;
+  end if;
+  if delivery is not null then
+    insert into public.webhook_receipts(source,delivery_key,outcome,prospect_id,dropped_fields)
+      values('highlevel', delivery, result, prospect, array(select jsonb_array_elements_text(x->'dropped')));
+  end if;
+  return jsonb_build_object('outcome',result,'prospectId',prospect,'salesperson',rep.handle,'match',matched,'clientId',account);
+end;
+$$;
+
+revoke all on function public.receive_incoming_lead(text), public.route_waiting_leads(timestamptz) from public, anon, authenticated;
+do $$
+begin
+  if exists(select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.receive_incoming_lead(text), public.route_waiting_leads(timestamptz) to service_role;
+  end if;
+end;
+$$;
+
+-- ===== 0058_identity_upload_reviews.sql =====
+-- Intake writes a new object and timestamp for every upload. Only that
+-- server-side path may bind identity records to a document review.
+drop policy if exists "own documents" on public.identity_documents;
+create policy "own documents" on public.identity_documents
+  for select using (auth.uid() = user_id);
+
+create or replace function public.identity_upload_reviews_ready()
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1 from pg_catalog.pg_policies
+    where schemaname = 'public' and tablename = 'identity_documents'
+      and policyname = 'own documents' and cmd = 'SELECT'
+  ) and not exists (
+    select 1 from pg_catalog.pg_policies
+    where schemaname = 'public' and tablename = 'identity_documents'
+      and cmd in ('ALL','INSERT','UPDATE','DELETE')
+  );
+$$;
+revoke all on function public.identity_upload_reviews_ready() from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.identity_upload_reviews_ready() to service_role;
+  end if;
+end $$;
+
+-- Customer-entered legacy outcomes have no document or reviewer. They
+-- cannot authorize another dispute. A reply may cover multiple items,
+-- but can only count once for the same item.
+alter table public.letter_items
+  add column if not exists outcome_intake_id uuid references public.intake_documents(id) on delete set null,
+  add column if not exists outcome_reviewed_by uuid references auth.users(id) on delete set null,
+  add column if not exists outcome_replied_on date;
+
+create unique index if not exists letter_items_one_reply_per_item
+  on public.letter_items(outcome_intake_id, item_id)
+  where outcome_intake_id is not null;
+
+-- ===== 0059_webinar_operations.sql =====
+-- Existing events keep their producer's setting. New events require an explicit recording choice.
+alter table public.webinars alter column record_class set default false;
+
+-- A room entry, measured video presence and permission to follow up are separate.
+-- Preserve historical attendance. New attendance needs five observed minutes.
+alter table public.webinar_room_entries
+  add column video_joined_at timestamptz,
+  add column video_last_seen_at timestamptz,
+  add column video_seconds integer not null default 0 check (video_seconds >= 0),
+  add column video_failed_at timestamptz,
+  add column followup_at timestamptz,
+  add column claimed_by uuid references auth.users(id),
+  add column claimed_at timestamptz,
+  add column resolved_at timestamptz,
+  add column resolution text check (resolution in ('sent','skipped')),
+  add constraint webinar_task_owner check (claimed_by is null or (claimed_at is not null and followup_consent)),
+  add constraint webinar_task_closed check (resolution is null or (resolved_at is not null and claimed_by is not null));
+create index webinar_open_walkins on public.webinar_room_entries(followup_at, id)
+  where followup_consent and registration_id is null and resolution is null;
+
+-- One round trip even when a viewer reconnects. Never replace the original attribution.
+create function public.webinar_enter(p_input text)
+returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare
+  j jsonb := p_input::jsonb;
+  wid uuid := (j->>'webinar_id')::uuid;
+  phone text := j->>'phone_e164';
+  at_time timestamptz := (j->>'at')::timestamptz;
+  consent boolean := (j->>'followup_consent')::boolean;
+  reg uuid;
+  e public.webinar_room_entries%rowtype;
+begin
+  if not exists (select 1 from public.webinars w where w.id = wid and w.live_room and w.status = 'published'
+      and at_time >= w.starts_at - interval '30 minutes' and at_time < w.starts_at + w.duration_minutes * interval '1 minute'
+      and not exists (select 1 from public.webinar_class_state s where s.webinar_id = w.id and s.ended_at is not null))
+    then return null; end if;
+  select r.id into reg from public.webinar_registrations r where r.webinar_id = wid and r.phone_e164 = phone;
+  insert into public.webinar_room_entries as prior
+    (webinar_id,registration_id,first_name,phone_e164,locale,attribution,first_entered_at,last_entered_at,
+     followup_consent,followup_at,consent_version,consent_text_hash,consent_ip,consent_user_agent)
+    values (wid,reg,j->>'first_name',phone,j->>'locale',coalesce(j->'attribution','{}'::jsonb),at_time,at_time,
+      consent,case when consent then at_time end,j->>'consent_version',j->>'consent_text_hash',j->>'consent_ip',j->>'consent_user_agent')
+    on conflict (webinar_id,phone_e164) do update set
+      last_entered_at = greatest(prior.last_entered_at, excluded.last_entered_at),
+      entries = least(1000,prior.entries+1),
+      registration_id = coalesce(prior.registration_id, excluded.registration_id),
+      followup_consent = prior.followup_consent or excluded.followup_consent,
+      followup_at = case when prior.followup_consent then prior.followup_at else excluded.followup_at end,
+      consent_version = coalesce(prior.consent_version,excluded.consent_version),
+      consent_text_hash = coalesce(prior.consent_text_hash,excluded.consent_text_hash),
+      consent_ip = case when prior.followup_consent then prior.consent_ip else excluded.consent_ip end,
+      consent_user_agent = case when prior.followup_consent then prior.consent_user_agent else excluded.consent_user_agent end
+    returning * into e;
+  return jsonb_build_object('entryId',e.id,'registered',e.registration_id is not null,'returning',e.entries>1,'firstName',e.first_name);
+end;
+$$;
+
+-- Only adjacent playback heartbeats count. Missing or late signals do not
+-- imply the viewer stayed for the whole class. Times are set in the route.
+create function public.webinar_presence(p_webinar uuid,p_entry uuid,p_at timestamptz,p_playing boolean)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare
+  e public.webinar_room_entries%rowtype;
+begin
+  if not exists (select 1 from public.webinars w join public.webinar_class_state s on s.webinar_id=w.id
+      where w.id=p_webinar and w.status='published' and w.live_room and s.started_at<=p_at and s.ended_at is null
+      and p_at>=w.starts_at and p_at<w.starts_at+w.duration_minutes*interval '1 minute') then return false; end if;
+  update public.webinar_room_entries set
+    video_joined_at = case when p_playing then coalesce(video_joined_at,p_at) else video_joined_at end,
+    video_failed_at = case when p_playing then null else p_at end,
+    video_seconds = video_seconds + case when p_playing and video_failed_at is null and p_at-video_last_seen_at <= interval '90 seconds'
+      then greatest(0,floor(extract(epoch from p_at-video_last_seen_at))::integer) else 0 end,
+    video_last_seen_at = case when p_playing then p_at else video_last_seen_at end
+    where id=p_entry and webinar_id=p_webinar and (video_last_seen_at is null or video_last_seen_at<p_at)
+      and (video_failed_at is null or video_failed_at<p_at) returning * into e;
+  if not found then return false; end if;
+  if p_playing and e.registration_id is not null and e.video_seconds >= 300 then
+    update public.webinar_registrations
+      set attended=true, attended_minutes=e.video_seconds/60, attendance_source='room', attendance_marked_at=p_at
+      where id=e.registration_id and webinar_id=p_webinar and phone_e164=e.phone_e164 and
+      (attendance_source='room' or (attendance_source is null and attendance_marked_at is null))
+      and attended_minutes is distinct from e.video_seconds/60;
+  end if;
+  return true;
+end;
+$$;
+
+-- A guest may register later from another tab. Associate only the same
+-- phone in this event, retaining any observed minutes but no prior event.
+create function public.webinar_match_registration()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+declare
+  e public.webinar_room_entries%rowtype;
+begin
+  update public.webinar_room_entries set registration_id=new.id
+    where webinar_id=new.webinar_id and phone_e164=new.phone_e164 and registration_id is null
+    returning * into e;
+  if found and e.video_seconds>=300 and new.attendance_source is null and new.attendance_marked_at is null then
+    update public.webinar_registrations
+      set attended=true, attended_minutes=e.video_seconds/60, attendance_source='room', attendance_marked_at=e.video_last_seen_at
+      where id=new.id;
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function public.webinar_match_registration() from public, anon, authenticated;
+create trigger webinar_match_registration after insert on public.webinar_registrations
+  for each row execute function public.webinar_match_registration();
+
+-- Event-level counts avoid moving thousands of contact rows into the dashboard.
+create function public.webinar_counts(p_ids text)
+returns table(webinar_id uuid,registered bigint,attended bigint,texas bigint,reminders bigint,entered bigint,joined bigint,failed bigint)
+language sql stable security invoker set search_path = '' as $$
+select w.id, r.total, r.attended, r.texas, r.reminders, e.total, e.joined, e.failed
+from public.webinars w
+cross join lateral (select count(*) total,count(*) filter (where attended) attended,count(*) filter (where served='texas') texas,count(*) filter (where reminders_consent and reminders_opted_out_at is null) reminders
+  from public.webinar_registrations r where r.webinar_id=w.id) r
+cross join lateral (select count(*) total, count(video_joined_at) joined,count(video_failed_at) failed
+  from public.webinar_room_entries e where e.webinar_id=w.id) e
+where w.id in (select value::uuid from jsonb_array_elements_text(p_ids::jsonb));
+$$;
+
+-- Return only consented, unregistered walk-ins for the class and only while
+-- the class follow-up window is open. STOP and late registrations win.
+create function public.webinar_walkins(p_now timestamptz)
+returns setof public.webinar_room_entries language plpgsql stable security invoker set search_path = '' as $$
+begin
+  return query select e.* from public.webinar_room_entries e
+    join public.webinars w on w.id=e.webinar_id
+    where e.followup_consent and e.followup_at is not null and e.registration_id is null and e.resolution is null
+    and w.status='published' and w.live_room and w.starts_at >= p_now - interval '7 days'
+    and w.starts_at + w.duration_minutes*interval '1 minute' <= p_now
+    and not exists (select 1 from public.webinar_registrations r where r.webinar_id=e.webinar_id and r.phone_e164=e.phone_e164)
+    and public.contact_opt_out(null,e.phone_e164) is null;
+end;
+$$;
+
+-- The queue exposes no phone numbers. A staff member can retrieve a number
+-- only after claiming the task and rechecking suppression. All actions audited.
+create function public.webinar_tasks(p_now timestamptz,p_actor uuid default null)
+returns jsonb language plpgsql stable security invoker set search_path = '' as $$
+begin
+  return (with q as materialized (select e.id,e.webinar_id,e.first_name,e.locale,e.followup_at,e.claimed_by,e.claimed_at,
+      e.video_joined_at,e.video_failed_at,w.title_en,w.title_es
+    from public.webinar_walkins(p_now) e join public.webinars w on w.id=e.webinar_id)
+    select jsonb_build_object('open',count(*) filter (where claimed_by is null or claimed_at < p_now-interval '1 hour'),
+      'claimed', count(*) filter (where claimed_by is not null and claimed_at >= p_now-interval '1 hour'),
+      'tasks', coalesce((select jsonb_agg(to_jsonb(t)) from (select id, webinar_id, first_name, locale,followup_at,title_en,title_es,
+          claimed_by=p_actor as mine, claimed_by is not null as claimed, video_joined_at is not null as joined,video_failed_at is not null as failed
+        from q where p_actor is not null and (claimed_by is null or claimed_by=p_actor or claimed_at < p_now-interval '1 hour')
+        order by (claimed_by=p_actor) desc nulls last,followup_at,id limit 50) t),'[]'::jsonb))
+    from q);
+end;
+$$;
+
+create function public.webinar_task_action(p_id uuid,p_actor uuid,p_action text,p_now timestamptz)
+returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare
+  e public.webinar_room_entries%rowtype;
+  actor_name text;
+begin
+  select coalesce(handle,'team') into actor_name from public.staff_members
+    where user_id=p_actor and active and role in ('admin','sales');
+  if not found or p_action not in ('claim','open','sent','skipped','release') then return null; end if;
+  select * into e from public.webinar_room_entries where id=p_id for update;
+  if not found or e.resolution is not null or e.registration_id is not null or not e.followup_consent or e.followup_at is null
+    or not exists (select 1 from public.webinars w where w.id=e.webinar_id and w.status='published' and w.live_room and w.starts_at >= p_now-interval '7 days'
+      and w.starts_at + w.duration_minutes*interval '1 minute' <= p_now)
+    or exists (select 1 from public.webinar_registrations r where r.webinar_id=e.webinar_id and r.phone_e164=e.phone_e164)
+    or public.contact_opt_out(null,e.phone_e164) is not null then return null; end if;
+  if p_action = 'claim' then
+    if e.claimed_by is not null and e.claimed_by<>p_actor and e.claimed_at>=p_now-interval '1 hour' then return null; end if;
+    update public.webinar_room_entries set claimed_by=p_actor, claimed_at=p_now where id=p_id;
+  elsif e.claimed_by is distinct from p_actor then return null;
+  elsif p_action='release' then
+    update public.webinar_room_entries set claimed_by=null, claimed_at=null where id=p_id;
+  elsif p_action in ('sent','skipped') then
+    update public.webinar_room_entries set resolved_at=p_now,resolution=p_action where id=p_id;
+  end if;
+  insert into public.webinar_audit(webinar_id,kind,actor,actor_name,detail,at)
+    values(e.webinar_id,'walkin_'||p_action,p_actor,actor_name,jsonb_build_object('entry',p_id),p_now);
+  return jsonb_build_object('ok',true,'phone',case when p_action='open' then e.phone_e164 end);
+end;
+$$;
+revoke execute on function public.webinar_enter(text), public.webinar_presence(uuid,uuid,timestamptz,boolean),
+  public.webinar_counts(text), public.webinar_walkins(timestamptz), public.webinar_tasks(timestamptz,uuid),
+  public.webinar_task_action(uuid,uuid,text,timestamptz) from public, anon, authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.webinar_enter(text), public.webinar_presence(uuid,uuid,timestamptz,boolean),
+  public.webinar_counts(text), public.webinar_walkins(timestamptz), public.webinar_tasks(timestamptz,uuid),
+  public.webinar_task_action(uuid,uuid,text,timestamptz) to service_role;
+  end if;
+end
+$$;
+
+-- ===== 0060_ads_acquisition.sql =====
+-- Acquisition follows the first lead and first retained agreement for a
+-- customer, independent of the selected reporting dates. The server only
+-- sends aggregates to Ads Manager, never charge or agreement details.
+create or replace function public.ads_acquisition(
+  p_since timestamptz, p_as_of timestamptz, p_after uuid default null
+)
+returns table (
+  id uuid, display_name text, created_at timestamptz, source text,
+  first_touch jsonb, signed_at timestamptz, first_paid_at timestamptz,
+  net_cents bigint, at_risk boolean, awaiting_payment boolean
+)
+language sql stable security invoker
+set search_path = ''
+as $$
+  with candidates as (
+    -- Include older customers whose first payment might be in the window.
+    select l.* from public.leads l
+    where p_since is not null and p_as_of is not null and (select public.staff_role()) = 'admin'
+      and (p_after is null or l.id > p_after)
+      and l.created_at <= p_as_of
+      and (l.created_at >= p_since or l.client_user_id in (
+        select c.user_id from public.charges c where c.charged_at between p_since and p_as_of
+      ))
+      and not exists (
+        select from public.leads earlier
+        where earlier.client_user_id = l.client_user_id
+          and (earlier.created_at, earlier.id) < (l.created_at, l.id)
+      )
+  )
+  select l.id, l.display_name, l.created_at, l.source, l.first_touch,
+    a.signed_at, cash.first_paid, coalesce(cash.net, 0), coalesce(cash.risk, false),
+    coalesce(a.signed_at is not null and cash.first_paid is null
+      and a.cancelled_at is null and a.superseded_at is null
+      and p_as_of < greatest(a.signed_at, a.cancellation_deadline) + interval '30 days', false)
+  from candidates l
+  left join lateral (
+    -- A later upgrade from DIY is not a new acquisition.
+    select s.id, s.signed_at, s.cancelled_at, s.superseded_at, s.cancellation_deadline, s.terms
+    from public.service_agreements s
+    where s.user_id = l.client_user_id and s.signed_at <= p_as_of
+      and s.cancelled_within_window is not true
+    order by s.signed_at, s.id limit 1
+  ) a on a.signed_at >= l.created_at and coalesce(a.terms ->> 'serviceOption', 'full_service') = 'full_service'
+    and coalesce(a.terms #>> '{plan,terms,type}', '') <> 'diy_subscription'
+  left join lateral (
+    select min(t.charged_at) filter (where t.amount > 0) as first_paid,
+      sum(t.amount) as net, bool_or(t.risk) as risk
+    from (
+      select c.charged_at, c.amount_cents - c.credit_cents
+        - case when r.completed_at <= p_as_of then r.amount_cents else 0 end
+        - case when cb.status in ('accepted','lost') and cb.received_at <= p_as_of then cb.amount_cents else 0 end as amount,
+        (cb.status = 'open' or (r.charge_id is not null and r.completed_at is null and r.failure_reason is null)) as risk
+      from public.charges c
+      left join public.refunds r on r.charge_id = c.id
+      left join public.chargebacks cb on cb.charge_id = c.id
+      where c.user_id = l.client_user_id and c.agreement_id = a.id
+        and c.charged_at between a.signed_at and p_as_of
+        and c.status in ('succeeded','refunded')
+        and (c.status <> 'refunded' or r.completed_at is not null)
+        and lower(btrim(c.gateway)) not in ('','demo','test','sandbox')
+        and c.plan_type is distinct from 'diy_subscription'
+        and c.amount_cents > c.credit_cents
+    ) t
+  ) cash on true
+  where l.created_at >= p_since or cash.first_paid >= p_since
+  order by l.id limit 500
+$$;
+
+revoke all on function public.ads_acquisition(timestamptz,timestamptz,uuid) from public;
+grant execute on function public.ads_acquisition(timestamptz,timestamptz,uuid) to authenticated;
+
+-- The launch readiness probe invokes the read function with null arguments.
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.ads_acquisition(timestamptz,timestamptz,uuid) to service_role;
+  end if;
+end
+$$;
+
+-- ===== 0061_control_operations.sql =====
+-- One aggregate for administrators. No participant, customer or staff identity,
+-- message, provider URL, delivery identifier, or error text leaves this read.
+create index if not exists ghl_received_ok on public.webhook_receipts (received_at desc) where outcome <> 'rejected';
+create index if not exists integration_outbox_sent on public.integration_outbox (sent_at desc) where sent_at is not null;
+create index if not exists live_comment_latest on public.live_comment_receipts (received_at desc);
+create index if not exists live_replies_activity on public.live_replies (status, channel, created_at desc);
+create index if not exists webinar_msg_activity on public.webinar_messages (status, created_at desc);
+create index if not exists webinar_reg_activity on public.webinar_registrations (created_at desc);
+create index if not exists webinar_join_activity on public.webinar_room_entries (video_joined_at desc) where video_joined_at is not null;
+create index if not exists opt_activity on public.message_opt_outs (kind,channel,at desc);
+create index if not exists partner_notes_latest on public.partner_team_notes (user_id,partner_id,created_at desc,id desc);
+create index if not exists open_escalations on public.control_escalations (created_at,id) where resolved_at is null;
+
+create function public.control_operations()
+returns jsonb language sql stable security invoker set search_path = '' as $$
+  select jsonb_build_object(
+    'inbound', (select max(received_at) from public.webhook_receipts where outcome <> 'rejected'),
+    'rejected', (select count(*) from public.webhook_receipts where outcome='rejected' and received_at > now()-interval '24 hours'),
+    'outbound', (select max(sent_at) from public.integration_outbox),
+    'overdue', (select count(*) from public.integration_outbox where sent_at is null and gave_up_at is null and next_attempt_at < now()-interval '30 minutes'),
+    'abandoned', (select count(*) from public.integration_outbox where gave_up_at is not null and sent_at is null),
+    'comment', (select max(received_at) from public.live_comment_receipts),
+    'keyword', (select max(created_at) from public.live_replies where status='sent' and channel='whatsapp'),
+    'keywordErrors', (select count(*) from public.live_replies where status='failed' and channel='whatsapp' and created_at > now()-interval '24 hours'),
+    'registration', (select max(created_at) from public.webinar_registrations),
+    'highlevelReminder', (select max(sent_at) from public.webinar_messages where status='sent' and channel='whatsapp' and provider_ref='highlevel'),
+    'directReminder', (select max(sent_at) from public.webinar_messages where status='sent' and channel='whatsapp' and provider_ref is distinct from 'highlevel'),
+    'emailReminder', (select max(sent_at) from public.webinar_messages where status='sent' and channel='email'),
+    'reminderErrors', (select count(*) from public.webinar_messages where created_at > now()-interval '24 hours' and
+        (status='failed' or (status='sending' and created_at < now()-interval '15 minutes'))),
+    'video', (select max(video_joined_at) from public.webinar_room_entries),
+    'stop', (select max(at) from public.message_opt_outs where kind='opt_out' and channel='whatsapp'),
+    'sales', (select count(*) from public.staff_members where active and role='sales' and handle is not null),
+    'specialists', (select count(*) from public.staff_members where active and role='specialist' and handle is not null),
+    'jobs', coalesce((select jsonb_object_agg(job, jsonb_build_object('okAt', last_ok_at, 'failed', last_error is not null))
+      from public.cron_heartbeats where job in ('leads','highlevel','webinars','live','autopilot','billing','rounds','staff-digest')), '{}'::jsonb)
+  )
+$$;
+revoke all on function public.control_operations() from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname='service_role') then
+    grant execute on function public.control_operations() to service_role;
+  end if;
+end $$;
+
+-- Member connection only, preserving row policies. An unanswered note does
+-- not vanish after 30 days. Read the newest per thread, not its transcript.
+create function public.waiting_partner_notes(p_after uuid)
+returns table(id uuid,user_id uuid,partner_id uuid,author_first_name text,created_at timestamptz)
+language sql stable security invoker set search_path = '' as $$
+  select n.id,n.user_id,n.partner_id,n.author_first_name,n.created_at
+  from (select distinct on (p.user_id,p.partner_id) p.*
+        from public.partner_team_notes p order by p.user_id,p.partner_id,p.created_at desc,p.id desc) n
+  where n.author_kind='partner' and (p_after is null or n.id > p_after) order by n.id limit 400
+$$;
+revoke all on function public.waiting_partner_notes(uuid) from public, anon;
+grant execute on function public.waiting_partner_notes(uuid) to authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname='service_role') then
+    grant execute on function public.waiting_partner_notes(uuid) to service_role;
+  end if;
+end $$;

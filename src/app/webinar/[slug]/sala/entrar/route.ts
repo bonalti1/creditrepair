@@ -6,7 +6,7 @@ import { readJsonBody } from "@/lib/security/body";
 import { clientIp, rateLimit } from "@/lib/security/rateLimit";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { cleanEntry, doorOpen, doorPhase, entryBodySchema, FOLLOWUP_CONSENT, makePass, readPass, ROOM_COOKIE, roomCookie } from "@/lib/webinars/room/door";
-import { enterRoom, personForPass } from "@/lib/webinars/roomServer";
+import { enterRoom, personForPass, RoomClosed } from "@/lib/webinars/roomServer";
 import { loadRoomWebinar } from "../load";
 
 // The door of a live class (docs/WEBINAR-PLAN.md §5, room/door.ts).
@@ -39,6 +39,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
 
     const db = demo ? null : getAdminClient();
     const secret = process.env.UNSUBSCRIBE_SECRET;
+    if (!demo && (!db || !secret?.trim())) return NextResponse.json({ error: "Room access is unavailable.", code: "unavailable" }, { status: 503 });
     let who: { firstName: string; phone: string } | null = null;
     if (input.known) {
       const pass = readPass(input.pass, webinar.id, secret) ?? readPass(req.cookies.get(ROOM_COOKIE)?.value, webinar.id, secret);
@@ -57,6 +58,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
     if (secret) res.cookies.set(roomCookie(webinar, makePass("entry", result.entryId, webinar.id, secret), now, process.env.NODE_ENV === "production"));
     return res;
   } catch (error) {
+    if (error instanceof RoomClosed) return NextResponse.json({ error: "The class has ended.", code: "ended" }, { status: 409 });
     await reportError(error, { where: "webinar door" });
     return NextResponse.json({ error: "Could not let you in. Please try again." }, { status: 500 });
   }

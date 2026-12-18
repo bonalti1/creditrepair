@@ -1,3 +1,4 @@
+import { recordPosting } from "./mailFixture";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { introHash, INTRO_CONSENT_VERSION } from "../../aftercare/connect";
@@ -78,6 +79,7 @@ async function mailRound(user: string, n: number, daysAgo: number): Promise<stri
   const { data: round } = await h.service.from("attack_rounds").insert({ user_id: user, round_number: n, status: "mailed", mailed_at: ago(daysAgo) }).select("id").single();
   const id = (round as { id: string }).id;
   await h.service.from("letters").insert({ user_id: user, round_id: id, target_type: "bureau", target_key: "equifax", target_name: "Equifax", template_key: "dispute_611_accounts", escalation_stage: "initial", body: "Carta", status: "mailed", mailed_at: ago(daysAgo) });
+  await recordPosting(h, id);
   return id;
 }
 
@@ -310,11 +312,12 @@ describe("graduation", () => {
     await expect(h.sql(`delete from public.program_completions where user_id = $1`, [C])).rejects.toThrow(/cannot be deleted/);
   });
 
-  it("a client whose marked items are all gone graduates as 'disputes done', and a shared partner sees it", async () => {
+  it("a zero browser count cannot establish completion without a reconciled report, but an elected exit is shared", async () => {
     await h.service.from("report_items").update({ status: "deleted", deleted_detected_at: ago(5) }).eq("user_id", A);
     // A has nothing active now; the review counts are 0 of 0, so finishing is the client's choice.
     const res = await aftercare(A, { action: "graduate", keepTips: true, locale: "es", markedStillReported: 0 });
     expect(res.status).toBe(200);
+    expect(res.body.graduation).toMatchObject({ reason: "client_chose" });
     const share = await import("@/app/api/sharing/route");
     as(h.as(A));
     await share.POST(request("/api/sharing", { action: "set", partnerId: P1, level: "progress", homeReady: true, locale: "es", version: SHARING_CONSENT_VERSION, textHash: consentHash("progress", LAURA, "es", SHARING_CONSENT_VERSION, { homeReady: true }) }));

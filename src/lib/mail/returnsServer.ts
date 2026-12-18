@@ -1,12 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { recordResolution } from "../autopilot/resolutions";
-import { queueStatus } from "../autopilot/store";
-import { mailLetter } from "../integrations/lob";
+import { postedByLob, submittedToLob } from "./evidence";
+import { isLobConfigured, mailLetter } from "../integrations/lob";
 import { verifyWithLob } from "../integrations/lobVerify";
-import { ENCLOSURE_LABELS, isAttachableImage, letterHtml, type EnclosurePage } from "../letters/enclosures";
+import { letterHtml } from "../letters/enclosures";
 import { pickFont } from "../letters/fonts";
 import { reportError } from "../observability/errors";
-import { workGate } from "../rounds/send";
+import { mailEnclosures, workGate } from "../rounds/send";
 import { resolveFurnisherAddress } from "./furnishers";
 import { decideReturn, type ReturnDecision } from "./returns";
 import { furnisherFromRow } from "./server";
@@ -54,19 +53,6 @@ async function recordDecisionOnce(db: SupabaseClient, userId: string, letterId: 
   return true;
 }
 
-async function enclosuresFor(db: SupabaseClient, userId: string): Promise<EnclosurePage[]> {
-  const { data } = await db.from("identity_documents").select("kind, storage_path").eq("user_id", userId);
-  const pages: EnclosurePage[] = [];
-  for (const doc of (data as Row[] | null) ?? []) {
-    const label = ENCLOSURE_LABELS[text(doc.kind)];
-    const path = text(doc.storage_path);
-    if (!label || !isAttachableImage(path)) continue;
-    const { data: signed } = await db.storage.from("identity-docs").createSignedUrl(path, 24 * 60 * 60);
-    if (signed?.signedUrl) pages.push({ label, url: signed.signedUrl });
-  }
-  return pages;
-}
-
 /**
  * Sends a returned letter again, once. Reuses a re-mail row a previous run
  * created and could not mail (same id, same idempotency key). Returns the
@@ -81,9 +67,14 @@ export async function remailLetter(
   deps: ReturnsDeps = {},
 ): Promise<string | null> {
   const userId = text(original.user_id);
+  if ((!deps.mailLetter && !isLobConfigured()) || !postedByLob(original)) return null;
+  const { data: profile, error } = await db.from("profiles").select("id_type").eq("id", userId).single();
+  if (error) throw new Error(error.message);
+  const pages = await mailEnclosures(db, userId, profile.id_type);
+  if (!pages) throw new Error("Re-mail held: missing or unsupported enclosures.");
   const { data: existing } = await db.from("letters").select("id, status").eq("remail_of", text(original.id));
   let row = ((existing as Row[] | null) ?? [])[0] ?? null;
-  if (row && row.status !== "draft") return text(row.id);
+  if (row && row.status !== "draft") return null;
   if (!row) {
     const { data: created, error } = await db
       .from("letters")
@@ -121,25 +112,27 @@ export async function remailLetter(
   const result = await (deps.mailLetter ?? mailLetter)({
     to: { name: text(original.target_name), addressLines: to },
     from,
-    bodyHtml: letterHtml({ body: text(original.body), fontFamily: font.family, sizePt: font.sizePt, enclosures: await enclosuresFor(db, userId) }),
+    bodyHtml: letterHtml({ body: text(original.body), fontFamily: font.family, sizePt: font.sizePt, enclosures: pages }),
     idempotencyKey: remailId,
     mailClass,
     description: `Re-mail of letter ${text(original.id)}`,
     metadata: { letter_id: remailId, remail_of: text(original.id) },
   });
+  if (!submittedToLob(result)) throw new Error("Re-mail held: live submission not confirmed.");
   const { error: updateError } = await db
     .from("letters")
     .update({
       font_family: font.family,
       lob_id: result.externalId,
       status: "queued",
-      mailed_at: now.toISOString(),
-      mail_provider: result.provider === "lob" ? "lob" : "simulated",
-      mail_status: "in_transit",
+      mailed_at: null,
+      mail_live: true,
+      mail_provider: "lob",
+      mail_status: "not_sent",
       tracking_number: result.trackingNumber,
       mail_updated_at: now.toISOString(),
     })
-    .eq("id", remailId);
+    .eq("id", remailId).eq("status", "draft");
   if (updateError) throw new Error(`letters: ${updateError.message}`);
   return remailId;
 }
@@ -166,6 +159,7 @@ export async function handleReturnedLetters(db: SupabaseClient, now: Date, optio
   const book = ((bookRows as Row[] | null) ?? []).map(furnisherFromRow);
 
   for (const letter of returned) {
+    if (!postedByLob(letter)) { summary.toPerson += 1; continue; }
     const userId = text(letter.user_id);
     const letterId = text(letter.id);
     const prior = remailed.get(letterId);
@@ -219,12 +213,10 @@ export async function handleReturnedLetters(db: SupabaseClient, now: Date, optio
           continue;
         }
         const remailId = await remailLetter(db, letter, decision.to, { name: clientName, addressLines: decision.from }, now, deps);
-        if (!remailId) continue;
+        if (!remailId) { summary.toPerson += 1; continue; }
         summary.remailed.push({ userId, letterId, remailId });
-        await db.from("events").insert({ user_id: userId, kind: "letter_remailed", payload: { letterId, remailId, why: decision.why } });
-        await recordResolution(db, { userId, kind: "letter_remailed", detail: { letterId, remailId, recipient: text(letter.target_name) }, dedupeKey: `letter_remailed:${letterId}`, at: now });
-        const { data: round } = await db.from("attack_rounds").select("round_number").eq("id", text(letter.round_id)).maybeSingle();
-        await queueStatus(db, userId, { kind: "letter_remailed", letterId, recipient: text(letter.target_name), roundNumber: Number((round as Row | null)?.round_number ?? 0) || 1 }, now);
+        await db.from("events").insert({ user_id: userId, kind: "remail_submitted", payload: { letterId, remailId, why: decision.why } });
+        // The signed posting event, not submission, resolves the return and alerts the client.
       } else if (decision.action === "ask_client") {
         const asked = await requestAddressConfirmation(db, { userId, reason: "returned_letter", check: decision.check, inputLines: clientLines, letterId }, now);
         if (asked === "requested") summary.askedClient += 1;

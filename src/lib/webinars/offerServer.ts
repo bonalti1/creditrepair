@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { allPages, inBatches } from "../live/paging";
 import { sha256Hex } from "../agreement/sha256";
 import { shortName } from "./register";
 import { liveGoalOf, offerState, phoneLast4, type KnownRegistrant, type OfferState, type OfferTap } from "./offer";
@@ -63,7 +64,11 @@ export async function recordOfferTap(db: SupabaseClient, tap: { webinarId: strin
 /** The taps of these webinars (only the facts: when, the phase, the platform). */
 export async function loadOfferTaps(reader: SupabaseClient, webinarIds: readonly string[]): Promise<OfferTap[]> {
   if (webinarIds.length === 0) return [];
-  const list = await rows(reader.from("webinar_offer_taps").select("webinar_id, at, phase, platform, offer_shown, registered").in("webinar_id", [...webinarIds]).limit(50_000), "webinar_offer_taps");
+  const list = await inBatches(webinarIds, (ids) => allPages("id", (after, limit) => {
+    let q = reader.from("webinar_offer_taps").select("id, webinar_id, at, phase, platform, offer_shown, registered").in("webinar_id", ids);
+    if (after) q = q.gt("id", after);
+    return rows(q.order("id").limit(limit), "webinar_offer_taps");
+  }));
   return list.map((r) => ({
     webinarId: String(r.webinar_id),
     at: iso(r.at),

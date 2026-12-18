@@ -23,27 +23,31 @@ export function assistModel(): string {
  * script-and-shots draft passes its own (src/lib/video/assist.ts).
  */
 export function contentAssistCaller(schema: object = ASSIST_SCHEMA): AssistCaller | null {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
   if (!apiKey) return null;
   return async ({ system, user }) => {
+    const model = assistModel();
+    // Explicit deployments may not support the default model's beta options.
+    const useDefaults = model === DEFAULT_ASSIST_MODEL;
     const body = {
-      model: assistModel(),
+      model,
       max_tokens: 8000,
       system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: user }],
-      output_config: { effort: "low", format: { type: "json_schema", schema } },
-      fallbacks: "default",
+      output_config: { ...(useDefaults ? { effort: "low" } : {}), format: { type: "json_schema", schema } },
+      ...(useDefaults ? { fallbacks: "default" } : {}),
     };
     let message: Anthropic.Message;
     try {
       const client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 1 });
-      message = await client.messages.stream(body as unknown as Anthropic.MessageStreamParams, { headers: { "anthropic-beta": FALLBACK_BETA } }).finalMessage();
+      message = await client.messages.stream(body as unknown as Anthropic.MessageStreamParams, useDefaults ? { headers: { "anthropic-beta": FALLBACK_BETA } } : undefined).finalMessage();
     } catch (error) {
       const status = error instanceof Anthropic.APIError ? error.status : undefined;
       await reportError(error, { where: "content/assist", extra: { status: status ?? null } });
       return { output: null, problem: "api_error" };
     }
     if ((message.stop_reason as string | null) === "refusal") return { output: null, problem: "refusal" };
+    if (message.stop_reason !== "end_turn") return { output: null, problem: "incomplete" };
     const text = message.content
       .filter((block): block is Anthropic.TextBlock => block.type === "text")
       .map((block) => block.text)

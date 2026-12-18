@@ -1,3 +1,4 @@
+import { hasPrivateNumber } from "@/lib/coach/clientGuidance";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerSupabase, getSessionUser } from "@/lib/supabase/server";
@@ -37,6 +38,9 @@ export async function POST(req: Request) {
   if (!body.ok) return NextResponse.json({ error: "Invalid request body" }, { status: body.status });
   const parsed = postSchema.safeParse(body.data);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  if (parsed.data.messages.some((m) => hasPrivateNumber(m.text))) {
+    return NextResponse.json({ error: "private_number" }, { status: 400 });
+  }
 
   const { error } = await supabase.from("chat_messages").insert(
     parsed.data.messages.map((m) => ({

@@ -3,9 +3,8 @@ import { interpretLobVerification, lobVerificationRequest, uncheckedAddress, VER
 
 // Lob's US address verification (POST /v1/us_verifications). What was checked
 // against Lob's own schema, and what was assumed, is written in
-// src/lib/mail/verify.ts. Without LOB_API_KEY nothing is called: the address
-// comes back "unchecked" (and the mail service is simulated in that case
-// too, so no real letter goes to an address nobody verified).
+// src/lib/mail/verify.ts. Without a live key the address stays unchecked.
+// Never submit a customer's address to a provider test environment.
 
 const LOB_VERIFY_URL = "https://api.lob.com/v1/us_verifications";
 
@@ -19,7 +18,7 @@ export type VerifyFetch = (url: string, init: { method: string; headers: Record<
 /** One address checked with Lob. Throws on a network or API error: the caller refuses to mail rather than guess. */
 export async function verifyWithLob(lines: readonly string[], options: { fetchImpl?: VerifyFetch; apiKey?: string } = {}): Promise<VerifiedAddress> {
   const apiKey = options.apiKey ?? process.env.LOB_API_KEY;
-  if (!apiKey) return uncheckedAddress(lines);
+  if (!apiKey || (!options.fetchImpl && !/^live_\S+$/.test(apiKey))) return uncheckedAddress(lines);
   const parsed = parseUsAddress([...lines]);
   // An address that does not even parse is never sent anywhere: undeliverable as written.
   if (!parsed.ok) return { result: "undeliverable", deliverability: "unreadable", lines: [...lines], suggestion: [], provider: "lob", costMills: 0 };

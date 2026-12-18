@@ -78,6 +78,10 @@ function baseRows(over: Partial<StaffRows> = {}): StaffRows {
       { user_id: C, kind: "government_id", uploaded_at: ago(13) },
       { user_id: C, kind: "proof_of_address", uploaded_at: ago(13) },
     ],
+    intake: ["government_id", "proof_of_address"].map((kind) => ({
+      id: `check-${kind}`, user_id: C, kind, created_at: ago(13), status: "accepted",
+      result: { documentUploadedAt: ago(13) },
+    })),
     pulls: [{ id: "pull-1", user_id: C, pulled_at: raw.pulledAt, created_at: ago(3), imported_by_name: "marta", reader_key: "credalti_json", import_summary: { itemCount: report.items.length, removed: 0, added: 0, changed: 0, closedRound: null } }],
     newestRaw: { "pull-1": raw },
     items,
@@ -149,6 +153,21 @@ describe("staff/fromRows: database rows → StaffClient", () => {
     expect(clientStage(client!, NOW)).toBe("client_review_pending");
   });
 
+  it.each([
+    { mail_provider: "simulated", status: "mailed" },
+    { mail_provider: "lob", status: "mailed" },
+    { mail_provider: "lob", status: "queued", mail_live: true },
+  ])("keeps unconfirmed provider letters out of staff history and follow-ups: %o", (mail) => {
+    const rows = baseRows();
+    rows.rounds = [{ id: "r1", user_id: C, round_number: 1, status: "mailed", mailed_at: ago(2) }];
+    rows.letters = [{ id: "l1", user_id: C, round_id: "r1", lob_id: "ltr_1", mailed_at: ago(2), ...mail }];
+    const [client] = clientsFromRows(rows);
+    expect(client!.rounds).toEqual([]);
+    expect(client!.awaitingMailConfirmation).toBe(true);
+    expect(clientStage(client!, NOW)).toBe("mail_pending");
+    expect(client!.pendingLetters).toMatchObject([{ state: mail.status === "queued" ? "pending" : "review" }]);
+  });
+
   it("a mailed round: its letters, items, mail record and tracking; no next round until it is answered", () => {
     const rows = baseRows();
     const item = rows.items.find((i) => i.category === "personal_info")!;
@@ -164,7 +183,8 @@ describe("staff/fromRows: database rows → StaffClient", () => {
         target_address_lines: ["P.O. Box 740256", "Atlanta, GA 30374"],
         template_key: "personal_info_cleanup",
         escalation_stage: "personal_info_cleanup",
-        status: "queued",
+        status: "delivered",
+        mail_live: true,
         lob_id: "ltr_1",
         mailed_at: ago(1),
         created_at: ago(1),
@@ -189,13 +209,12 @@ describe("staff/fromRows: database rows → StaffClient", () => {
     expect(clientStage(client!, NOW)).toBe("waiting_on_bureaus");
   });
 
-  it("an answered round shows as responded with its results, and the next round is prepared", () => {
+  it("a completed personal information round does not trigger unsolicited secondary file requests", () => {
     const rows = baseRows();
     rows.rounds = [{ id: "r1", user_id: C, round_number: 1, status: "complete", mailed_at: ago(40), responded_at: ago(3), results: [{ fingerprint: "fp-x", outcome: "removed", reportDate: ago(3) }, { bogus: true }] }];
     const [client] = clientsFromRows(rows);
     expect(client!.rounds.map((r) => [r.number, r.status])).toEqual([
       [1, "responded"],
-      [2, "ready"],
     ]);
     expect(client!.rounds[0]!.results).toEqual([{ fingerprint: "fp-x", outcome: "removed", reportDate: ago(3) }]);
     expect(client!.rounds[0]!.respondedAt).toBe(ago(3));
@@ -316,6 +335,30 @@ describe("rounds/plan: the next round, the same for the console and the send", (
     ];
     expect(historyFromRows(letters, links, fp)).toEqual({ fp1: "mov" });
     expect(historyFromRows(letters, links, fp, "r2")).toEqual({ fp1: "dispute" });
+  });
+
+  it("a reappearance needs new consent, and old removals cannot reset later disputes", () => {
+    const base = {
+      itemRows: [{ id: "a", fingerprint: "fp", category: "tradeline", bureau: "equifax", deleted_detected_at: ago(50) }],
+      flagRows: [{ item_id: "a", attested: true, attested_at: ago(49), attestation_text: "I confirm" }],
+      roundRows: [{ id: "r2", round_number: 2, status: "complete", results: [{ fingerprint: "fp", outcome: "removed", reportDate: ago(52) }] }],
+      letterRows: [{ id: "l2", round_id: "r2", status: "mailed", mailed_at: ago(95) }],
+      letterItemRows: [{ letter_id: "l2", item_id: "a", escalation_stage: "dispute", outcome: "verified", outcome_at: ago(70) }],
+    };
+    expect(planNextRound({ ...base, flagRows: [{ ...base.flagRows[0]!, attested_at: ago(60) }] })?.plan.letters).toEqual([]);
+    expect(planNextRound(base)?.plan.letters.map((l) => l.templateKey)).toEqual(["dispute_611_accounts"]);
+    const next = {
+      ...base,
+      roundRows: [...base.roundRows, { id: "r3", round_number: 3, status: "complete" }],
+      letterRows: [...base.letterRows, { id: "l3", round_id: "r3", status: "mailed", mailed_at: ago(45) }],
+      letterItemRows: [...base.letterItemRows, { letter_id: "l3", item_id: "a", escalation_stage: "dispute" }],
+    };
+    expect(planNextRound(next)?.plan.letters).toEqual([]);
+    const withAnswer = (at: string, reviewed = true) => ({ ...next, letterItemRows: [base.letterItemRows[0]!, { ...next.letterItemRows[1]!, outcome: "verified", outcome_at: at, ...(reviewed ? { outcome_intake_id: "doc", outcome_reviewed_by: "staff", outcome_replied_on: at.slice(0, 10) } : {}) }] });
+    expect(planNextRound(withAnswer(ago(20), false))?.plan.letters).toEqual([]);
+    expect(planNextRound(withAnswer(ago(46)))?.plan.letters).toEqual([]);
+    expect(planNextRound(withAnswer(ago(20)))?.plan.letters.map((l) => l.templateKey)).toEqual(["mov_request"]);
+    expect(nextRoundNumber([{ round_number: 3, status: "approved" }], false)).toBeNull();
   });
 
   it("planNextRound reuses the draft row a stopped send left", () => {

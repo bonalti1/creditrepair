@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadGoverningAgreementRow, notifyTeam } from "../agreement/server";
 import { agreementFromRow, type AgreementState } from "../agreement/record";
+import { postedByLob, postedByTeam, POSTED_EVENTS } from "../mail/evidence";
 import { BRAND } from "../brand";
 import { isOptedOut, queueStatus } from "../autopilot/store";
 import { sendWhatsAppText } from "../integrations/whatsapp";
@@ -110,7 +111,8 @@ export function chargeFromRow(row: Row, refund: Row | null | undefined = null, c
 export function mailingFromRow(row: Row, roundNumber: number, letters: Row[]): MailingWork {
   const ids = Array.isArray(row.letter_ids) ? (row.letter_ids as unknown[]).map(String) : [];
   const mine = letters.filter((l) => ids.includes(text(l.id)));
-  const status = row.status === "mailed" || row.status === "cancelled" ? row.status : "requested";
+  const confirmed = ids.length > 0 && mine.length === ids.length && mine.every(postedByLob);
+  const status = row.status === "mailed" && confirmed ? "mailed" : row.status === "cancelled" ? "cancelled" : "requested";
   return {
     id: text(row.id),
     roundNumber,
@@ -144,13 +146,15 @@ export function paymentMethodFromRow(row: Row): PaymentMethodSummary {
  * charged without a person (rules.ts: all_letters_returned).
  */
 export function billableRoundFromRows(round: Row, letters: Row[]): BillableRound {
-  const mailedAt = iso(round.mailed_at);
+  const originals = letters.filter((letter) => !letter.remail_of);
+  const proven = originals.length > 0 && originals.every((letter) => postedByTeam(letter, round));
+  const mailedAt = proven ? iso(round.mailed_at) : null;
   return {
     number: Number(round.round_number),
     mailed: (round.status === "mailed" || round.status === "complete") && mailedAt !== null,
     mailedAt,
     letters: letters
-      .filter((letter) => letter.status !== "draft")
+      .filter((letter) => letter.status !== "draft" && (!letter.remail_of || postedByTeam(letter, round)))
       .map((letter) => ({
         recipient:
           letter.target_type === "bureau" && BUREAU_SHORT[text(letter.target_key)]
@@ -191,14 +195,21 @@ async function rows(query: PromiseLike<{ data: unknown; error: { message: string
 export async function loadBilling(db: SupabaseClient, userId: string, options: { withHandle?: boolean } = {}): Promise<LoadedBilling> {
   const [agreementRow, roundRows, letterRows, methodRows, chargeRows, refundRows, pauseRows] = await Promise.all([
     loadGoverningAgreementRow(db, userId),
-    rows(db.from("attack_rounds").select("id, round_number, status, mailed_at").eq("user_id", userId), "attack_rounds"),
-    rows(db.from("letters").select("id, round_id, target_type, target_key, target_name, status, mail_status").eq("user_id", userId), "letters"),
+    rows(db.from("attack_rounds").select("id, round_number, status, mailed_at, mail_via, sent_by").eq("user_id", userId), "attack_rounds"),
+    rows(db.from("letters").select("id, round_id, target_type, target_key, target_name, status, mail_status, mailed_at, mail_provider, mail_live, lob_id, remail_of").eq("user_id", userId), "letters"),
     rows(db.from("payment_methods").select("*").eq("user_id", userId).is("removed_at", null).limit(1), "payment_methods"),
     rows(db.from("charges").select("*").eq("user_id", userId).order("work_date", { ascending: true }), "charges"),
     rows(db.from("refunds").select("*").eq("user_id", userId), "refunds"),
     rows(db.from("billing_pauses").select("reason, paused_by_name, created_at").eq("user_id", userId).is("lifted_at", null).limit(1), "billing_pauses"),
   ]);
 
+  // Recheck posting on every run, including retries and older imported rows.
+  // A submission or a delivery estimate alone cannot authorize collection.
+  if (letterRows.some((l) => l.mail_live === true)) {
+    const events = await rows(db.from("mail_events").select("letter_id, kind, occurred_at").eq("user_id", userId).eq("provider", "lob"), "mail_events");
+    const posted = new Set(events.filter((e) => POSTED_EVENTS.has(text(e.kind)) && Date.parse(text(e.occurred_at)) <= Date.now()).map((e) => text(e.letter_id)));
+    for (const l of letterRows) if (!posted.has(text(l.id))) l.mail_live = false;
+  }
   const agreement = agreementRow ? agreementFromRow(agreementRow) : null;
   const refundByCharge = new Map(refundRows.map((row) => [text(row.charge_id), row]));
   const lettersByRound = new Map<string, Row[]>();
@@ -296,7 +307,8 @@ export async function loadProvenResults(db: SupabaseClient, userId: string, roun
   const proofs = await optionalRows(db.from("item_results").select("item_id, outcome, proof_pull_id").eq("user_id", userId));
   if (proofs.length === 0) return [];
   const itemIds = [...new Set(proofs.map((p) => text(p.item_id)))];
-  const letterIds = letterRows.filter((l) => l.status === "queued" || l.status === "mailed" || l.status === "delivered").map((l) => text(l.id));
+  const provenRounds = new Set(roundRows.filter((r) => billableRoundFromRows(r, letterRows.filter((l) => l.round_id === r.id)).mailed).map((r) => r.id));
+  const letterIds = letterRows.filter((l) => provenRounds.has(l.round_id) && postedByTeam(l, roundRows.find((r) => r.id === l.round_id)!)).map((l) => text(l.id));
   const [pulls, items, links] = await Promise.all([
     optionalRows(db.from("report_pulls").select("id, pulled_at").eq("user_id", userId)),
     optionalRows(db.from("report_items").select("id, bureau, name, status, last_seen_pull").in("id", itemIds)),

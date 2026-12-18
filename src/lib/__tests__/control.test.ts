@@ -9,6 +9,7 @@ import { autopilotSamples, composeAutoReply, decideAutoReply, handoffReason, lab
 import { conversationProvider, conversationProviderName, highlevelConversations } from "../leads/conversations";
 import { buildDemoLeadRecords, buildDemoLeads } from "../leads/demo";
 import { demoLeadDraftCaller, draftLeadReply, LEAD_DRAFT_SYSTEM_PROMPT } from "../leads/drafts";
+import { checkLeadReply, followUp, priorityLeads } from "../leads/followUp";
 import { effectiveStage, filterLeads, HANDOFF_LABELS, isPersonStage, SOURCE_LABELS, STAGE_HELP, STAGE_LABELS, waitingSince, whatsappWindow } from "../leads/inbox";
 import { leadQuality, QUALITY_TEXT } from "../leads/metrics";
 import { LEAD_TEMPLATES, renderLeadTemplate } from "../leads/templates";
@@ -16,6 +17,8 @@ import { DEFAULT_LEAD_AUTOPILOT, PERSON_STAGES, type Lead, type LeadMessage } fr
 import { allowedEndpoint, generateVapidKeys, pushConfig, sendTickle, vapidJwt } from "../push/webPush";
 import { attachDemoAutopilot } from "../autopilot/demo";
 import { workQueue } from "../autopilot/queue";
+import type { BillingCharge } from "../billing/types";
+import { businessMetrics } from "../staff/metrics";
 import { buildDemoClients } from "../staff/demoClients";
 import { can, CAPABILITIES, ROLE_PERMISSIONS } from "../staff/permissions";
 import { MORE_NAV, PRIMARY_NAV } from "../staff/nav";
@@ -117,6 +120,39 @@ describe("waiting and WhatsApp's 24 hours", () => {
   });
 });
 
+describe("prioritized follow-up", () => {
+  it("places personal handoffs, closing reply windows and oldest unanswered requests first without changing the inbox", () => {
+    const list = [
+      lead({ id: "recent" }),
+      lead({ id: "closing", lastInboundAt: ago(21 * HOUR) }),
+      lead({ id: "person", handoff: { at: ago(MIN), reason: "complaint" } }),
+      lead({ id: "older", lastInboundAt: ago(HOUR) }),
+      lead({ id: "stop", optedOutAt: ago(MIN) }),
+      lead({ id: "signed", signedAt: ago(MIN) }),
+      lead({ id: "closed", stage: "closed_lost" }),
+      lead({ id: "owner", lastInboundAt: null, salesperson: null }),
+    ];
+    expect(priorityLeads(list, NOW).map((l) => l.id)).toEqual(["person", "closing", "older", "recent", "owner"]);
+    expect(list[0]!.id).toBe("recent");
+    expect(list.every((l) => !l.lastHumanAt)).toBe(true);
+  });
+
+  it("requires permission before a template and closes invalid message windows", () => {
+    expect(followUp(lead({ lastInboundAt: ago(25 * HOUR) }), NOW)?.action).toBe("consent");
+    expect(followUp(lead({ lastInboundAt: ago(25 * HOUR), whatsappConsentAt: ago(28 * HOUR) }), NOW)?.action).toBe("template");
+    expect(whatsappWindow("not a date", NOW)).toEqual({ state: "closed" });
+    expect(whatsappWindow(ago(-HOUR), NOW)).toEqual({ state: "closed" });
+  });
+
+  it("keeps documents in the portal, including in generated drafts and team replies", () => {
+    expect(checkLeadReply("Please send me your report on WhatsApp.", "en")).toHaveLength(1);
+    expect(checkLeadReply("Mándeme su identificación por WhatsApp.", "es")).toHaveLength(1);
+    expect(checkLeadReply("Never send me your report. Please use the private link.", "en")).toEqual([]);
+    expect(checkLeadReply("Suba su reporte en el portal privado.", "es")).toEqual([]);
+    expect(checkLeadReply("We will remove every account, guaranteed.", "en").length).toBeGreaterThan(0);
+  });
+});
+
 describe("lead quality numbers: real numbers only", () => {
   it("no leads: counts are a real 0, every rate is 'No data yet'", () => {
     const q = leadQuality([], NOW);
@@ -163,6 +199,20 @@ describe("the lead autopilot: off, careful, labelled", () => {
     expect(decide({ lead: lead({ stage: "not_interested" }) })).toEqual({ action: "skip", reason: "closed" });
     expect(decide({ lead: lead({ optedOutAt: ago(HOUR) }) })).toEqual({ action: "skip", reason: "opted_out" });
     expect(decide({ messages: [msg("How do I sign up?", 20 * MIN), msg("Thanks!", 10 * MIN, { role: "assistant", source: "coach" })] })).toEqual({ action: "skip", reason: "answered" });
+  });
+
+  it("holds unresolved requests, personal data and unknown questions, and avoids a second keyword answer", () => {
+    expect(decide({ lead: lead({ handoff: { at: ago(HOUR), reason: "complaint" } }) })).toEqual({ action: "skip", reason: "person" });
+    for (const text of ["CREDIT", "START", "ALTA", "BAJA", "STOP"]) {
+      expect(decide({ messages: [msg(text, 10 * MIN)] })).toMatchObject({ action: "skip", reason: "keyword" });
+    }
+    for (const text of ["How do I sign up for DIY?", "No quiero registrarme", "I don't want to sign up", "Where is my parcel?"]) {
+      expect(decide({ messages: [msg(text, 10 * MIN)] }), text).toMatchObject({ action: "handoff", reason: "no_fact" });
+    }
+    for (const text of ["[private information withheld]", "[attachment withheld]", "mi contraseña es ..."]) {
+      expect(decide({ messages: [msg(text, 11 * MIN), msg("How do I sign up?", 10 * MIN)] })).toMatchObject({ action: "handoff", reason: "personal_data" });
+    }
+    expect(decide({ messages: [msg("I need a lawyer", 11 * MIN), msg("x".repeat(2100) + " How do I sign up?", 10 * MIN)] })).toMatchObject({ action: "handoff", reason: "legal" });
   });
 
   it("caps per lead and for everyone, and quiet hours on the lead's clock", () => {
@@ -242,6 +292,16 @@ describe("✨ Suggest reply for a lead: the drafted-reply engine, facts only", (
     expect(caller).toHaveBeenCalledTimes(2);
   });
 
+  it("blocks unavailable offers in staff drafts and sends, and keeps private questions out of the model", async () => {
+    const caller = vi.fn(async () => ({ reply: "Try Credalti DIY. You print and mail your letters.", problem: null }));
+    expect(checkLeadReply("Try Credalti DIY.", "en").length).toBeGreaterThan(0);
+    expect(checkLeadReply("Tú imprimes las cartas.", "es").length).toBeGreaterThan(0);
+    expect(await draftLeadReply({ lead: thread.lead, messages: [msg("My email is example@example.com", MIN)] }, caller)).toMatchObject({ ok: false, code: "failed_rules" });
+    expect(caller).not.toHaveBeenCalled();
+    expect(await draftLeadReply({ lead: thread.lead, messages: thread.messages }, caller)).toMatchObject({ ok: false, code: "failed_rules" });
+    expect(caller).toHaveBeenCalledTimes(2);
+  });
+
   it("without the model key: no draft, no call, and why", async () => {
     expect(await draftLeadReply({ lead: thread.lead, messages: thread.messages, locale: "en" }, null)).toMatchObject({ ok: false, code: "not_configured" });
   });
@@ -287,6 +347,15 @@ describe("phone alerts: off until each person turns them on", () => {
   it("carries a first name and an initial, never more", () => {
     expect(shortName("Rosa Elena Gutiérrez", "en")).toBe("Rosa G.");
     expect(shortName(null, "es")).toBe("un número nuevo");
+  });
+
+  it("matches Control's waiting link to explicit requests, excluding opted out or finished leads", () => {
+    const requested = lead({ id: "person", signup: { wantsPerson: true, step: "intro", caseRef: "example" }, lastInboundAt: null });
+    const handed = lead({ id: "handed", handoff: { at: ago(MIN), reason: "legal" }, lastReplyAt: ago(MIN) });
+    const rows = [requested, handed, { ...handed, id: "stop", optedOutAt: ago(MIN) }, { ...handed, id: "done", signedAt: ago(MIN) }];
+    expect(filterLeads(rows, "waiting", null).map(l => l.id)).toEqual(["person", "handed"]);
+    const today = todayList({ queue: [], leads: rows, now: NOW, locale: "en" });
+    expect(today.map(item => item.leadId)).toEqual(["handed", "person"]);
   });
 
   it("web push: VAPID ES256 verifies with the public key; no keys, no push; only browser push services", async () => {
@@ -336,6 +405,57 @@ describe("the Overview: real numbers, by role", () => {
     expect(overviewCards(base("admin")).map((c) => c.key)).toEqual(["leads", "clients", "money", "content", "ads", "seo", "support", "partners", "ideas", "health"]);
   });
 
+  const payment = (id: string, over: Partial<BillingCharge> = {}): BillingCharge => ({
+    id, status: "succeeded", amountCents: 10_000, roundNumber: 1, workDate: ago(3 * HOUR),
+    createdAt: ago(2 * HOUR), chargedAt: ago(HOUR), lastAttemptAt: ago(HOUR), attempts: 1,
+    nextAttemptAt: null, failureCode: null, refund: null, ...over,
+  });
+  const withCharges = (charges: BillingCharge[]) => [
+    { ...clients[0]!, billing: { ...clients[0]!.billing, charges } },
+  ];
+
+  it("reconciles net payments with Business, including this month's reversals of older payments", () => {
+    const priorMonth = "2026-12-01T05:59:59Z"; // November in Texas
+    const refund = { id: "refund", reason: "Return", amountCents: 1_000, by: "admin", at: ago(HOUR), completedAt: ago(HOUR) };
+    const chargeback = { id: "bank", status: "lost" as const, amountCents: 2_000, receivedAt: ago(HOUR), reasonCode: null, source: "manual" as const, respondedAt: null };
+    const rows = withCharges([
+      payment("live", { creditCents: 500, refund: { ...refund, completedAt: null } }),
+      payment("credited", { creditCents: 10_000 }),
+      payment("prior", { chargedAt: priorMonth, status: "refunded", refund }),
+      payment("void", { chargedAt: priorMonth, status: "refunded", refund: { ...refund, kind: "void", amountCents: 300 } }),
+      payment("lost", { chargedAt: priorMonth, chargeback }),
+      payment("open", { chargedAt: priorMonth, chargeback: { ...chargeback, status: "open" } }),
+      payment("demo", { test: true, refund }),
+      payment("failed", { status: "failed", chargedAt: null, amountCents: 3000 }),
+      payment("old-failure", { status: "failed", chargedAt: null, lastAttemptAt: priorMonth }),
+      payment("test-failure", { status: "failed", chargedAt: null, test: true }),
+    ]);
+    const summary = moneySummary(rows, NOW);
+    expect(summary.collectedCents).toBe(businessMetrics(rows, [], "month", NOW).money.netCents);
+    expect(summary).toMatchObject({ anyCharge: true, collectedCount: 1, collectedCents: 6200, reversedCents: 3300, failedCount: 1, failedCents: 3000 });
+  });
+
+  it("labels net payments in both languages and shows a negative month with no new payments", () => {
+    const rows = withCharges([payment("prior", {
+      chargedAt: "2026-11-22T06:00:00Z", status: "refunded",
+      refund: { id: "back", reason: "Return", amountCents: 8900, by: "admin", at: ago(HOUR), completedAt: ago(HOUR) },
+    })]);
+    const money = moneySummary(rows, NOW);
+    expect(money).toMatchObject({ collectedCount: 0, collectedCents: -8900 });
+    for (const locale of ["en", "es"] as const) {
+      const m = overviewCards(base("specialist", { locale, money })).find((c) => c.key === "money")!.metrics[0]!;
+      expect(m.label).toBe(locale === "en" ? "Net client payments this month" : "Cobros netos del mes");
+      expect(m.value).toBe("-$89.00");
+      expect(m.hint).toContain("$89.00");
+    }
+  });
+
+  it("test transactions alone do not create a revenue figure", () => {
+    const money = moneySummary(withCharges([payment("simulated", { test: true })]), NOW);
+    expect(money).toMatchObject({ anyCharge: false, collectedCents: 0, collectedCount: 0 });
+    expect(overviewCards(base("admin", { money })).find((c) => c.key === "money")!.metrics[0]!.value).toBeNull();
+  });
+
   it("what could not be read says 'No data yet' and why, never 0", () => {
     const cards = overviewCards(base("admin", { leads: null, leadsError: "The leads could not be read right now.", extras: null, money: { ...moneySummary([], NOW) } }));
     const leads = cards.find((c) => c.key === "leads")!;
@@ -363,6 +483,15 @@ describe("HighLevel's Conversations API: behind a switch, off by default", () =>
     expect(conversationProviderName({})).toBe("none");
     expect(conversationProviderName({ LEAD_CONVERSATIONS_PROVIDER: "highlevel" })).toBe("none");
     expect(conversationProvider({})).toBeNull();
+  });
+
+  it("shows an unavailable connection for a wrong contact, location or unexpected provider body", async () => {
+    for (const body of [{}, { conversations: [{ id: "wrong", contactId: "other" }] }, { conversations: [{ id: "wrong", locationId: "other" }] }]) {
+      const fetcher = vi.fn(async () => Response.json(body));
+      const provider = highlevelConversations({ HIGHLEVEL_API_TOKEN: "test", HIGHLEVEL_LOCATION_ID: "location" }, fetcher);
+      expect((await provider.messages("hlDemo0152")).ok).toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("reads (never sends) with a mocked HighLevel", async () => {

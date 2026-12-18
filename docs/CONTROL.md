@@ -1,5 +1,7 @@
 # Credalti Control
 
+Start with the [team playbook](CONTROL-PLAYBOOK.md) for shift coverage, HighLevel checks, live sessions and the January pilot.
+
 The owner's "business in a box" for Credalti, built after ALTO Control (the
 staff hub of ALTO Pro), for credit repair. Phase 1 is four things inside the
 existing staff console (`/equipo`); phase 2 makes the Overview the single home
@@ -9,6 +11,7 @@ on its cards and in its Today list (see «The home of the business» below).
 | What | Where | Who |
 | --- | --- | --- |
 | **Overview** and **Today** | `/equipo/control` (section 0 «Overview» of the side menu) | everyone on the team; each card by role |
+| **Live & webinars** | `/equipo/control?vista=live` | room links by role, staffing for Sales and administrators, diagnostics and export for administrators |
 | **Leads**: the lead inbox, pipeline, numbers, autopilot switch | `/equipo/leads` (tab «Leads») | administrators and sales (`leads.work`) |
 | **Lead autopilot** (OFF) | `/equipo/leads?vista=autopilot` | read by whoever works leads; switched only by an administrator (`autopilot.manage`) |
 | **Phone alerts** (OFF for everyone) | `/equipo/alertas` (under «More») | each member, for themselves |
@@ -256,8 +259,8 @@ HighLevel, when that is on, labelled as such. Around it:
 - **Saved answers**: the team's approved answers in the lead's language, the
   closest first.
 - **Prepare invitation**: `/equipo/invitar?lead=…` fills in what the lead gave
-  (name, phone, state, goal, language, partner code); sending or copying it
-  sets Invited.
+  (name, state, goal, language and partner code). Check permission before
+  preparing it. Only explicit confirmation after sending sets Invited.
 - **Notes** (append-only), **who works it**, **the stage**, the history
   (moves and automatic messages).
 - **WhatsApp's 24-hour rule**: inside 24 hours of the lead's last message, any
@@ -289,6 +292,24 @@ Anything less and no call is made. It never sends. **Unverified** against a
 live account: the endpoints (`/conversations/search`,
 `/conversations/{id}/messages`, header `Version: 2021-04-15`) follow
 HighLevel's API v2 as remembered at build time; tests use a mocked fetch.
+
+## January owner view
+
+Open **From ad to first payment** on the Overview. The
+[owner walkthrough](RELEASE-CHECKS.md#january-sales-rehearsal) covers both
+languages. The content count is the entire review board. The follow-up
+count covers open work from all sources and links to the same priority
+queue in Leads. Human requests and unassigned leads can overlap.
+The Meta column counts leads first attributed to Meta within the last
+seven days and shows how many have signed or paid so far. Payment can
+lag enrollment. Treat an early result as provisional. The dashboard hides
+disconnected or stale Meta figures after a missed day of sync.
+
+Only administrators see the combined view. Configuration labels are based
+on the launch checklist. Check actual account permissions, job history
+and delivery separately. The retired `WHATSAPP_LEAD_REPLIES` setting is
+ignored. The webhooks still handle opt-outs, opt-ins, requested webinar
+links and the initial greeting described in [Sales](SALES-FLOW.md).
 
 ## Autopilot for leads (OFF)
 

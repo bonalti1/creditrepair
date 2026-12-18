@@ -1,15 +1,14 @@
+import { nextRoundDueForStaffRound } from "../rounds/timing";
 import { diffReports, diffSummary, type ReportDiff } from "../domain/diff";
 import { parseReport, type RawReport } from "../domain/parser";
 import { dedupePersonalInfo, type PersonalInfoRepeat } from "../domain/personalInfo";
 import type { Bureau, ItemCategory, NormalizedReport, ReportItem } from "../domain/types";
 import { FRESH_REPORT_DAYS } from "../monitoring/subscription";
 import {
-  addDays,
   clientStage,
   daysSince,
   formatDay,
   nextStep,
-  RESPONSE_WINDOW_DAYS,
   type NextStep,
   type Stage,
 } from "../staff/stage";
@@ -68,10 +67,10 @@ export interface ImportPlan {
    * The mailed round this report says something about: its date is after the
    * round went out. `removed` are the round's items the report no longer
    * lists (not counting ones already recorded). `closes` is true when the
-   * round is still waiting and the report is dated after the response window:
-   * that report carries the bureaus' answers.
+   * round is still waiting and this report meets its recheck date.
+   * Receipt of a report alone cannot prove a bureau replied.
    */
-  round: { number: number; mailedAt: string; windowEnds: string; closes: boolean; removed: ReportItem[] } | null;
+  round: { number: number; mailedAt: string; windowEnds: string; recheckAt: string; closes: boolean; removed: ReportItem[] } | null;
   /**
    * A prepared round that has not been mailed and covers an item this report
    * removes or changes. Its letters were written from the old report, so it
@@ -139,12 +138,13 @@ export function planImport(client: StaffClient, raw: RawReport, at: string, loca
   if (newest?.mailedAt && diff && reportTime > new Date(newest.mailedAt).getTime()) {
     const covered = coveredFingerprints(newest);
     const recorded = new Set((newest.results ?? []).map((result) => result.fingerprint));
-    const windowEnds = addDays(newest.mailedAt, RESPONSE_WINDOW_DAYS);
+    const schedule = nextRoundDueForStaffRound(newest)!;
     round = {
       number: newest.number,
       mailedAt: newest.mailedAt,
-      windowEnds: windowEnds.toISOString(),
-      closes: newest.status === "mailed" && reportTime >= windowEnds.getTime(),
+      windowEnds: schedule.windowEndsAt,
+      recheckAt: schedule.dueAt,
+      closes: newest.status === "mailed" && reportTime >= Date.parse(schedule.dueAt),
       removed: diff.deleted.filter((item) => covered.has(item.fingerprint) && !recorded.has(item.fingerprint)),
     };
   }
@@ -470,10 +470,10 @@ export function importPreview(client: StaffClient, raw: RawReport, at: string, l
     if (plan.round.closes) {
       effects.push(
         en
-          ? `It brings the answers to round ${plan.round.number}: the round is marked “Answered”. ${
+          ? `The report closes the scheduled review for round ${plan.round.number}. Check bureau replies separately. ${
               gone > 0 ? `${count(gone, "item from that round no longer shows", "items from that round no longer show")} on the report.` : "No item from that round disappeared from the report."
             }`
-          : `Trae las respuestas a la ronda ${plan.round.number}: la ronda queda «Con respuesta». ${
+          : `El reporte cierra la revisión de la ronda ${plan.round.number}. Revisa las respuestas por separado. ${
               gone > 0
                 ? `${count(gone, "punto de esa ronda ya no aparece", "puntos de esa ronda ya no aparecen")} en el reporte.`
                 : "Ningún punto de esa ronda desapareció del reporte."
@@ -482,10 +482,10 @@ export function importPreview(client: StaffClient, raw: RawReport, at: string, l
     } else if (client.rounds.find((r) => r.number === plan.round!.number)?.status === "mailed") {
       effects.push(
         en
-          ? `Round ${plan.round.number} is still open: the bureaus have until ${formatDay(new Date(plan.round.windowEnds), "en")} to answer.${
+          ? `Round ${plan.round.number} is still open. Recheck the report on ${formatDay(new Date(plan.round.recheckAt), "en")}.${
               gone > 0 ? ` The round records that ${count(gone, "item no longer shows", "items no longer show")}.` : ""
             }`
-          : `La ronda ${plan.round.number} sigue abierta: los burós tienen hasta el ${formatDay(new Date(plan.round.windowEnds))} para responder.${
+          : `La ronda ${plan.round.number} sigue abierta. Vuelve a revisar el reporte el ${formatDay(new Date(plan.round.recheckAt))}.${
               gone > 0 ? ` Queda anotado en la ronda que ${count(gone, "punto ya no aparece", "puntos ya no aparecen")}.` : ""
             }`,
       );

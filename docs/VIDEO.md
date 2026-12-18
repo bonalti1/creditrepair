@@ -39,14 +39,27 @@ and the screens and routes refuse it.
 | Handed to Content | A Content piece carries it | Archived only; duplicate it to make another |
 | Archived | Put away | → Planned (restore) |
 
-Any change to what was approved (the edit, the media, the script, the post's
-words, the language) drops the approval and the video goes back to Editing,
-in the browser, on the server and in the database (a trigger). The rules are
-pure functions in `rules.ts`, the same in the demo and on the server.
+Approval covers the edit, media, script, hook, format, shots, caption, CTA
+and language. Changing these or withdrawing consent or checklist evidence
+returns the video to Editing. Changes to the assigned owner do not reset it.
+
+**Existing videos awaiting handoff.** Earlier export hashes omitted the hook,
+format and shot directions. When the latest export no longer matches, ask an
+administrator to request changes on the approved video, check the script and
+footage, export the current cut, and submit it for fresh approval. Check
+consent, footage rights and captions again. Leave historical handoffs intact.
+A handoff requires the approved export's MP4 filename suffix and byte count
+on an uploaded asset in a Content piece under review. The reviewer must watch
+the actual attachment before approving it in Content.
 
 ## Briefs from the Ads Manager
 
-Another screen sends a brief with a link:
+Ads Manager links to `/equipo/video?brief=<saved brief ID>`. Video Studio
+loads the member's accessible briefs and shows the matching hook and script
+in the selected language. For bilingual briefs it uses the staff member's
+language. The link alone cannot create or publish a video.
+
+Earlier links may also contain an inline brief in this form
 
 ```
 /equipo/video?brief=<the brief as JSON, base64url-encoded (or URL-encoded JSON)>
@@ -73,9 +86,11 @@ Content piece's caption) and the call to action (on the end card).
 **Alti drafts the script and shots** (`assist.ts`), labelled "Alti · AI
 assistant", the content assistant's way: with `ANTHROPIC_API_KEY`, Claude
 (`CONTENT_MODEL`, the content assistant's cached rules plus the video
-format, structured JSON, rewritten once on a blocking rule); without it, the
-brief's own words and the closest pre-checked template. Every line goes
-through the claim rules; it is a draft until a person uses it and saves it.
+format and structured JSON). After one unsuccessful rewrite or an unavailable
+model, the panel labels the fallback as a template. The checks include spoken
+words, on-screen copy and shot directions. Credalti Complete is the only
+offer. Use fictional examples and keep private details out of briefs. A person
+chooses whether to save a draft and an administrator reviews the video.
 
 ## The editor
 

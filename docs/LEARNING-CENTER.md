@@ -25,7 +25,7 @@ Each module has a short lesson, a few lines to say ("Dilo así", with a Copy but
 ## The rules the practice checks
 
 - Short message, ending with a question.
-- **No price before the report.** The only amount allowed is the report link's $1.
+- **No unverified prices in chat.** Show approved written plan terms before asking for documents. Verify any trial and disclose renewal price and date, cancellation and commission. Use private upload links for documents and ask for only LISTO by chat.
 - **No private data on WhatsApp:** no Social Security number, no date of birth, no card number. If the lead sends it, say we don't take it there and point to the safe way.
 - **No promises:** no "we'll remove it", no score increase, no timeline, no guarantee.
 - No pressure. Acknowledge what the lead said.

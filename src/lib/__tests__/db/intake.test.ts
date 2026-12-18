@@ -29,12 +29,14 @@ beforeAll(async () => {
   B = await addClient(h, { name: "Luis Gómez", referredBy: "luis" });
   for (const client of [A, B]) {
     await signAgreement(h, client);
-    await addDocuments(h, client);
+    await addDocuments(h, client, false);
     await importReportForUser(h.service, client, sampleReport(3));
   }
   await assign(h, A, marta.userId, admin.userId);
-  await recordIntake(h.service, { ...base, userId: A, kind: "government_id", status: "accepted", reasons: ["Es una licencia de conducir."], uploadedBy: A, role: "client" });
-  await recordIntake(h.service, { ...base, userId: A, kind: "proof_of_address", status: "needs_person", reasons: ["La dirección del documento no coincide con tu dirección postal en la cuenta."], uploadedBy: A, role: "client" });
+  const docs = await h.service.from("identity_documents").select("uploaded_at").eq("user_id", A).eq("kind", "government_id").single();
+  const result = { documentUploadedAt: new Date(docs.data!.uploaded_at).toISOString() };
+  await recordIntake(h.service, { ...base, result, userId: A, kind: "government_id", status: "accepted", reasons: ["Es una licencia de conducir."], uploadedBy: A, role: "client" });
+  await recordIntake(h.service, { ...base, result, userId: A, kind: "proof_of_address", status: "needs_person", reasons: ["La dirección del documento no coincide con tu dirección postal en la cuenta."], uploadedBy: A, role: "client" });
   await recordIntake(h.service, { ...base, userId: A, kind: "credit_report", status: "read", reasons: [], result: { envelope: { secret: true } }, uploadedBy: marta.userId, role: "staff" });
   await recordIntake(h.service, {
     ...base,

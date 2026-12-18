@@ -99,6 +99,7 @@ export type BillingActionResult = { ok: true } | { ok: false; message: string };
 
 /** How a send goes out: the class chosen for each letter (letter id → class), and whether it was printed here. */
 export interface SendOptions {
+  posted?: true;
   mailClasses?: Record<string, MailClass>;
   /** "print": printed in the office and mailed by hand (/equipo/imprimir). Otherwise through the mail service. */
   via?: "mail" | "print";
@@ -713,15 +714,16 @@ export function createDatabaseStaffData(): StaffData {
     },
     async markRoundsSent(rounds, options = {}) {
       if (rounds.length === 0) return;
-      const answer = await request("/api/staff/rounds", { rounds, via: options.via === "print" ? "print" : "mail", mailClasses: options.mailClasses });
+      const answer = await request("/api/staff/rounds", { rounds, via: options.via === "print" ? "print" : "mail", posted: options.posted, mailClasses: options.mailClasses });
       invalidate();
       if (!answer.ok) throw new Error(messageOf(answer, "No se pudo enviar. Intenta de nuevo."));
-      const outcomes = (answer.data.outcomes as Array<{ clientId: string; roundNumber: number; sent: boolean; reason?: string }> | undefined) ?? [];
-      const held = outcomes.filter((o) => !o.sent).map((o) => ({ clientId: o.clientId, roundNumber: o.roundNumber, reason: o.reason ?? "No se pudo enviar." }));
+      const outcomes = (answer.data.outcomes as Array<{ clientId: string; roundNumber: number; sent: boolean; awaitingMail?: boolean; reason?: string }> | undefined) ?? [];
+      const held = outcomes.filter((o) => !o.sent && !o.awaitingMail).map((o) => ({ clientId: o.clientId, roundNumber: o.roundNumber, reason: o.reason ?? "No se pudo enviar." }));
       if (held.length > 0) {
-        const sent = outcomes.length - held.length;
+        const sent = outcomes.filter((o) => o.sent).length;
+        const pending = outcomes.filter((o) => o.awaitingMail).length;
         throw new RoundsNotSentError(
-          `${sent > 0 ? `Se ${sent === 1 ? "envió 1 ronda" : `enviaron ${sent} rondas`}. ` : ""}${held.length === 1 ? "Una ronda no salió" : `${held.length} rondas no salieron`}: ${held.map((h) => `ronda ${h.roundNumber} — ${h.reason}`).join(" · ")}`,
+          `${pending > 0 ? `Pendientes de confirmación postal: ${pending}. ` : ""}${sent > 0 ? `Se ${sent === 1 ? "envió 1 ronda" : `enviaron ${sent} rondas`}. ` : ""}${held.length === 1 ? "Una ronda no salió" : `${held.length} rondas no salieron`}: ${held.map((h) => `ronda ${h.roundNumber} — ${h.reason}`).join(" · ")}`,
           held,
         );
       }

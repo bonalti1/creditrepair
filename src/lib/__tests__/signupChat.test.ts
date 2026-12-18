@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import TalkToPerson from "@/components/signup/TalkToPerson";
+import TalkToPerson, { whatsappLink } from "@/components/signup/TalkToPerson";
 import { aiByline, CAMEO_NAME } from "@/lib/brand";
 import { ATTESTATION_TEXT } from "@/lib/compliance/attestation";
 import { checkClaimGuardrails, checkMarketingCopy } from "@/lib/compliance/guardrails";
@@ -267,7 +267,7 @@ describe("signup chat: the screens", () => {
   it("reuse the existing records instead of new ones", () => {
     const chat = code("src/components/signup/SignupChat.tsx");
     // The profile onboarding writes, the intake upload, the address, the open states, the waitlist, the monitoring offer.
-    for (const needle of ["/api/profile/onboarding", "<IdentityDocs />", "<MailingAddress />", "useOpenStates()", "/api/waitlist", "MONITORING_OFFER", "parseInvite("]) {
+    for (const needle of ["/api/profile/onboarding", "<IdentityDocs />", "<MailingAddress />", "useOpenStates()", "submitWaitlist(", "MONITORING_OFFER", "parseInvite("]) {
       expect(chat).toContain(needle);
     }
     // The agreement's own store, documents, readiness and signature rules.
@@ -299,14 +299,31 @@ describe("signup chat: the screens", () => {
     expect(code("src/app/registro/llamada/page.tsx")).toMatch(/if \(!callsEnabled\(\)\) notFound\(\)/);
   });
 
-  it("are linked from the website's start, without changing the main button", () => {
+  it("never promises a human handoff for a demo or a local-only reference", () => {
+    for (const mode of ["demo", "offline"] as const) {
+      const panel = renderToStaticMarkup(createElement(TalkToPerson, {
+        locale: "en", caseRef: "CR-7KQ4M", callsEnabled: true, mode, onClose: () => undefined,
+        onChosen: () => undefined, onChatHere: () => undefined, onReconnect: () => undefined,
+      }));
+      expect(panel).not.toMatch(/talk-whatsapp|talk-call|talk-here|A real person/);
+      expect(panel).toContain(mode === "demo" ? "No team member is connected" : "Reconnect to the team");
+      const lines = transcript(newProgress("CR-7KQ4M", null), "en", { demo: mode === "demo", monitoring: { provider: null, price: "~$32" } });
+      expect(lines.find((line) => line.key === "ref")?.text).toMatch(/Demo reference|Local reference/);
+    }
+    expect(whatsappLink("Hi", null)).toBeNull();
+    expect(whatsappLink("Hi", "not set")).toBeNull();
+    expect(whatsappLink("Hi", "+17135550141")).toBe("https://wa.me/17135550141?text=Hi");
+  });
+
+  it("offer guided signup from the primary website button and a separate configured contact", () => {
     for (const locale of LOCALES) {
       expect(primaryCta(locale, null).href).toBe("/onboarding");
       expect(primaryCta(locale, "15551234567").href).toMatch(/^https:\/\/wa\.me\//);
       expect(primaryCta(locale, null).chat.href).toBe(CHAT_START);
+      expect(primaryCta(locale, "number pending").external).toBe(false);
     }
     expect(CHAT_START).toBe("/registro");
-    expect(read("src/components/site/ui.tsx")).toMatch(/cta\.chat\.href/);
+    expect(read("src/components/site/ui.tsx")).toContain("href={CHAT_START}");
     expect(read("src/proxy.ts")).toContain('"/registro/:path*"');
   });
 });

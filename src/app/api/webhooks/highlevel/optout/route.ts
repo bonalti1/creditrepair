@@ -48,7 +48,18 @@ export async function POST(req: Request) {
   const db = getAdminClient();
   if (!db) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
   try {
-    await recordOptChange(db, { userId: null, phone: parsed.phone, kind: parsed.kind, channel: "whatsapp", keyword: parsed.keyword });
+    const fields = body as Record<string, unknown>;
+    const messageId = typeof fields.messageId === "string" ? fields.messageId.trim() : "";
+    const sentAt = typeof fields.sentAt === "string" ? Date.parse(fields.sentAt) : NaN;
+    const validTime = Number.isFinite(sentAt) && sentAt <= Date.now();
+    const ref = /^[a-zA-Z0-9_.:-]{1,200}$/.test(messageId) ? `highlevel:${messageId}` : undefined;
+    // A STOP is always accepted. An unidentifiable or stale START could be a
+    // replay of permission given before the latest STOP.
+    if (parsed.kind === "opt_in" && (!ref || !validTime || Date.now() - sentAt > 86_400_000)) {
+      return NextResponse.json({ ok: true, recorded: false, reason: "fresh_message_id_and_sent_at_required" });
+    }
+    await recordOptChange(db, { userId: null, phone: parsed.phone, kind: parsed.kind, channel: "whatsapp", keyword: parsed.keyword,
+      inboundRef: ref, occurredAt: validTime ? new Date(sentAt).toISOString() : undefined });
     return NextResponse.json({ ok: true, recorded: true, kind: parsed.kind });
   } catch (error) {
     await reportError(error, { where: "api/webhooks/highlevel/optout" });

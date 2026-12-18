@@ -10,8 +10,8 @@ import { altiJobs } from "../staff/altiHelp";
 import { helpForPath } from "../staff/playbook";
 import { currentBadges, publishBadges, resetBadges } from "../staff/navBadges";
 import { checkVideoDraft, draftVideoPlan, templateVideoDraft, type VideoAssistOutput } from "../video/assist";
-import { briefLink, formatFrom, parseBriefParam } from "../video/brief";
-import { asContentPiece, blockingVideoIssues, checkVideo, videoApprovalBlockers, videoChecklist } from "../video/check";
+import { briefLink, formatFrom, fromAdBrief, parseBriefParam } from "../video/brief";
+import { acceptsVideo, asContentPiece, blockingVideoIssues, checkVideo, videoApprovalBlockers, videoChecklist } from "../video/check";
 import { buildDemoVideos, SAMPLE_MEDIA, SAMPLE_TRACK } from "../video/demo";
 import { FFMPEG_CORE_VERSION } from "../video/ffmpegClient";
 import { checkStudioFile, looksLikeMp4, sniffStudioFile } from "../video/files";
@@ -552,6 +552,13 @@ describe("video: the board", () => {
     const edited = apply([approved.project], { action: "update", id: ready.id, patch: { edit: { ...approved.project.edit, captions: [] } } });
     expect(edited.ok && [edited.project.status, edited.project.approval, edited.project.checklist]).toEqual(["editing", null, {}]);
     expect(edited.ok && edited.events.map((e) => e.kind)).toContain("approval_reset");
+    for (const patch of [{ brief: { ...ready.brief, hook: "A different hook." } }, { clientAppears: true }, { checklist: { captionsMatch: false } }]) {
+      const changed = apply([approved.project], { action: "update", id: ready.id, patch });
+      expect(changed.ok && changed.project.approval).toBeNull();
+    }
+    const revoked = { ...approved.project, checklist: {} };
+    expect(apply([revoked], { action: "publish", id: ready.id, pieceId: "pc_abc123456" }).ok).toBe(false);
+    expect(apply([approved.project], { action: "add_export", id: ready.id, export: exportOf(approved.project, "ex_replacement") }).ok).toBe(false);
     // A change that is not in what was approved (the owner) keeps it.
     const owner = apply([approved.project], { action: "update", id: ready.id, patch: { owner: "luis" } });
     expect(owner.ok && owner.project.status).toBe("approved");
@@ -622,6 +629,45 @@ describe("video: briefs from the Ads Manager", () => {
 
 describe("video: Alti's script and shots (mocked model)", () => {
   const request = { language: "en" as const, brief: { title: "Your right to dispute", goal: "", hook: "", script: "", format: "reel" as const } };
+
+  it("prefills the ad's selected language and keeps the unique handoff reference", () => {
+    const field = { en: "English", es: "Español" };
+    const ad = fromAdBrief({
+      id: "ad-7", title: "Video", format: "1:1", language: "es", createdAt: "", by: "team", sourceAdId: null, goal: "Review", status: "draft",
+      copy: { hooks: [field], script: { ...field, es: "Un guion." }, headline: field, primaryText: field, description: field, onScreen: field, cta: "LEARN_MORE" },
+    }, "en");
+    expect(ad.plan).toMatchObject({ postCaption: expect.stringContaining("Español"), cta: "Más información" });
+    expect(ad).toMatchObject({ language: "es", brief: { source: "ads", ref: "ad-7", format: "feed_square", hook: "Español", script: "Un guion." } });
+  });
+
+  it("keeps Meta rules throughout edits, script generation, approval and Content handoff", async () => {
+    const p = readyProject();
+    p.brief = { ...p.brief, source: "ads", ref: "ad-007" };
+    p.plan = { ...p.plan, postCaption: "A quick review.", script: "Do you have bad credit? Results vary." };
+    p.exports = [exportOf(p)];
+    const issues = blockingVideoIssues(checkVideo(p));
+    expect(issues.map(i => i.rule)).toEqual(expect.arrayContaining(["ad-personal-attribute", "results-vary"]));
+    expect(applyVideoAction([p], { action: "approve", id: p.id }, "owner", NOW)).toMatchObject({ ok: false, code: "blocked" });
+    const edit = applyVideoAction([p], { action: "update", id: p.id, patch: { brief: { ...p.brief, source: "studio", ref: null } } }, "owner", NOW);
+    expect(edit).toMatchObject({ ok: true, project: { brief: { source: "ads", ref: "ad-007" } } });
+    const piece = asContentPiece(p);
+    expect(piece.templateId).toBe("meta-ad-complete");
+    expect(acceptsVideo(p, piece)).toBe(true);
+    expect(acceptsVideo(p, { ...piece, templateId: null })).toBe(false);
+    const draft = await draftVideoPlan({ ...request, brief: { ...request.brief, source: "ads" } },
+      async () => ({ output: { ...templateVideoDraft(request), hook: "For women over 40" }, problem: null }));
+    expect(draft).toMatchObject({ source: "templates", note: "blocked_output" });
+  });
+
+  it("does not offer a blocked shot list or private input as a usable AI response", async () => {
+    const unsafe = { ...templateVideoDraft(request), shots: [{ shot: "Show a before and after", onScreen: "", seconds: 3 }] };
+    const rejected = await draftVideoPlan(request, async () => ({ output: unsafe, problem: null }));
+    expect(rejected).toMatchObject({ source: "templates", note: "blocked_output" });
+    expect(rejected.shots.every((s) => !s.shot.includes("before and after"))).toBe(true);
+    const withheld = await draftVideoPlan({ ...request, brief: { ...request.brief, script: "SSN 000-00-0000" } }, async () => { throw new Error("No model call expected"); });
+    expect(withheld.note).toBe("private_input");
+    expect(withheld.script).not.toContain("000-00-0000");
+  });
 
   it("without a key, drafts from the brief or the closest template, and every line passes the rules", async () => {
     for (const language of ["en", "es"] as const) {

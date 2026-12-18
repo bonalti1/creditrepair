@@ -6,8 +6,8 @@ import type { Webinar } from "./types";
 // The door of a live class on the server (migration 0045, room/door.ts).
 // Public and written with the service role, after the route's checks: one
 // row per phone per class in webinar_room_entries. A phone that matches the
-// class's registration links the two and marks the registration as attended
-// (source "room"); any other phone is a walk-in.
+// class's registration links the two. Attendance requires observed video
+// time in an active class. Any other phone is a walk-in.
 
 type Row = Record<string, unknown>;
 
@@ -39,42 +39,28 @@ export async function personForPass(db: SupabaseClient, webinarId: string, pass:
 }
 
 export async function enterRoom(db: SupabaseClient, webinar: Pick<Webinar, "id">, entry: DoorEntry, meta: { ip: string | null; userAgent: string | null }, now: Date = new Date()): Promise<EnterResult> {
-  const at = now.toISOString();
-  const { data: reg, error: regError } = await db.from("webinar_registrations").select("id, attended, attendance_source").eq("webinar_id", webinar.id).eq("phone_e164", entry.phone).maybeSingle();
-  if (regError) throw new Error(`webinar_registrations: ${regError.message}`);
-  const registrationId = reg ? String((reg as Row).id) : null;
-  const consent = entry.followupConsent
-    ? { followup_consent: true, consent_version: FOLLOWUP_CONSENT.version, consent_text_hash: consentHash(FOLLOWUP_CONSENT, entry.locale), consent_ip: meta.ip?.slice(0, 64) ?? null, consent_user_agent: meta.userAgent?.slice(0, 300) ?? null }
-    : {};
+  const { data, error } = await db.rpc("webinar_enter", {
+    p_input: JSON.stringify({
+      webinar_id: webinar.id, first_name: entry.firstName, phone_e164: entry.phone,
+      locale: entry.locale, attribution: entry.attribution ?? {}, at: now.toISOString(),
+      followup_consent: entry.followupConsent,
+      ...(entry.followupConsent ? {
+        consent_version: FOLLOWUP_CONSENT.version,
+        consent_text_hash: consentHash(FOLLOWUP_CONSENT, entry.locale),
+        consent_ip: meta.ip?.slice(0, 64) ?? null,
+        consent_user_agent: meta.userAgent?.slice(0, 300) ?? null,
+      } : {}),
+    }),
+  });
+  if (error) throw new Error("Could not save the room entry");
+  if (!data) throw new RoomClosed();
+  return data as EnterResult;
+}
 
-  let result: EnterResult;
-  const { data: inserted, error } = await db
-    .from("webinar_room_entries")
-    .insert({ webinar_id: webinar.id, registration_id: registrationId, first_name: entry.firstName, phone_e164: entry.phone, locale: entry.locale, attribution: entry.attribution ?? {}, first_entered_at: at, last_entered_at: at, ...consent })
-    .select("id")
-    .single();
-  if (!error) {
-    result = { entryId: String((inserted as Row).id), registered: registrationId !== null, returning: false, firstName: entry.firstName };
-  } else if (error.code === "23505") {
-    // The same phone again (a rejoin, another device): count it; a consent given now is added, one given before stays.
-    const { data: prior, error: priorError } = await db.from("webinar_room_entries").select("id, entries, followup_consent, registration_id, first_name").eq("webinar_id", webinar.id).eq("phone_e164", entry.phone).single();
-    if (priorError) throw new Error(`webinar_room_entries: ${priorError.message}`);
-    const p = prior as Row;
-    const patch: Row = { entries: Math.min(1000, Number(p.entries ?? 1) + 1), last_entered_at: at };
-    if (!p.registration_id && registrationId) patch.registration_id = registrationId;
-    if (!p.followup_consent && entry.followupConsent) Object.assign(patch, consent);
-    const { error: updateError } = await db.from("webinar_room_entries").update(patch).eq("id", String(p.id));
-    if (updateError) throw new Error(`webinar_room_entries: ${updateError.message}`);
-    result = { entryId: String(p.id), registered: registrationId !== null, returning: true, firstName: String(p.first_name ?? entry.firstName) };
-  } else {
-    throw new Error(`webinar_room_entries: ${error.message}`);
-  }
+export class RoomClosed extends Error {}
 
-  // Registered and came. Minutes come later from the room's own join and leave events (room/presence.ts).
-  if (reg && !(reg as Row).attended) {
-    const source = (reg as Row).attendance_source ?? "room";
-    const { error: attendError } = await db.from("webinar_registrations").update({ attended: true, attendance_source: source }).eq("id", registrationId!);
-    if (attendError) throw new Error(`webinar_registrations: ${attendError.message}`);
-  }
-  return result;
+export async function recordVideoPresence(db: SupabaseClient, webinarId: string, entryId: string, playing: boolean, now = new Date()): Promise<boolean> {
+  const { data, error } = await db.rpc("webinar_presence", { p_webinar: webinarId, p_entry: entryId, p_at: now.toISOString(), p_playing: playing });
+  if (error) throw new Error("Could not record class presence");
+  return data === true;
 }

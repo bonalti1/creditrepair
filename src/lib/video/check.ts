@@ -1,3 +1,4 @@
+import { META_AD_TEMPLATE, metaAudienceIssues, AD_RULE_TEXT } from "../ads/creative";
 import { aiByline } from "../brand";
 import { checkPiece, checkText, ruleText, type ContentIssue } from "../content/check";
 import { emptyCopy, type Bilingual, type ContentPiece, type CopyField } from "../content/types";
@@ -75,7 +76,7 @@ const VIDEO_RULE_TEXT: Record<string, { explain: Bilingual; fix: Bilingual }> = 
 };
 
 export function videoRuleText(rule: string): { explain: Bilingual; fix: Bilingual } {
-  return VIDEO_RULE_TEXT[rule] ?? ruleText(rule);
+  return VIDEO_RULE_TEXT[rule] ?? AD_RULE_TEXT[rule] ?? ruleText(rule);
 }
 
 const GEORGIA = /\bgeorgia\b/i;
@@ -148,7 +149,7 @@ export function asContentPiece(project: Pick<VideoProject, "brief" | "plan" | "e
     dueDate: null,
     status: "in_production",
     campaignCode: "cnt-000000",
-    templateId: null,
+    templateId: project.brief.source === "ads" ? META_AD_TEMPLATE : null,
     aiDraft: false,
     checklist: {},
     approval: null,
@@ -159,6 +160,12 @@ export function asContentPiece(project: Pick<VideoProject, "brief" | "plan" | "e
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/** An ad export must retain the ad review in Content, even on a retry. */
+export function acceptsVideo(project: Pick<VideoProject, "brief" | "language">, piece: Pick<ContentPiece, "templateId" | "language">): boolean {
+  return project.brief.source !== "ads" ||
+    (piece.templateId === META_AD_TEMPLATE && (piece.language === project.language || piece.language === "both"));
 }
 
 /** Every issue on a video, blocking first. `tracks` is the music library (for the rights record). */
@@ -172,8 +179,13 @@ export function checkVideo(project: VideoProject, tracks: readonly MusicTrack[] 
     }
   };
   const lang = project.language;
-  for (const { field, itemId, text } of videoTexts(project)) {
-    for (const found of checkText(text, COPY_FIELD[field], lang)) {
+  const isAd = project.brief.source === "ads";
+  if (isAd && !project.plan.script.trim()) add(issue("ad-script", "block", "script", null, null));
+  const directions = project.plan.shots.map((s) => ({ field: "script" as const, itemId: s.id, text: [s.shot, s.onScreen].join("\n") }));
+  for (const { field, itemId, text } of [...videoTexts(project), ...directions]) {
+    const foundIssues = checkText(text, COPY_FIELD[field], lang);
+    if (isAd) foundIssues.push(...metaAudienceIssues(text, COPY_FIELD[field], lang));
+    for (const found of foundIssues) {
       add({ id: `${field}.${itemId ?? "all"}.${found.rule}`, rule: found.rule, severity: found.severity, field, itemId, match: found.match, explain: found.explain, fix: found.fix });
     }
     const georgia = text.match(GEORGIA);
@@ -182,8 +194,8 @@ export function checkVideo(project: VideoProject, tracks: readonly MusicTrack[] 
     if (other) add(issue("other-state", "warn", field, itemId, other[0]));
   }
   // The rules over all the words at once (Alti labelled as AI, results vary, the monitoring commission).
-  for (const found of checkPiece(asContentPiece(project)).filter((i: ContentIssue) => i.field === "piece")) {
-    add({ id: `video.all.${found.rule}`, rule: found.rule, severity: found.severity, field: "video", itemId: null, match: found.match, explain: found.explain, fix: found.fix });
+  for (const found of checkPiece(asContentPiece(project)).filter((i: ContentIssue) => i.field === "piece" || (isAd && i.rule === "results-vary"))) {
+    add({ id: `video.all.${found.rule}`, rule: found.rule, severity: found.severity, field: found.field === "caption" ? "postCaption" : "video", itemId: null, match: found.match, explain: found.explain, fix: found.fix });
   }
   const body = bodyDuration(project.edit);
   if (project.edit.clips.length === 0) add(issue("no-clips", "block", "video", null, null));

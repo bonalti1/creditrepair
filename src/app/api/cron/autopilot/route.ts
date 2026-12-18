@@ -35,7 +35,8 @@ export async function POST(req: Request) {
     const summary = await runAutopilot(db, now, { base: process.env.NEXT_PUBLIC_APP_URL });
     const calls = callsEnabled() ? await runCallMessages(db, now) : null;
     // The heartbeat for Launch readiness and Tech health (src/lib/control/heartbeat.ts).
-    await safeBeat(db, "autopilot", now, { ok: true });
+    const failed = summary.messagesFailed + (calls?.failed ?? 0) + summary.roundsRefused.length;
+    await safeBeat(db, "autopilot", now, { ok: failed === 0, error: "Check failed messages and refused rounds", detail: { failed } });
     return NextResponse.json(calls ? { ...summary, calls } : summary);
   } catch (error) {
     await reportError(error, { where: "api/cron/autopilot" });

@@ -90,10 +90,21 @@ export const youtubeProvider: PublishProvider = {
       const out = await readJson(put, "YouTube");
       const id = String(out.id ?? "");
       if (!id) throw new ProviderError("YouTube gave no video id", 502);
+      const status = out.status as Record<string, unknown> | undefined;
+      if (status?.uploadStatus !== "processed" || status.privacyStatus !== "public") {
+        return { ok: true, pending: true, externalId: id, url: null, note: "YouTube accepted the upload. Public posting is unconfirmed." };
+      }
       return { ok: true, externalId: id, url: short ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}` };
     } catch (error) {
       return classify(error, "YouTube");
     }
+  },
+  async confirm(externalId, conn, http) {
+    const res = await http(`${API}/videos?part=status&id=${encodeURIComponent(externalId)}`, { headers: { authorization: `Bearer ${conn.accessToken}` } });
+    const out = await readJson(res, "YouTube");
+    const item = Array.isArray(out.items) ? out.items[0] : null;
+    if (item?.id !== externalId || item?.status?.uploadStatus !== "processed" || item.status.privacyStatus !== "public") return null;
+    return { externalId, url: `https://www.youtube.com/watch?v=${encodeURIComponent(externalId)}` };
   },
   async metrics({ externalId }, conn, http) {
     try {

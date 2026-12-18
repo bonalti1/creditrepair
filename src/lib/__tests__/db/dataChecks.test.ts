@@ -60,6 +60,7 @@ beforeAll(async () => {
   client = await addClient(h, { name: "Rosa Martínez" });
   await assign(h, client, specialist.userId);
   const raw = demoClientRawReport();
+  raw.source = "upload";
   raw.pulledAt = ago(2);
   await importReportForUser(h.service, client, raw);
   const report = parseReport(raw);
@@ -125,6 +126,7 @@ describe("item_flags.check_ids (migration 0021)", () => {
     await addDocuments(h, other);
     await approveBuiltinLetters(h);
     const raw = demoClientRawReport();
+    raw.source = "upload";
     raw.pulledAt = ago(2);
     await importReportForUser(h.service, other, raw);
     const previous = session.reader;

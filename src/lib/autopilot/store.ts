@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { WhatsAppEvent } from "../integrations/whatsapp";
 import { reportError } from "../observability/errors";
-import { currentOptOut } from "./optout";
+import { contactOptedOut } from "./consent";
 import { statusMessage, type StatusEvent } from "./status";
 import { normalizeSettings, type AutopilotSettings, type FollowupKind } from "./types";
 
@@ -105,7 +105,9 @@ export interface OptChange {
   userId: string | null;
   phone?: string | null;
   kind: "opt_out" | "opt_in";
-  channel: "whatsapp" | "email" | "staff";
+  channel: "whatsapp" | "email" | "staff" | "app";
+  inboundRef?: string;
+  occurredAt?: string;
   keyword?: string | null;
   by?: { userId: string | null; handle: string } | null;
 }
@@ -113,25 +115,22 @@ export interface OptChange {
 export async function recordOptChange(db: SupabaseClient, change: OptChange): Promise<void> {
   const { error } = await db.from("message_opt_outs").insert({
     user_id: change.userId,
-    phone_e164: change.userId ? null : (change.phone ?? null),
+    phone_e164: change.phone ?? null,
+    ...(change.inboundRef ? { inbound_ref: change.inboundRef } : {}),
+    ...(change.occurredAt ? { at: change.occurredAt } : {}),
     kind: change.kind,
     channel: change.channel,
     keyword: change.keyword?.slice(0, 40) ?? null,
     recorded_by: change.by?.userId ?? null,
     recorded_by_name: change.by?.handle ?? null,
   });
+  if (error?.code === "23505" && change.inboundRef) return;
   if (error) throw new Error(`message_opt_outs: ${error.message}`);
-  if (change.kind === "opt_out" && change.userId) {
-    // Nothing already queued goes out.
-    await db.from("outbound_messages").update({ status: "cancelled", note: "opted_out" }).eq("user_id", change.userId).eq("status", "queued");
-  }
+  // Migration 0056 cancels queued deliveries atomically for both identities.
 }
 
-/** True while the client's newest opt-out record says no. A database without 0015: false. */
 export async function isOptedOut(db: SupabaseClient, userId: string): Promise<boolean> {
-  const { data, error } = await db.from("message_opt_outs").select("kind, at").eq("user_id", userId);
-  if (error) return false;
-  return currentOptOut(((data as Row[] | null) ?? []).map((r) => ({ kind: r.kind === "opt_in" ? ("opt_in" as const) : ("opt_out" as const), at: String(r.at) }))) !== null;
+  return contactOptedOut(db, { userId });
 }
 
 // ── Status messages ─────────────────────────────────────────────────────

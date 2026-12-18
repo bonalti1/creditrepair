@@ -18,8 +18,9 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 /** The stage the console shows. */
-export function effectiveStage(lead: Pick<Lead, "stage" | "invitedAt" | "signedAt" | "lastInboundAt" | "stageAt">): LeadStage {
+export function effectiveStage(lead: Pick<Lead, "stage" | "invitedAt" | "signedAt" | "lastInboundAt" | "stageAt" | "reenteredAt">): LeadStage {
   if (lead.signedAt) return "signed";
+  if (lead.reenteredAt && lead.reenteredAt > (lead.stageAt ?? "") && lead.reenteredAt > (lead.invitedAt ?? "")) return "new";
   if (lead.stage === "archived" && lead.lastInboundAt && lead.stageAt && lead.lastInboundAt > lead.stageAt) return "new";
   if (lead.invitedAt && (lead.stage === "new" || lead.stage === "contacted" || lead.stage === "qualified")) return "invited";
   return lead.stage;
@@ -48,6 +49,12 @@ export function waitingSince(lead: Lead): string | null {
   return lead.lastInboundAt;
 }
 
+/** The waiting filter also includes explicit requests for a person with no open chat. */
+export function needsHumanReply(lead: Lead): boolean {
+  if (lead.optedOutAt || isClosed(effectiveStage(lead))) return false;
+  return !!(lead.handoff || (lead.signup?.wantsPerson && !lead.lastHumanAt) || waitingSince(lead));
+}
+
 export function waitingMinutes(lead: Lead, now: Date): number | null {
   const since = waitingSince(lead);
   return since ? Math.max(0, Math.floor((now.getTime() - Date.parse(since)) / MINUTE)) : null;
@@ -69,7 +76,7 @@ export type WindowState = { state: "open"; hoursLeft: number; closing: boolean }
 export function whatsappWindow(lastInboundAt: string | null, now: Date): WindowState {
   if (!lastInboundAt) return { state: "closed" };
   const left = Date.parse(lastInboundAt) + WHATSAPP_WINDOW_HOURS * HOUR - now.getTime();
-  if (left <= 0) return { state: "closed" };
+  if (!Number.isFinite(left) || left <= 0 || left > WHATSAPP_WINDOW_HOURS * HOUR) return { state: "closed" };
   return { state: "open", hoursLeft: Math.max(1, Math.ceil(left / HOUR)), closing: left <= 4 * HOUR };
 }
 
@@ -81,7 +88,7 @@ export function whatsappWindow(lastInboundAt: string | null, now: Date): WindowS
  * where order by urgency lives.
  */
 export function sortLeads(leads: readonly Lead[]): Lead[] {
-  const key = (l: Lead) => l.lastMessage?.at ?? l.createdAt;
+  const key = (l: Lead) => l.reenteredAt && l.reenteredAt > (l.lastMessage?.at ?? l.createdAt) ? l.reenteredAt : l.lastMessage?.at ?? l.createdAt;
   return [...leads].sort((a, b) => key(b).localeCompare(key(a)));
 }
 
@@ -95,14 +102,14 @@ export function filterLeads(leads: readonly Lead[], filter: LeadFilter, viewerHa
   const digits = q.replace(/\D/g, "");
   return leads.filter((lead) => {
     const stage = effectiveStage(lead);
-    if (filter === "waiting" && !waitingSince(lead)) return false;
+    if (filter === "waiting" && !needsHumanReply(lead)) return false;
     if (filter === "mine" && lead.salesperson !== viewerHandle) return false;
     if (filter === "unassigned" && lead.salesperson) return false;
     if (filter === "all" && stage === "archived") return false;
     if (filter !== "all" && filter !== "waiting" && filter !== "mine" && filter !== "unassigned" && stage !== filter) return false;
     if (!q) return true;
     const name = (lead.name ?? "").toLowerCase();
-    return name.includes(q) || (digits.length >= 3 && lead.phone.replace(/\D/g, "").includes(digits)) || (lead.firstTouch.caseRef ?? "").toLowerCase().includes(q);
+    return name.includes(q) || (digits.length >= 3 && lead.phone.replace(/\D/g, "").includes(digits)) || (lead.firstTouch.caseRef ?? "").toLowerCase().includes(q) || (lead.signup?.caseRef ?? "").toLowerCase().includes(q);
   });
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { consentHash, consentText, SHARE_LEVEL_LABEL, SHARE_LEVELS, type L, type PartnerProgress, type ShareLevel, type SharingLevel } from "@/lib/partners/sharing";
 import { CLIENT_SHARING_COPY } from "@/lib/partners/sharingCopy";
 import ClientProgressView from "./ClientProgressView";
@@ -50,6 +50,7 @@ export default function ShareChoice({
   preview,
   onSave,
   saveLabel,
+  locked = false,
 }: {
   partner: SharePartnerFace;
   current: ShareLevel;
@@ -59,8 +60,10 @@ export default function ShareChoice({
   preview: (level: SharingLevel) => PartnerProgress | null;
   onSave: (level: ShareLevel, textHash: string) => Promise<SaveResult>;
   saveLabel?: string;
+  locked?: boolean;
 }) {
   const c = CLIENT_SHARING_COPY[locale];
+  const group = useId();
   const [level, setLevel] = useState<ShareLevel>(current);
   const [state, setState] = useState<{ kind: "idle" | "saving" } | { kind: "done"; text: string; ok: boolean }>({ kind: "idle" });
   const text = consentText(level, partner, locale);
@@ -74,12 +77,12 @@ export default function ShareChoice({
 
   return (
     <div className="space-y-4" data-testid="share-choice">
-      <fieldset>
+      <fieldset disabled={locked || state.kind === "saving"}>
         <legend className="px-1 pb-2 text-[13px] font-semibold uppercase tracking-wide text-slate-500">{c.chooseTitle}</legend>
         <div className="card overflow-hidden">
           {SHARE_LEVELS.map((option, i) => (
             <label key={option} className={`flex cursor-pointer items-center gap-3 px-4 py-3.5 ${i > 0 ? "border-t hairline" : ""} ${level === option ? "bg-blue-50/60" : ""}`}>
-              <input type="radio" name="share-level" value={option} checked={level === option} onChange={() => setLevel(option)} className="h-5 w-5 shrink-0 accent-blue-700" />
+              <input type="radio" name={group} value={option} checked={level === option} onChange={() => { setLevel(option); setState({ kind: "idle" }); }} className="h-5 w-5 shrink-0 accent-blue-700" />
               <span className="flex-1 text-[16px] font-medium text-slate-900">{SHARE_LEVEL_LABEL[locale][option]}</span>
               {current === option && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">{c.current}</span>}
             </label>
@@ -129,7 +132,7 @@ export default function ShareChoice({
       <button
         type="button"
         onClick={save}
-        disabled={state.kind === "saving"}
+        disabled={locked || state.kind === "saving"}
         className="pressable flex h-12 w-full items-center justify-center rounded-full bg-blue-900 text-[16px] font-semibold text-white disabled:bg-slate-200 disabled:text-slate-500"
       >
         {state.kind === "saving" ? c.saving : (saveLabel ?? c.save)}

@@ -97,6 +97,11 @@ const AFTERCARE = `Construir crédito y personas con ITIN (información general;
 
 const IDENTITY = `Identidad: te llamas ${BRAND.assistant} y SIEMPRE eres transparente en que eres una inteligencia artificial, no una persona; si alguien quiere hablar con una persona, dile que puede pedirlo y el equipo lo atiende. Cuando te presentes, di que eres el asistente con IA de ${BRAND.name}. Nunca digas ni insinúes que eres una persona, que trabajas en la oficina o que eres parte del equipo humano; nunca firmes con el nombre de una persona del equipo. Si te preguntan si eres una persona o un robot, responde que eres una inteligencia artificial.`;
 
+const CASE_GUIDANCE = `Para orientar a un cliente, da un paso concreto y breve.
+- No puedes ver el expediente ni verificar que una carta se haya enviado o recibido. Para el estado y las fechas, remite a «Mi caso» («My Case»). Distingue fechas estimadas de respuestas recibidas. Nunca inventes avances ni digas que hiciste una gestión.
+- Una diferencia entre burós puede deberse a fechas de actualización distintas. Sugiere comparar el mes, el estado de cuenta y el recibo de pago. Deja la decisión y el motivo al cliente.
+- Nunca pidas ni repitas números de identificación o de cuenta, claves, fotos ni documentos por chat. Si hay dudas sobre pruebas o se necesita una persona, indica el botón «Persona» («Person»). No prometas disponibilidad ni que alguien ya recibió el mensaje.`;
+
 const TONE = `Tono: cálido, claro, sin tecnicismos innecesarios. Frases cortas. Explica los términos en palabras simples. Reconoce el avance de la persona sin exagerar.`;
 
 /**
@@ -106,7 +111,7 @@ const TONE = `Tono: cálido, claro, sin tecnicismos innecesarios. Frases cortas.
 export function coachSystemPrompt(mode: ServiceMode = SERVICE_MODE, appLocale: Locale = "en", { diyOffered = false }: { diyOffered?: boolean } = {}): string {
   const role = mode === "full_service" ? FULL_SERVICE_ROLE : SELF_SERVE_ROLE;
   const options = mode === "diy" || diyOffered ? OPTIONS : COMPLETE_ONLY;
-  return [`${INTRO} ${role}`, LANGUAGE[appLocale], CLAIM_RULES, options, ...(mode === "full_service" ? [AFTERCARE] : []), IDENTITY, TONE].join("\n\n");
+  return [`${INTRO} ${role}`, LANGUAGE[appLocale], CLAIM_RULES, options, ...(mode === "full_service" ? [AFTERCARE] : []), IDENTITY, CASE_GUIDANCE, TONE].join("\n\n");
 }
 
 /** The assistant's instructions for a client with no recorded option (Credalti Complete; English as the fallback language; DIY not offered). */

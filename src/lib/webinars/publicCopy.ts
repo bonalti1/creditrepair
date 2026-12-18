@@ -68,10 +68,10 @@ export const WEBINAR_PUBLIC_COPY = {
     notFound: "We couldn't find this class.",
     startReview: "Want to start your review? It's a short chat with Alti.",
     startReviewCta: "Start my review",
-    // «Fix my credit» (docs/WEBINARS.md): live and under the replay. Credalti Complete only (owner, 2026-12).
+    // «Request my private report review» (docs/WEBINARS.md): live and under the replay. Credalti Complete only (owner, 2026-12).
     offerTitle: "Want help with your credit report?",
-    offerBody: "Share your report and a person on our team explains it to you in a short private video. Then you decide whether to start Credalti Complete, or not. Texas only.",
-    offerCta: "Fix my credit — see the next steps",
+    offerBody: "Upload your report through the private form. A team member explains it in a short video. You decide whether to start Credalti Complete. Texas only.",
+    offerCta: "Request my private report review",
     offerKnown: (name: string) => `${name}, we'll use what you gave when you registered.`,
     offerSample: "Sample: the button works, and nothing you do is sent.",
     problems: {
@@ -140,8 +140,8 @@ export const WEBINAR_PUBLIC_COPY = {
     startReview: "¿Quieres empezar tu revisión? Es un chat corto con Alti.",
     startReviewCta: "Empezar mi revisión",
     offerTitle: "¿Quieres ayuda con tu reporte de crédito?",
-    offerBody: "Comparte tu reporte y una persona del equipo te lo explica en un video privado corto. Luego tú decides si empiezas Credalti Complete, o no. Solo en Texas.",
-    offerCta: "Arreglar mi crédito — ver los siguientes pasos",
+    offerBody: "Sube tu reporte en el formulario privado. Una persona del equipo te lo explica en un video corto. Tú decides si empiezas Credalti Complete. Solo en Texas.",
+    offerCta: "Pedir mi revisión privada del reporte",
     offerKnown: (name: string) => `${name}, usamos lo que diste al registrarte.`,
     offerSample: "Muestra: el botón funciona y nada de lo que hagas se envía.",
     problems: {

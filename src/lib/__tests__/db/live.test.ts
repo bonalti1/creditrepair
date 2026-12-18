@@ -1,3 +1,4 @@
+import { runLeadAutopilot } from "../../leads/autopilotServer";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadLeads } from "../../leads/inboxServer";
@@ -58,11 +59,11 @@ const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) 
 });
 
 const APP_SECRET = "meta-app-secret";
-const waPayload = (from: string, text: string, id: string, timestamp = Math.floor(Date.now() / 1000)) =>
-  JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ id, from, timestamp: String(timestamp), type: "text", text: { body: text } }] } }] }] });
-const whatsapp = async (from: string, text: string, id: string, timestamp?: number) => {
+const waPayload = (from: string, text: string, id: string, timestamp = Math.floor(Date.now() / 1000), extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ id, from, timestamp: String(timestamp), type: "text", text: { body: text }, ...extra }] } }] }] });
+const whatsapp = async (from: string, text: string, id: string, timestamp?: number, extra: Record<string, unknown> = {}) => {
   const webhook = await import("@/app/api/webhooks/whatsapp/route");
-  const body = waPayload(from, text, id, timestamp);
+  const body = waPayload(from, text, id, timestamp, extra);
   return webhook.POST(new Request("https://app.test/api/webhooks/whatsapp", { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": signMetaPayload(body, APP_SECRET) }, body }));
 };
 const waSends = () => sent.filter((s) => s.url.includes("graph.facebook.com"));
@@ -284,6 +285,9 @@ describe("the review queue and the personal video", () => {
     const first = email.ok ? email.link : "";
     expect(first).toMatch(/^https:\/\/credalti\.test\/v\/[A-Za-z0-9_-]{20,64}$/);
     expect(email.ok && email.message).toMatch(/^Hola Rosa, soy Marta de Credalti/);
+    expect(email.ok && email.sent).toBe(false);
+    expect((await leadByPhone("+17135550321"))!.invited_at).toBeNull();
+    expect(await h.sql(`select sent_at from public.live_videos where id = $1`, [videoId])).toEqual([{ sent_at: null }]);
     // She writes on WhatsApp: the window opens and the text goes, with a new link; the old one stops working.
     await h.sql(`insert into public.chat_messages (phone_e164, channel, role, source, body) values ($1, 'whatsapp', 'user', 'journey', 'Gracias')`, ["+17135550321"]);
     const wa = await sendVideo(h.service, marta, { videoId, channel: "whatsapp", appUrl: "https://credalti.test", now: new Date(Date.now() + 1000) }, deps);
@@ -297,7 +301,7 @@ describe("the review queue and the personal video", () => {
     expect(page.state === "ok" && page.src).toMatch(/^https:\/\/storage\.test\/live-videos\//);
     expect(JSON.stringify(page)).not.toMatch(/overview|collections|"raw"/);
     expect((await leadByPhone("+17135550321"))!.invited_at).toBeTruthy();
-    expect(await h.sql(`select sent_via from public.live_videos where id = $1`, [videoId])).toEqual([{ sent_via: ["email", "whatsapp"] }]);
+    expect(await h.sql(`select sent_via from public.live_videos where id = $1`, [videoId])).toEqual([{ sent_via: ["whatsapp"] }]);
 
     const events = await import("@/app/api/live/v/route");
     for (const event of ["opened", "watched", "started"]) expect((await events.POST(post("/api/live/v", { token, event }))).status).toBe(200);
@@ -478,5 +482,71 @@ describe("SMS: off by default; when on, only the keyword reply to someone who te
   it("the record of SMS opt-outs cannot be rewritten, and client follow-ups still refuse SMS", async () => {
     await expect(h.sql(`delete from public.live_sms_opt_outs`)).rejects.toThrow(/append-only/);
     await expect(h.sql(`insert into public.message_opt_outs (phone_e164, kind, channel) values ('+17135550354', 'opt_out', 'sms')`)).rejects.toThrow();
+  });
+});
+
+describe("a WhatsApp ad through Credalti Control", () => {
+  it("uses the first ad, dedupes redelivery, never bypasses Control and answers once after the delay", async () => {
+    const phone = "17135550691";
+    const now = new Date();
+    const sentAt = Math.floor(now.getTime() / 1000) - 600;
+    const ad = { referral: { source_type: "ad", source_id: "120200000000000101", headline: "unsaved" } };
+    const question = "How do I sign up?";
+    sent.length = 0;
+    await h.service.from("lead_autopilot_settings").update({ enabled: true, enabled_at: new Date(now.getTime() - 3600000).toISOString(), quiet_start_hour: 0, quiet_end_hour: 0 }).eq("id", true);
+    vi.stubEnv("WHATSAPP_LEAD_REPLIES", "ai");
+    try {
+      expect(await json(await whatsapp(phone, question, "wamid.ctwa1", sentAt, ad))).toMatchObject({ status: 200, body: { handled: 0 } });
+      await whatsapp(phone, question, "wamid.ctwa1", sentAt, ad);
+      await whatsapp(phone, question, "wamid.ctwa2", sentAt + 1, { referral: { source_type: "ad", source_id: "987654321" } });
+      expect(waSends()).toHaveLength(0);
+      const lead = await leadByPhone("+" + phone);
+      expect(lead?.first_touch).toMatchObject({ ad: { adId: "120200000000000101", via: "ctwa" } });
+      expect(JSON.stringify(lead?.first_touch)).not.toContain("unsaved");
+      expect(await h.sql("select body from public.chat_messages where phone_e164 = $1", ["+" + phone])).toHaveLength(2);
+      const sends: string[] = [];
+      const deps = { sendText: async (to: string, body: string) => { if (to === phone) sends.push(body); return { sent: true }; }, sendTemplate: async () => ({ sent: true }) };
+      await runLeadAutopilot(h.service, now, { appUrl: "https://credalti.test", deps });
+      await runLeadAutopilot(h.service, now, { appUrl: "https://credalti.test", deps });
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toContain("🤖 Alti · AI assistant");
+      expect(sends[0]).toContain("https://credalti.test/registro");
+      const price = "How much does this cost?";
+      await whatsapp("17135550692", price, "wamid.billing", sentAt);
+      await whatsapp("17135550693", "Hello", "wamid.controlled", sentAt);
+      expect(waSends()).toHaveLength(0);
+      const run = await runLeadAutopilot(h.service, now, { appUrl: "https://credalti.test", deps });
+      expect(run.handedOff).toContainEqual({ leadId: (await leadByPhone("+17135550692"))?.id, reason: "billing" });
+    } finally {
+      vi.unstubAllEnvs();
+      await h.service.from("lead_autopilot_settings").update({ enabled: false }).eq("id", true);
+    }
+  });
+
+  it("persists neither private message bodies nor attachments, and an expired delivery cannot open a reply window", async () => {
+    sent.length = 0;
+    await whatsapp("17135550694", "My SSN is 123-45-6789", "wamid.private");
+    await whatsapp("17135550694", "", "wamid.image", undefined, { type: "image", image: { id: "not-downloaded" } });
+    expect(await h.sql("select body from public.chat_messages where phone_e164 = '+17135550694' order by body")).toEqual([{ body: "[attachment withheld]" }, { body: "[private information withheld]" }]);
+    const stale = Math.floor(Date.now() / 1000) - 86405;
+    await whatsapp("17135550695", "Hello", "wamid.delayed", stale);
+    expect(new Date(String((await leadByPhone("+17135550695"))?.last_inbound_at)).getTime()).toBe(stale * 1000);
+    expect(waSends()).toHaveLength(0);
+  });
+
+  it("never invents an outbound when disconnected, and a STOP applies to client replies too", async () => {
+    sent.length = 0;
+    vi.stubEnv("WHATSAPP_ACCESS_TOKEN", "");
+    try {
+      const result = await json(await whatsapp("17135550696", "Hello", "wamid.disconnected"));
+      expect(result).toMatchObject({ status: 200, body: { handled: 0 } });
+      expect(await h.sql("select role from public.chat_messages where phone_e164 = '+17135550696'")).toEqual([{ role: "user" }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await whatsapp("17135550314", "STOP", "wamid.client-stop");
+    await whatsapp("17135550314", "STOP", "wamid.client-stop");
+    await whatsapp("17135550314", "Hello", "wamid.client-after-stop");
+    expect(waSends()).toHaveLength(1);
   });
 });

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { isStateCode, stateStatus } from "@/lib/compliance/states";
 import { readJsonBody } from "@/lib/security/body";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { getAdminClient } from "@/lib/supabase/admin";
@@ -9,8 +10,8 @@ import { getAdminClient } from "@/lib/supabase/admin";
 // We capture demand instead of serving it.
 
 const bodySchema = z.object({
-  email: z.string().email(),
-  state: z.string().length(2),
+  email: z.string().trim().max(254).email(),
+  state: z.string().trim().toUpperCase().refine((s) => isStateCode(s) && stateStatus(s) === "waitlist"),
   locale: z.enum(["es", "en"]).default("en"),
 });
 
@@ -25,9 +26,9 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
 
   const db = getAdminClient();
-  if (!db) return NextResponse.json({ ok: false, stored: false });
+  if (!db) return NextResponse.json({ ok: false, stored: false }, { status: 503 });
 
   const { error } = await db.from("waitlist").insert(parsed.data);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ ok: false, stored: false }, { status: 500 });
   return NextResponse.json({ ok: true, stored: true });
 }

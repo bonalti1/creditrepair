@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { openSituations } from "../autopilot/followups";
+import { todayList } from "../control/today";
 import { ASSISTANT_NAME } from "../brand";
 import { checkClaimGuardrails } from "../compliance/guardrails";
 import { DEMO_RAW_REPORT } from "../demo";
@@ -155,6 +157,32 @@ const pastDue = (): Partial<StaffClient> => ({ rounds: [round(1, "mailed", 20)],
 
 const kinds = (c: StaffClient, now = NOW) => clientExceptions(c, now).map((e) => e.kind);
 
+describe("Control: routine fulfillment", () => {
+  const tasks = (c: StaffClient, canAssign = false) =>
+    todayList({ clients: [c], canAssign, locale: "en", leads: null, queue: [], now: NOW }).map((t) => t.key);
+  it("routes missing ownership and first report independently, only after the applicable gates", () => {
+    const first = client({ report: null, answers: {} });
+    expect(tasks(first, true)).toEqual(["fulfillment:t1:assign", "fulfillment:t1:first-report"]);
+    expect(tasks(first)).toEqual(["fulfillment:t1:first-report"]);
+    expect(tasks({ ...first, serviceOption: "diy" })).toEqual([]);
+    expect(tasks({ ...first, agreementSignedAt: ago(1) })).toEqual([]);
+    expect(tasks({ ...first, serviceEndRequestedAt: ago(1) }, true)).toEqual([]);
+  });
+  it("keeps review, pending mail and interrupted reconciliation visible with an empty exception list", () => {
+    const ready = client({ rounds: [round(1, "ready")] });
+    expect(tasks(ready)).toEqual(["fulfillment:t1:send:1"]);
+    expect(tasks({ ...ready, awaitingMailConfirmation: true, mailPendingRound: 1 })).toEqual(["fulfillment:t1:posting:1"]);
+    expect(tasks(client({ rounds: [round(1, "responded", 45)] }))).toEqual(["fulfillment:t1:results:1"]);
+    expect(tasks(client({ rounds: [round(1, "mailed", 45)] }))).toEqual(["fulfillment:t1:reconcile:1"]);
+    expect(tasks(client({ rounds: [round(1, "mailed", 39)] }))).toEqual([]);
+  });
+  it("a manual refresh is staff work and cannot imply a monitoring cancellation", () => {
+    const due = client({ report: report(44), rounds: [round(1, "mailed", 40)] });
+    expect(clientExceptions(due, NOW)).toMatchObject([{ kind: "response_overdue", action: "open_client" }]);
+    expect(openSituations(due, NOW).some((s) => s.kind === "monitoring_inactive")).toBe(false);
+  });
+});
+
 describe("staff: clientStage", () => {
   const cases: Array<[Stage, StaffClient]> = [
     ["lead", client({ signedUpAt: null, agreementSignedAt: null, documents: [], report: null, answers: {} })],
@@ -165,6 +193,7 @@ describe("staff: clientStage", () => {
     ["report_pending", client({ report: null, answers: {} })],
     ["client_review_pending", client({ answers: answers(report(2), 3) })],
     ["ready_to_send", client({ rounds: [round(1, "ready")] })],
+    ["mail_pending", client({ awaitingMailConfirmation: true })],
     ["waiting_on_bureaus", client({ rounds: [round(1, "mailed", 10)] })],
     ["results_in", client({ rounds: [round(1, "responded", 32)] })],
     ["next_round_ready", client({ rounds: [round(1, "responded", 41), round(2, "ready")] })],
@@ -336,15 +365,16 @@ describe("staff: clientExceptions", () => {
     expect(RESPONSE_WINDOW_DAYS).toBe(30);
     // No delivery scan: re-pulled 40 days after mailing (5 transit + 30 + 5, rounds/timing.ts). Until then, nothing is late.
     expect(kinds(waiting(31, 35))).toEqual([]);
-    expect(kinds(waiting(40, 44))).toEqual([]);
+    expect(kinds(waiting(40, 44))).toEqual(["response_overdue"]);
     expect(kinds(waiting(41, 45))).toEqual(["response_overdue"]);
-    // A report pulled after the window closed already shows the answers.
-    expect(kinds(waiting(41, 2))).toEqual([]);
+    // A report on or after the scheduled recheck satisfies the reminder.
+    expect(kinds(waiting(41, 1))).toEqual([]);
+    expect(kinds(waiting(41, 2))).toEqual(["response_overdue"]);
     // One pulled while the bureaus were still working does not.
     expect(kinds(waiting(41, 15))).toEqual(["response_overdue"]);
     // Very late: still one exception, not a second one for the old report.
     expect(kinds(waiting(60, 64))).toEqual(["response_overdue"]);
-    expect(clientExceptions(waiting(41, 45), NOW)[0]!.sentence).toMatch(/^La ronda 1 se envió hace 41 días y no ha llegado un reporte nuevo\./);
+    expect(clientExceptions(waiting(41, 45), NOW)[0]!.sentence).toMatch(/^La ronda 1 se envió hace 41 días y falta comparar el reporte nuevo\./);
   });
 
   it("lists the most serious first, and every exception carries a sentence, a severity and one action", () => {
@@ -410,23 +440,16 @@ describe("staff: nextAutomaticStep", () => {
       return client({ report: r, answers: answers(r), rounds: [{ ...round(1, "mailed"), mailedAt: ago(days, hours) }] });
     };
     expect(nextAutomaticStep(waiting(39, 23), NOW)!.text).toBe("Re-importar el reporte hoy");
-    expect(nextAutomaticStep(waiting(40), NOW)!.text).toBe("Re-importar el reporte hoy");
+    expect(nextAutomaticStep(waiting(40), NOW)).toBeNull();
     // Past the re-pull date with no new report: a person has to step in.
     expect(nextAutomaticStep(waiting(41), NOW)).toBeNull();
-    expect(nextStep(waiting(41), NOW).actor).toBe("client");
+    expect(nextStep(waiting(41), NOW).actor).toBe("staff");
   });
 
-  it(`prepares the next round on its next-round date: ${ESTIMATED_CYCLE_DAYS} days after mailing with no delivery scan`, () => {
-    expect(ESTIMATED_CYCLE_DAYS).toBe(40);
-    const answered = (mailedAt: string, extra: StaffRound[] = []) =>
-      client({ rounds: [{ ...round(1, "responded"), mailedAt }, ...extra] });
-    // Mailed 3 November: 40 days later is 13 December.
-    const step = nextAutomaticStep(answered("2026-11-03T18:00:00.000Z"), NOW)!;
-    expect(step.text).toBe("Preparar las cartas de la ronda 2 el 13 de diciembre");
-    expect(step.at).toBe("2026-12-13T18:00:00.000Z");
-    // Already past the 40 days: it happens today.
-    expect(nextAutomaticStep(answered(ago(45)), NOW)!.text).toBe("Preparar las cartas de la ronda 2 hoy");
-    expect(nextAutomaticStep(answered(ago(45), [round(2, "draft")]), NOW)!.text).toBe("Preparar las cartas de la ronda 2 hoy");
+  it("routes a new report to staff for review instead of automatically preparing more letters", () => {
+    const c = client({ rounds: [round(1, "responded", 45)] });
+    expect(nextAutomaticStep(c, NOW)).toBeNull();
+    expect(nextStep(c, NOW, "en")).toMatchObject({ actor: "staff", text: "Check the report and confirm any replies before sending another letter" });
   });
 
   it("prepares round 1 as soon as the review is finished", () => {
@@ -440,7 +463,7 @@ describe("staff: nextAutomaticStep", () => {
       [client({ signedUpAt: null, agreementSignedAt: null, documents: [], report: null, answers: {} }), "sales"],
       [client({ agreementSignedAt: null, documents: [], report: null, answers: {} }), "client"],
       [client({ documents: [], report: null, answers: {} }), "client"],
-      [client({ report: null, answers: {} }), "client"],
+      [client({ report: null, answers: {} }), "staff"],
       [client({ report: r, answers: answers(r, 2) }), "client"],
       [client({ rounds: [round(1, "ready")] }), "staff"],
       [client({ rounds: [round(1, "responded", 41), round(2, "ready")] }), "staff"],
@@ -477,7 +500,7 @@ describe("staff: sending", () => {
     expect(clientStage(stale, NOW)).toBe("ready_to_send");
     expect(sendableRound(stale, NOW)).toBeNull();
     expect(sendBlockReason(stale, NOW)).toMatch(/más de 45 días/);
-    expect(nextStep(stale, NOW)).toEqual({ actor: "client", text: "Actualizar su reporte antes de enviar", at: null });
+    expect(nextStep(stale, NOW)).toEqual({ actor: "staff", text: sendBlockReason(stale, NOW), at: null });
     const quiet = { ...stale, handled: { report_stale: ago(0, 1) } };
     expect(clientExceptions(quiet, NOW)).toEqual([]);
     expect(sendableRound(quiet, NOW)).toBeNull();
@@ -508,7 +531,8 @@ describe("staff: demo clients", () => {
   });
 
   it("cover every stage and every kind of exception", () => {
-    const stages = new Set(clients.map((c) => clientStage(c, later)));
+    const pending = { ...clients.find((c) => clientStage(c, later) === "ready_to_send")!, awaitingMailConfirmation: true };
+    const stages = new Set([...clients, pending].map((c) => clientStage(c, later)));
     expect([...stages].sort()).toEqual([...STAGE_ORDER].sort());
     // As the console shows them: with the demo's mail records and Rosario (mail/demo.ts), and the
     // furnisher address book, which is where a letter waits for a creditor's address.

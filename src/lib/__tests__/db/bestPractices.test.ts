@@ -1,3 +1,4 @@
+import { confirmQueued, submittedLetter } from "./mailFixture";
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -60,7 +61,7 @@ const deliver: Deliver = async (_client, message) => {
   delivered.push({ key: message.dedupeKey, body: message.body });
   return { ok: true, providerRef: `t-${delivered.length}` };
 };
-const deps: AutopilotDeps = { deliver, channels: { whatsapp: true, email: false, approvedTemplates: "all", simulated: false } };
+const deps: AutopilotDeps = { deliver, sendDeps: { mailLetter: submittedLetter }, channels: { whatsapp: true, email: false, approvedTemplates: "all", simulated: false } };
 
 function texasAt(hour: number, after: number): Date {
   let t = new Date(Math.ceil(after / HOUR) * HOUR);
@@ -191,7 +192,14 @@ describe("0028: when the next round is due", () => {
     const justBefore = await runAutopilot(h.service, new Date(firstDay.getTime() - HOUR), deps);
     expect(justBefore.roundsSent.find((r) => r.userId === id)).toBeUndefined();
     const onTheDay = await runAutopilot(h.service, new Date(firstDay.getTime() + 15 * 60 * 1000), deps);
-    expect(onTheDay.roundsSent.find((r) => r.userId === id)).toMatchObject({ roundNumber: 1 });
+    expect(onTheDay.roundsSubmitted.find((r) => r.userId === id)).toMatchObject({ roundNumber: 1 });
+    expect(await h.sql(`select status, mailed_at from public.attack_rounds where user_id = $1`, [id])).toEqual([{ status: "approved", mailed_at: null }]);
+    vi.setSystemTime(new Date(firstDay.getTime() + HOUR));
+    try {
+      await confirmQueued(h, id);
+    } finally {
+      vi.useRealTimers();
+    }
     const [round] = await h.sql<{ mailed_at: Date; next_round_due_at: Date }>(`select mailed_at, next_round_due_at from public.attack_rounds where user_id = $1`, [id]);
     expect(Math.round((round!.next_round_due_at.getTime() - round!.mailed_at.getTime()) / DAY)).toBe(40);
     await saveAutopilotSettings(h.service, { roundsEnabled: false }, { userId: admin.userId, handle: "carmen" });

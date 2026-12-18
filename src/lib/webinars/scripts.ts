@@ -18,7 +18,7 @@ export interface ScriptVars {
   signupLink: string;
   /** The webinar's own page (join links and the replay). */
   pageLink: string;
-  /** «Fix my credit»'s short link (offer.ts), for any stream chat. Without it, that message is left out. */
+  /** «Request my private report review»'s short link (offer.ts), for any stream chat. Without it, that message is left out. */
   startLink?: string;
   /** The team's WhatsApp number, as people should type it, or null. */
   whatsapp: string | null;
@@ -100,8 +100,8 @@ export function moderatorMessages(v: ScriptVars): ModeratorMessage[] {
             key: "fixMyCredit" as const,
             when: { en: "When the host shows the offer (turn on «Show the offer now»), and again at the close", es: "Cuando se presenta la oferta (enciende «Mostrar la oferta ahora»), y otra vez al cierre" },
             text: {
-              en: `Ready to work on your credit? Tap “Fix my credit” on the class page, or here: ${v.startLink}. You share your report, a person on our team explains it in a short private video, and you decide whether to start Credalti Complete (Texas only).`,
-              es: `¿Listo para trabajar en tu crédito? Toca «Arreglar mi crédito» en la página de la clase, o aquí: ${v.startLink}. Compartes tu reporte, una persona del equipo te lo explica en un video privado corto y tú decides si empiezas Credalti Complete (solo Texas).`,
+              en: `Ready to work on your credit? Tap “Request my private report review” on the class page, or here: ${v.startLink}. Upload your report using the private form. Our team explains it in a short private video. You decide whether to start Credalti Complete (Texas only).`,
+              es: `¿Listo para trabajar en tu crédito? Toca «Pedir mi revisión privada del reporte» en la página de la clase, o aquí: ${v.startLink}. Sube tu reporte a través del formulario privado. El equipo te lo explica en un video privado corto. Tú decides si empiezas Credalti Complete (solo Texas).`,
             },
           },
         ]

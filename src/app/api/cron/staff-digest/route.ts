@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   if (!db) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
   try {
     const result = await runStaffDigests(db, new Date(), { base: process.env.NEXT_PUBLIC_APP_URL });
-    await safeBeat(db, "staff-digest", new Date(), { ok: true });
+    await safeBeat(db, "staff-digest", new Date(), { ok: !result.failed && !result.noChannel, error: "Staff summary could not reach one or more members", detail: { ...result } });
     return NextResponse.json(result);
   } catch (error) {
     await reportError(error, { where: "api/cron/staff-digest" });

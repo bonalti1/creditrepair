@@ -97,10 +97,24 @@ const ensured = new Map<string, { url: string; exp: number }>();
 
 export function forgetRooms(): void {
   ensured.clear();
+  preparing.clear();
 }
 
-/** The class's room, created the first time anyone asks for it, and kept open past a moved start time. */
+type RoomResult = DailyResult<{ name: string; url: string }>;
+const preparing = new Map<string, Promise<RoomResult>>();
+
+/** All concurrent arrivals share the same provider room lookup and creation. Tokens stay per person. */
 export async function ensureRoom(webinar: Pick<Webinar, "id" | "startsAt" | "durationMinutes">, now = new Date(), env: DailyEnv = process.env as DailyEnv, fetcher: Fetch = fetch): Promise<DailyResult<{ name: string; url: string }>> {
+  if (!dailyConfigured(env)) return { ok: false, code: "not_configured" };
+  const key = roomNameFor(webinar.id) + ":" + endsAt(webinar);
+  const pending = preparing.get(key);
+  if (pending) return pending;
+  const task = prepareRoom(webinar, now, env, fetcher).finally(() => preparing.delete(key));
+  preparing.set(key, task);
+  return task;
+}
+
+async function prepareRoom(webinar: Pick<Webinar, "id" | "startsAt" | "durationMinutes">, now: Date, env: DailyEnv, fetcher: Fetch): Promise<RoomResult> {
   const name = roomNameFor(webinar.id);
   const properties = roomProperties(webinar, now);
   const known = ensured.get(name);
@@ -149,6 +163,7 @@ export async function joinPass(
   const properties = meetingTokenProperties({ ...person, roomName: room.value.name, classEndsAt: endsAt(webinar), now });
   const made = await call<{ token: string }>("/meeting-tokens", { method: "POST", body: { properties } }, env, fetcher);
   if (!made.ok) return made;
+  if (!made.value.token || !room.value.url) return { ok: false, code: "refused" };
   return { ok: true, value: { url: room.value.url, token: made.value.token, role: person.role, personId: person.personId } };
 }
 
@@ -210,8 +225,8 @@ export async function recordingLink(webinarId: string, recordingId: string, env:
 
 /** How many people are in the room now, and their pass ids (Daily's user_id: a room entry or a teammate's id). */
 export async function roomPresence(webinarId: string, env: DailyEnv = process.env as DailyEnv, fetcher: Fetch = fetch): Promise<DailyResult<{ count: number; ids: string[] }>> {
-  const res = await call<{ total_count?: number; data?: Array<{ userId?: string | null }> }>(`/rooms/${roomNameFor(webinarId)}/presence`, {}, env, fetcher);
+  const res = await call<{ total_count?: number; data?: Array<{ userId?: string | null; user_id?: string | null }> }>(`/rooms/${roomNameFor(webinarId)}/presence`, {}, env, fetcher);
   if (!res.ok) return res.code === "not_found" ? { ok: true, value: { count: 0, ids: [] } } : res;
   const data = res.value.data ?? [];
-  return { ok: true, value: { count: res.value.total_count ?? data.length, ids: data.map((p) => p.userId ?? "").filter(Boolean) } };
+  return { ok: true, value: { count: res.value.total_count ?? data.length, ids: data.map((p) => p.userId ?? p.user_id ?? "").filter(Boolean) } };
 }

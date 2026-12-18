@@ -6,6 +6,7 @@ import { agreementReadiness } from "@/lib/agreement/readiness";
 import { agreementFromRow } from "@/lib/agreement/record";
 import { AGREEMENT_TABLE, loadAgreementRow, loadGoverningAgreementRow, loadSigningState } from "@/lib/agreement/server";
 import { isFullName, signerNameMatches } from "@/lib/agreement/signature";
+import { makeSignedPacket } from "@/lib/agreement/packet";
 import { resolveTerms, withOption, withPlan } from "@/lib/agreement/terms";
 import { optionOfTerms } from "@/lib/service/options";
 import { offerableOption } from "@/lib/service/diyLaunch";
@@ -141,7 +142,7 @@ export async function POST(req: Request) {
         document_hash: expectedHash,
         signer_ip: clientIp(req).slice(0, 80),
         signer_user_agent: (req.headers.get("user-agent") ?? "").slice(0, 400),
-        terms,
+        terms: { ...terms, signedPacket: makeSignedPacket(terms, locale, acknowledgedLocale, deadline) },
         cancellation_deadline: deadline.toISOString(),
       })
       .eq("id", current.id as string)

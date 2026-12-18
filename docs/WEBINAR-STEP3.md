@@ -1,5 +1,8 @@
 # Credalti Live Classes: step F report, the real video (Level A)
 
+> Historical implementation notes. See [the current class runbook](WEBINARS.md)
+> for video startup, attendance, capacity and follow-up procedures.
+
 Date: 2026-12-07. Plan: `docs/WEBINAR-PLAN.md` (D-2 decided). Builds on `docs/WEBINAR-STEP2.md`.
 
 **Level A only: local, made-up people, demo mode, no Daily account used, nothing deployed, no cost.** Daily's

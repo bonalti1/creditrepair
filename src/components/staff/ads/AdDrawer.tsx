@@ -193,6 +193,9 @@ export default function AdDrawer({
               <Stat label={t("Prospectos", "Leads")} value={num(m.leads)} />
               <Stat label={t("Costo por prospecto", "Cost per lead")} value={money(m.costPerLeadCents)} />
               <Stat label={t("Clientes firmados", "Signed clients")} value={num(m.signed)} />
+              <Stat label={t("Pagos verificados (clientes)", "Verified payers")} value={num(m.payers)} />
+              <Stat label={t("Costo por cliente que paga", "Cost per payer")} value={money(m.costPerPayerCents)} />
+              <Stat label={t("Cobros netos del grupo", "Cohort net collections")} value={money(row.netCents)} />
               <Stat label={t("Costo por firmado", "Cost per signed")} value={money(m.costPerSignedCents)} />
               <Stat label={t("Días con gasto", "Days with spend")} value={num(m.daysWithSpend)} />
               <Stat label={t("Último gasto", "Last spent")} value={row.lastSpendDay ? shortDay(`${row.lastSpendDay}T12:00:00Z`, locale) : "—"} />

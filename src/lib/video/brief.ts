@@ -1,9 +1,12 @@
+import { adContentCaption } from "../ads/copy";
+import { ADS_TEXT } from "../ads/text";
+import type { AdBrief } from "../ads/types";
 import { cleanBrief } from "./rules";
 import { VIDEO_FORMATS, type VideoBrief, type VideoFormat } from "./types";
 
 // A brief sent from another screen (the Ads Manager's «Send to Video
 // Studio»): a link to /equipo/video?brief=<brief>, where <brief> is the
-// brief record as JSON, base64url-encoded (or plain URL-encoded JSON):
+// ID of a saved record (loaded as the viewer), or legacy inline JSON:
 //
 //   { "title": "…", "goal": "…", "hook": "…", "script": "…",
 //     "format": "reel" | "tiktok" | "short" | "feed_square" | "feed_portrait" | "landscape" | "9:16" | "1:1" | "4:5" | "16:9",
@@ -15,6 +18,7 @@ import { VIDEO_FORMATS, type VideoBrief, type VideoFormat } from "./types";
 export interface IncomingBrief {
   brief: VideoBrief;
   language: "en" | "es";
+  plan?: { postCaption: string; cta: string; aiDraft: boolean };
 }
 
 const FORMAT_ALIASES: Record<string, VideoFormat> = {
@@ -39,6 +43,21 @@ export function formatFrom(value: unknown): VideoFormat {
   const v = String(value ?? "").trim().toLowerCase();
   if ((VIDEO_FORMATS as readonly string[]).includes(v)) return v as VideoFormat;
   return FORMAT_ALIASES[v] ?? "reel";
+}
+
+/** Use only the copy visible to the staff member, never put ad copy in the URL. */
+export function fromAdBrief(ad: AdBrief, preferred: "en" | "es"): IncomingBrief {
+  const language = ad.language === "es" || ad.language === "en" ? ad.language : preferred;
+  const copy = ad.copy;
+  return {
+    language,
+    plan: copy ? { postCaption: adContentCaption(copy)[language], cta: ADS_TEXT[language].cta[copy.cta], aiDraft: ad.aiDraft === true } : undefined,
+    brief: cleanBrief({
+      title: ad.title, goal: ad.goal, format: formatFrom(ad.format), source: "ads", ref: ad.id,
+      hook: copy?.hooks[0]?.[language] || copy?.headline[language] || "",
+      script: copy?.script[language] || copy?.primaryText[language] || "",
+    }),
+  };
 }
 
 function base64UrlDecode(text: string): string | null {

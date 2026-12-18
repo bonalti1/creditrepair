@@ -1,7 +1,8 @@
+import { todayList, todayMinutes } from "../control/today";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { DEMO_CHANNELS, DEMO_SETTINGS } from "../autopilot/demo";
-import { workQueue, workSummary } from "../autopilot/queue";
+import { workQueue } from "../autopilot/queue";
 import { DEFAULT_AUTOPILOT, type AutopilotEnv } from "../autopilot/types";
 import { checkClaimGuardrails } from "../compliance/guardrails";
 import { seededBook } from "../mail/data";
@@ -410,15 +411,16 @@ const ENV: AutopilotEnv = { settings: DEMO_SETTINGS, channels: DEMO_CHANNELS };
 describe("morning summary", () => {
   const context = { furnishers: seededBook(), autopilot: ENV };
 
-  it("counts the member's own queue, names the first three, and links to «Siguiente»", () => {
+  it("counts the member's own queue, names the first three, and links to Control Today", () => {
     const clients = demoClients();
     const summary = morningSummary(ADMIN, clients, NOW, context, "https://app.test");
     const queue = workQueue(clients, NOW, context, "admin");
-    expect(summary.count).toBe(workSummary(queue).count);
-    expect(summary.minutes).toBe(workSummary(queue).minutes);
-    expect(summary.top).toHaveLength(Math.min(3, queue.length));
+    const items = todayList({queue, clients, canAssign: true, leads: null, now: NOW, locale: "es"});
+    expect(summary.count).toBe(items.length);
+    expect(summary.minutes).toBe(todayMinutes(items));
+    expect(summary.top).toHaveLength(Math.min(3, items.length));
     expect(summary.text).toMatch(new RegExp(`^Buenos días, Carmen\\. Hoy: ${summary.count} cosas · ~${summary.minutes} minutos\\.`));
-    expect(summary.text).toContain("https://app.test/equipo?siguiente=1");
+    expect(summary.text).toContain("https://app.test/equipo/control?vista=hoy");
     expect(summary.text).toMatch(/En las últimas 24 horas el sistema/);
     expect(checkClaimGuardrails(summary.text)).toEqual([]);
     // Clients by first name and initial only.
@@ -429,7 +431,7 @@ describe("morning summary", () => {
     const clients = demoClients();
     const marta = morningSummary(MARTA, clients, NOW, context);
     const mine = clients.filter((c) => c.assignedTo === "marta");
-    expect(marta.count).toBe(workQueue(mine, NOW, context, "specialist").length);
+    expect(marta.count).toBe(todayList({clients: mine, queue: workQueue(mine, NOW, context, "specialist"), now: NOW, leads: null, locale: "es"}).length);
     const ana = morningSummary(ANA, clients, NOW, context);
     expect(ana.count).toBe(workQueue(clients.filter((c) => c.salesperson === "ana"), NOW, context, "sales").length);
   });

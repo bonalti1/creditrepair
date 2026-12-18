@@ -1,18 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
-  householdInviteMessage,
-  householdInvitePath,
   RELATIONSHIPS,
   RELATIONSHIP_LABEL,
   type HouseholdField,
   type HouseholdMember,
   type Relationship,
 } from "@/lib/household/household";
-import { GOALS, type GoalKey } from "@/lib/sales/invite";
-import { whatsappHref } from "@/lib/staff/messages";
 import type { Viewer } from "@/lib/staff/permissions";
 import type { TeamMember } from "@/lib/staff/team";
 import type { TeamData } from "@/lib/staff/teamData";
@@ -37,7 +33,6 @@ export default function HouseholdMemberCard({
   primary,
   viewer,
   team,
-  members,
   initiallyOpen = false,
   onAdded,
 }: {
@@ -61,10 +56,6 @@ export default function HouseholdMemberCard({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<{ id: string; member: HouseholdMember } | null>(null);
-  const [origin, setOrigin] = useState("");
-  const [copied, setCopied] = useState(false);
-  useEffect(() => setOrigin(window.location.origin), []);
-
   if (primary.household && !added) {
     return (
       <section className="card px-5 py-4" data-testid="household-existing">
@@ -83,10 +74,6 @@ export default function HouseholdMemberCard({
   }
 
   if (added) {
-    const credited = members.find((m) => m.handle === primary.salesperson);
-    const goal = GOALS.some((g) => g.key === primary.goal) ? (primary.goal as GoalKey) : null;
-    const url = origin + householdInvitePath(added.member, { state: primary.state, goal, ref: primary.salesperson || null, refName: credited?.name.split(" ")[0] ?? null });
-    const message = householdInviteMessage(added.member.firstName, primary.firstName, url, added.member.locale);
     return (
       <section className="card p-5" data-testid="household-done" aria-live="polite">
         <p className="flex items-center gap-2 text-[16px] font-semibold text-green-700">
@@ -102,31 +89,11 @@ export default function HouseholdMemberCard({
             "They get their own invite, login, agreement and disputes. The plan's household discount applies to both when they sign.",
           )}
         </p>
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3">
-          <p className={labelClass}>{t("Su invitación, lista para enviar", "Their invite, ready to send")}</p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           <ClientLanguageTag client={{ locale: added.member.locale }} />
-        </div>
-        <p className="whitespace-pre-line break-words rounded-2xl bg-slate-50 p-4 text-[15px] leading-relaxed text-slate-900">
-          {message.split(url).flatMap((part, i) => (i === 0 ? [part] : [<span key={i} className="break-all">{url}</span>, part]))}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <a href={whatsappHref(added.member.phone, message)} target="_blank" rel="noopener noreferrer" className={PRIMARY_BUTTON}>
-            {t("Enviar por WhatsApp", "Send on WhatsApp")}
-          </a>
-          <button
-            type="button"
-            className={SECONDARY_BUTTON}
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(message);
-                setCopied(true);
-              } catch {
-                // Clipboard blocked: the text is on screen to select by hand.
-              }
-            }}
-          >
-            {copied ? t("Mensaje copiado", "Message copied") : t("Copiar mensaje", "Copy message")}
-          </button>
+          <Link href={`/equipo/invitar?cliente=${added.id}&lang=${added.member.locale}&familiar=1`} className={PRIMARY_BUTTON}>
+            {t("Preparar su invitación", "Prepare their invite")}
+          </Link>
           <Link href={`/equipo/clientes/${added.id}`} className={SECONDARY_BUTTON}>
             {t("Ver su ficha", "See their record")}
           </Link>

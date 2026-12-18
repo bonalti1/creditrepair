@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CharacterAvatar } from "@/components/Character";
 import { aiByline, teamByline } from "@/lib/brand";
 import { altiPaused, hadNumberRemoved, LIVE_CHAT_COPY, POLL_MS, systemLine, type LiveChatThread } from "@/lib/signup/liveChat";
-import { demoAutoJoin, demoPersonSend, demoRequest, demoThread, DEMO_CHATS_EVENT } from "@/lib/signup/liveChatDemo";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { PersonIcon } from "./TalkToPerson";
 
 // A person joins the signup chat (docs/SIGNUP-CHAT.md, «A person joins the
@@ -14,7 +12,7 @@ import { PersonIcon } from "./TalkToPerson";
 // and the teammate's (labelled "Rolando · Credalti team", a person icon,
 // never a character). While a teammate is in the chat, Alti is paused. The
 // signup itself carries on above. Polls every few seconds (no realtime in
-// the app); in the demo the thread lives in this browser.
+// the app). Only an acknowledged live request opens this thread.
 
 export const LIVE_PERSON_KEY = "bonalti.signupChat.person.v1";
 
@@ -38,7 +36,8 @@ async function call(body: Record<string, unknown>): Promise<{ thread: LiveChatTh
   try {
     const res = await fetch("/api/signup/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     if (!res.ok) return null;
-    return (await res.json()) as { thread: LiveChatThread | null; removed?: boolean };
+    const result = await res.json() as { ok?: boolean; live?: boolean; thread: LiveChatThread | null; removed?: boolean };
+    return result?.ok && result.live && result.thread?.caseRef === body.caseRef ? result : null;
   } catch {
     return null;
   }
@@ -48,68 +47,62 @@ export default function LivePerson({
   caseRef,
   token,
   locale,
-  step,
-  state,
   requested,
   onStatus,
 }: {
   caseRef: string;
   token: string | null;
   locale: "en" | "es";
-  step: string;
-  state: string | null;
   requested: boolean;
   /** Told the thread's status, so the signup pauses Alti's own answers while a teammate is in. */
   onStatus?: (status: LiveChatThread["status"] | null) => void;
 }) {
   const c = LIVE_CHAT_COPY[locale];
-  const live = isSupabaseConfigured();
   const [thread, setThread] = useState<LiveChatThread | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const [removed, setRemoved] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const started = useRef(false);
 
-  const refresh = useCallback(async () => {
-    if (document.hidden) return;
-    if (!live) {
-      setThread(demoAutoJoin(caseRef) ?? demoThread(caseRef));
+  const connect = useCallback(async (action: "request" | "read") => {
+    setConnecting(true);
+    setUnavailable(false);
+    const result = await call({ action, caseRef, token, locale });
+    setConnecting(false);
+    if (!result?.thread) {
+      setUnavailable(true);
       return;
     }
-    const out = await call({ action: "read", caseRef, token });
-    if (out) setThread(out.thread);
-  }, [live, caseRef, token]);
+    rememberLivePerson(caseRef);
+    setThread(result.thread);
+  }, [caseRef, token, locale]);
 
-  // Ask for a person once, when the panel opens from the button; a reopened page only reads.
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    if (!requested) {
-      void refresh();
-      return;
-    }
-    if (!live) {
-      setThread(demoRequest({ caseRef, locale, step, state }));
-      return;
-    }
-    void call({ action: "request", caseRef, token, locale }).then((out) => {
-      if (out) setThread(out.thread);
-      else setError(true);
-    });
-  }, [requested, live, caseRef, token, locale, step, state, refresh]);
+    void connect(requested ? "request" : "read");
+  }, [requested, connect]);
 
+  const connected = Boolean(thread);
   useEffect(() => {
-    const timer = window.setInterval(() => void refresh(), POLL_MS.person);
-    const again = () => void refresh();
-    window.addEventListener("storage", again);
-    window.addEventListener(DEMO_CHATS_EVENT, again);
+    if (!connected) return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      if (document.hidden || sending || connecting) return;
+      const out = await call({ action: "read", caseRef, token });
+      if (cancelled) return;
+      setUnavailable(!out?.thread);
+      if (out?.thread) setThread(out.thread);
+    }, POLL_MS.person);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
-      window.removeEventListener("storage", again);
-      window.removeEventListener(DEMO_CHATS_EVENT, again);
     };
-  }, [refresh]);
+  }, [connected, caseRef, token, sending, connecting]);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
@@ -123,16 +116,13 @@ export default function LivePerson({
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = text.trim();
-    if (!value) return;
+    if (!value || !thread || sending) return;
     setError(false);
     setRemoved(hadNumberRemoved(value));
-    if (!live) {
-      setThread(demoPersonSend(caseRef, value, locale));
-      setText("");
-      return;
-    }
+    setSending(true);
     const out = await call({ action: "send", caseRef, token, locale, text: value });
-    if (!out) {
+    setSending(false);
+    if (!out?.thread) {
       setError(true);
       return;
     }
@@ -183,16 +173,26 @@ export default function LivePerson({
         )}
         <div ref={end} />
       </div>
+      {connecting && <p role="status" className="mt-2 text-sm text-slate-600">{locale === "es" ? "Conectando…" : "Connecting…"}</p>}
+      {unavailable && (
+        <div role="alert" className="mt-2 text-sm text-red-700">
+          {locale === "es" ? "No pudimos confirmar la conexión con el equipo." : "We couldn’t confirm the connection to the team."}
+          <button type="button" disabled={connecting} onClick={() => void connect(connected ? "read" : "request")} className="ml-2 min-h-11 underline">
+            {locale === "es" ? "Reintentar" : "Retry"}
+          </button>
+        </div>
+      )}
       {removed && <p className="mt-2 text-[13px] text-slate-600">{c.numberRemoved}</p>}
       {error && (
         <p className="mt-2 text-[14px] text-red-700" role="alert">
           {c.error}
         </p>
       )}
-      <form onSubmit={send} className="mt-3 flex gap-2">
+      {connected && <form onSubmit={send} className="mt-3 flex gap-2">
         <label className="min-w-0 flex-1">
           <span className="sr-only">{c.placeholder}</span>
           <input
+            disabled={sending}
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={1000}
@@ -201,10 +201,10 @@ export default function LivePerson({
             data-testid="live-person-input"
           />
         </label>
-        <button type="submit" disabled={!text.trim()} className="pressable h-12 shrink-0 rounded-full bg-amber-400 px-5 text-[16px] font-semibold text-blue-900 hover:bg-amber-500 disabled:bg-slate-200 disabled:text-slate-500" data-testid="live-person-send">
+        <button type="submit" disabled={sending || !text.trim()} className="pressable h-12 shrink-0 rounded-full bg-amber-400 px-5 text-[16px] font-semibold text-blue-900 hover:bg-amber-500 disabled:bg-slate-200 disabled:text-slate-500" data-testid="live-person-send">
           {c.send}
         </button>
-      </form>
+      </form>}
     </section>
   );
 }

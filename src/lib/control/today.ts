@@ -1,10 +1,11 @@
+import { followUp, FOLLOW_UP_LABELS } from "../leads/followUp";
 import type { QueueItem } from "../autopilot/queue";
-import { firstTouchLine, HANDOFF_LABELS, leadName, waitingMinutes } from "../leads/inbox";
+import { effectiveStage, isClosed, firstTouchLine, HANDOFF_LABELS, leadName, waitingMinutes } from "../leads/inbox";
 import type { HandoffReason, Lead } from "../leads/types";
 import { playbookFor } from "../staff/playbook";
-import { EXCEPTION_LABELS } from "../staff/stage";
+import { clientStage, EXCEPTION_LABELS, isDiy, latestRound, roundRepullAt, sendBlockReason } from "../staff/stage";
 import type { StaffLocale } from "../staff/i18n/locale";
-import { fullName } from "../staff/types";
+import { fullName, type StaffClient } from "../staff/types";
 import { formatCents } from "../accounting/money";
 import { monthLabel } from "../accounting/periods";
 import type { BooksDue } from "./books";
@@ -27,11 +28,13 @@ import { videoNeedsOf, type VideoSummary } from "./marketing";
 // Nothing is sent from here.
 
 export type TodayKind =
+  | "webinar"
   | "lead_handoff"
   | "lead_waiting"
   | "signup_person"
   | "lead_new"
   | "queue"
+  | "fulfillment"
   | "partner_note"
   | "escalation"
   | "content_review"
@@ -333,8 +336,90 @@ const WORDS = {
   },
 };
 
-export interface TodayInput {
+export interface FulfillmentInput {
+  /** Only clients visible to a member with case.view. */
+  clients?: readonly StaffClient[];
+  canAssign?: boolean;
   queue: readonly QueueItem[];
+  now: Date;
+  locale: StaffLocale;
+}
+
+/** Routine casework has no exception until something goes wrong. Derive the
+ * work from each current stage so it leaves Today as soon as the case moves.
+ * Always respect the server's scoped client list and the cooling-off period. */
+export function fulfillmentTasks({ clients = [], canAssign, queue, now, locale }: FulfillmentInput): TodayItem[] {
+  const items: TodayItem[] = [];
+  const en = locale === "en";
+  const text = (english: string, spanish: string) => en ? english : spanish;
+  const day = 24 * 60 * MIN;
+  const covered = new Set(queue.map((item) => `${item.client.id}:${item.exception.kind}`));
+  for (const c of clients) {
+    if (!c.signedUpAt || !c.agreementSignedAt || c.agreementCancelledAt || c.serviceEndRequestedAt || c.graduation) continue;
+    const stage = clientStage(c, now);
+    const round = latestRound(c);
+    const owner = c.assignedTo || text("Unassigned", "Sin asignar");
+    const add = (key: string, title: string, since: string, anchor: string, steps: string[], doneWhen: string, priority = 59) => {
+      const overdue = now.getTime() - Date.parse(since) >= day;
+      items.push({
+        key: `fulfillment:${c.id}:${key}`, kind: "fulfillment", priority: overdue ? Math.max(85, priority) : priority,
+        title: `${title} · ${fullName(c)}`, detail: owner, since, href: `/equipo/clientes/${c.id}${anchor}`,
+        steps, doneWhen, overdue, minutes: 8,
+      });
+    };
+    if (!c.assignedTo && canAssign) {
+      add("assign", text("Assign a specialist", "Asignar especialista"), c.agreementSignedAt, "#asignado", [
+        text("Check who owns the case and assign an available specialist.", "Verifica quién lleva el caso y asigna a un especialista disponible."),
+        text("Confirm the assignment. Wait until the cancellation period ends to begin work.", "Confirma la asignación. Espera hasta el fin del periodo de cancelación para comenzar el trabajo."),
+      ], text("The case has an owner.", "El caso tiene responsable."), 78);
+    }
+    if (stage === "mail_pending") {
+      const since = c.mailPendingSince ?? c.agreementSignedAt;
+      add(`posting:${c.mailPendingRound ?? 0}`, text("Verify postal submission", "Verificar envío postal"), since, "#cartas", [
+        text("Compare every letter with the provider’s posting records. Check for partial submissions and failures.", "Compara cada carta con el registro postal del proveedor. Revisa envíos parciales y fallos."),
+        text("Do not resend or charge while posting is unconfirmed. Escalate missing confirmations after one day.", "No reenvíes ni cobres mientras falte confirmación. Escala si pasa un día sin respuesta."),
+      ], text("Each original has proof of posting, or the batch has been reconciled.", "Cada carta tiene constancia de envío o se ha conciliado la ronda."), 45);
+      continue;
+    }
+    if (isDiy(c) || stage === "cancellation_window" || stage === "paused" || stage === "documents_pending") continue;
+    if (stage === "report_pending") {
+      add("first-report", text("Import the first report", "Importar el primer reporte"), c.cancellationDeadline ?? c.agreementSignedAt, "?importar=1#reporte", [
+        text("Check the source and the latest monitoring verification. Contact the client only for an issue they can resolve.", "Revisa la fuente y el último control de monitoreo. Contacta al cliente solo si puede resolver el problema."),
+        text("Preview the complete report, check all three bureaus and import it.", "Revisa el reporte completo de los tres burós en la vista previa e impórtalo."),
+      ], text("The report is available for client review.", "El cliente ya puede revisar el reporte."));
+      continue;
+    }
+    if (stage === "waiting_on_bureaus" && round && c.report) {
+      const due = roundRepullAt(round);
+      // The queue already covers a missing refresh. A saved report with an
+      // open round means that import or reconciliation stopped halfway.
+      if (due && due <= now && Date.parse(c.report.pulledAt) >= due.getTime()) {
+        add(`reconcile:${round.number}`, text("Reconcile the open round", "Conciliar la ronda abierta"), due.toISOString(), "#reporte", [
+          text("Check the saved report date and results against the mailing record.", "Compara la fecha y los resultados del reporte guardado con el registro de envío."),
+          text("Escalate the incomplete import. Do not import the same file twice or send more letters.", "Escala la importación incompleta. No dupliques el archivo ni envíes más cartas."),
+        ], text("The saved report and the round results agree.", "El reporte y los resultados de la ronda coinciden."), 82);
+      }
+      continue;
+    }
+    if (covered.has(`${c.id}:report_stale`)) continue;
+    if (stage === "ready_to_send" || stage === "next_round_ready") {
+      const block = sendBlockReason(c, now, { locale });
+      add(`send:${round?.number ?? 0}`, text("Review the mailing", "Revisar el envío"), round?.readyAt ?? c.report?.pulledAt ?? c.agreementSignedAt, "#cartas", [
+        block ?? text("Verify the client’s answers, documents, addresses and approved letter text.", "Verifica las respuestas del cliente, documentos, direcciones y textos aprobados."),
+        text("Respect holds and automatic scheduling. Send manually only if cleared and no submission is pending.", "Respeta las pausas y la programación automática. Envía a mano solo si está autorizado y no hay un envío pendiente."),
+      ], text("The round advances to postal confirmation or confirmed posting.", "La ronda pasa a confirmación postal o envío confirmado."));
+    } else if (stage === "results_in" && round) {
+      add(`results:${round.number}`, text("Review round results", "Revisar resultados de la ronda"), round.respondedAt ?? c.report?.pulledAt ?? c.agreementSignedAt, "#cartas", [
+        text("Compare the reports. Match each uploaded reply to its bureau, letter and item.", "Compara los reportes. Identifica el buró, la carta y el punto de cada respuesta."),
+        text("Confirm the evidence before any follow-up. If no further action is justified, discuss finishing with the client.", "Confirma la evidencia antes de continuar. Si no hay motivos para otra acción, habla con el cliente sobre terminar."),
+      ], text("A supported next round is ready or the client has finished.", "La siguiente ronda está respaldada o el cliente terminó."));
+    }
+  }
+  return items;
+}
+
+export interface TodayInput extends FulfillmentInput {
+  webinars?: import("./operations").EventWork | null;
   /** Null when the member does not work leads. */
   leads: readonly Lead[] | null;
   partnerNotes?: ReadonlyArray<{ id: string; clientId: string; clientName: string; partnerFirstName: string; at: string }>;
@@ -346,8 +431,6 @@ export interface TodayInput {
   video?: { summary: VideoSummary; viewer: ContentViewer } | null;
   /** What the books ask of the owner (control/books.ts); omit for a member without `accounting`. */
   books?: BooksDue | null;
-  now: Date;
-  locale: StaffLocale;
 }
 
 const MONEY_REASONS: readonly HandoffReason[] = ["billing", "legal"];
@@ -358,11 +441,29 @@ export function todayList(input: TodayInput): TodayItem[] {
   const steps = LEAD_STEPS[locale];
   const items: TodayItem[] = [];
 
+  items.push(...fulfillmentTasks(input));
+
+  const event = input.webinars;
+  if (event && (event.open || event.failedJoins || event.roomsAtRisk)) {
+    const en = locale === "en";
+    const issue = event.failedJoins || event.roomsAtRisk;
+    items.push({
+      key: "event-work", kind: "webinar", priority: issue ? 96 : 75, since: now.toISOString(), minutes: event.open * 3 + (issue ? 5 : 0),
+      title: en ? "Check the webinar desk" : "Revisar la mesa de webinars",
+      detail: en ? `${event.open} follow-ups · ${event.failedJoins} failed joins · ${event.roomsAtRisk} rooms to check` :
+        `${event.open} seguimientos · ${event.failedJoins} accesos fallidos · ${event.roomsAtRisk} salas por revisar`,
+      href: "/equipo/webinars?vista=seguimiento", overdue: false,
+      steps: en ? ["Check room access with the host.", "Claim requested follow-ups. Use only the permission given for this class."] :
+        ["Revisa el acceso con el anfitrión.", "Toma los seguimientos pendientes. Usa solo el permiso que dieron para esta clase."],
+      doneWhen: en ? "Room issues reviewed and requests handled." : "Se revisó la sala y se atendieron las solicitudes.",
+    });
+  }
   for (const esc of input.escalations ?? []) {
     items.push({ key: `escalation:${esc.id}`, kind: "escalation", priority: 110, title: esc.title, detail: `${w.escalation(esc.by)}${esc.note ? ` — ${esc.note}` : ""}`, since: esc.at, href: "/equipo/control?vista=hoy", ...steps.escalation, overdue: false, minutes: null });
   }
 
   for (const lead of input.leads ?? []) {
+    if (lead.optedOutAt || isClosed(effectiveStage(lead))) continue;
     const name = leadName(lead);
     const href = `/equipo/leads?lead=${lead.id}`;
     const waited = waitingMinutes(lead, now);
@@ -376,12 +477,17 @@ export function todayList(input: TodayInput): TodayItem[] {
       items.push({ key: `signup-person:${lead.id}`, kind: "signup_person", priority: 86, title: w.signup(name, lead.signup.caseRef), detail: firstTouchLine(lead, locale), since: lead.lastInboundAt ?? lead.createdAt, href, ...steps.signup, overdue: false, minutes: 5, leadId: lead.id });
       continue;
     }
+    const next = followUp(lead, now);
+    if (next?.action === "returned") {
+      items.push({ key: "returned:" + lead.id + ":" + next.since, kind: "lead_new", priority: 81, title: FOLLOW_UP_LABELS[locale].returned + " · " + name, detail: firstTouchLine(lead, locale), since: next.since, href, ...steps.new, overdue: now.getTime() - Date.parse(next.since) >= 60 * MIN, minutes: 4, leadId: lead.id });
+      continue;
+    }
     if (waited !== null) {
       items.push({ key: `lead-waiting:${lead.id}:${lead.lastInboundAt}`, kind: "lead_waiting", priority: waited >= 60 ? 88 : 80, title: w.waiting(name, waited), detail: firstTouchLine(lead, locale), since: lead.lastInboundAt!, href, ...steps.waiting, overdue: waited >= 60, minutes: 4, leadId: lead.id });
       continue;
     }
     // Arrived (a form, a partner) and nobody has written: the first message is a person's.
-    if (!lead.lastMessage && !lead.signedAt && lead.stage === "new" && !lead.invitedAt && now.getTime() - Date.parse(lead.createdAt) <= 7 * 24 * 60 * MIN) {
+    if (!lead.lastMessage && !lead.signedAt && lead.stage === "new" && !lead.invitedAt && !lead.lastHumanAt) {
       items.push({ key: `lead-new:${lead.id}`, kind: "lead_new", priority: 60, title: w.fresh(name), detail: firstTouchLine(lead, locale), since: lead.createdAt, href, ...steps.new, overdue: now.getTime() - Date.parse(lead.createdAt) >= 24 * 60 * MIN, minutes: 4, leadId: lead.id });
     }
   }

@@ -205,12 +205,17 @@ describe("the routes", () => {
     const bad = await post({ action: "brief", title: "Free help", format: "video", goal: "whatsapp", language: "en", copy: { ...copy, primaryText: { en: "Free credit repair for moms. We remove bad items.", es: "" } } });
     expect(bad.status).toBe(422);
     expect(bad.body.issues).toEqual(expect.arrayContaining(["no-free", "ad-targeting", "diy-positioning"]));
+    const brief = { action: "brief", title: "Complete", format: "video", goal: "whatsapp", language: "both", copy };
+    expect((await post({ ...brief, title: "Credalti DIY" })).status).toBe(422);
+    expect((await post({ ...brief, format: "image" })).status).toBe(400);
+    expect((await post({ ...brief, copy: { ...copy, cta: "SIGN_UP" } })).status).toBe(422);
+    expect((await post({ ...brief, copy: { ...copy, script: { en: "Read this", es: "" } } })).status).toBe(422);
     expect(await count(h.as(marta.userId), "ads_briefs")).toBe(1);
     expect(await count(h.as(admin.userId), "ads_briefs")).toBe(1);
     expect(await count(h.as(ana.userId), "ads_briefs")).toBe(0);
     expect(await count(h.as(client), "ads_briefs")).toBe(0);
     const briefs = await get("/api/staff/ads?briefs=1");
-    expect((briefs.body.briefs as Array<{ by: string; sourceAdId: string }>)[0]).toMatchObject({ by: "marta", sourceAdId: "120200000000000101" });
+    expect((briefs.body.briefs as Array<{ by: string; sourceAdId: string }>)[0]).toMatchObject({ by: "marta", sourceAdId: "120200000000000101", copy });
     await expect(h.sql("update public.ads_briefs set copy = '{}'::jsonb")).rejects.toThrow(/never change/);
     await expect(h.sql("delete from public.ads_briefs")).rejects.toThrow(/cannot be deleted/);
     await h.sql("update public.ads_briefs set status = 'planned'");
@@ -254,8 +259,8 @@ describe("the ad a lead came from, from the signup and a form, into the report",
   it("a HighLevel form that passed the ad's id", async () => {
     await receiveLead(
       h.service,
-      { source: "highlevel", firstName: "Kevin", lastName: "Nguyen", phone: "+12145550903", email: null, state: "TX", goal: "card", contactId: null, campaign: "Lead form", utm: { source: "facebook" }, ad: { adId: "120200000000000103", via: "form" }, consentText: "Acepto que Credalti me contacte por WhatsApp.", consentAt: NOW.toISOString(), salespersonHint: null, partner: null },
-      NOW,
+      { source: "highlevel", firstName: "Kevin", lastName: "Nguyen", phone: "+12145550903", email: null, state: "TX", goal: "card", contactId: null, campaign: "Lead form", utm: { source: "facebook" }, ad: { adId: "120200000000000103", via: "form" }, consentText: "Acepto que Credalti me contacte por WhatsApp.", consentAt: new Date().toISOString(), salespersonHint: null, partner: null },
+      new Date(),
     );
     const [lead] = await h.sql<{ first_touch: Record<string, unknown> }>("select first_touch from public.leads where phone_e164 = '+12145550903'");
     expect(lead!.first_touch).toMatchObject({ ad: { adId: "120200000000000103", via: "form" } });
@@ -283,5 +288,56 @@ describe("the ad a lead came from, from the signup and a form, into the report",
     const specialist = await loadAdsPayload(h.as(marta.userId), { preset: 7 }, new Date(), {});
     expect(specialist.snapshot.ads).toEqual([]);
     expect(specialist.leads).toEqual([]);
+  });
+});
+
+describe("Complete acquisition by first touch, agreement and payment", () => {
+  it("uses only the original lead across windows and keeps payment events separate", async () => {
+    const { recordPosting } = await import("./mailFixture");
+    const { ago } = await import("./seed");
+    const clientId = await addClient(h, { phone: "+17135551231" });
+    const reader = h.as(admin.userId);
+    const ad = "120200000000000101";
+    for (const [phone, days, adId] of [["+17135551231", 24, ad], ["+17135551232", 5, "120200000000000103"]] as const) {
+      const insert = await h.service.from("leads").insert({
+        phone_e164: phone, source: "signup_chat", client_user_id: clientId, created_at: ago(days), first_touch: { ad: { adId, via: "link" } },
+      });
+      expect(insert.error).toBeNull();
+    }
+    await signAgreement(h, clientId, { signedDaysAgo: 20 });
+    const [round] = await h.sql<{ id: string }>(
+      "insert into public.attack_rounds (user_id,round_number,status,approved_at,mailed_at) values ($1,1,'mailed',$2,$2) returning id",
+      [clientId, ago(3)],
+    );
+    await h.sql(`insert into public.letters (user_id,round_id,target_type,target_key,target_name,template_key,escalation_stage,body,status,mailed_at)
+      values ($1,$2,'bureau','equifax','Equifax','initial_dispute','initial','x','mailed',$3)`, [clientId, round!.id, ago(3)]);
+    await recordPosting(h, round!.id);
+    const [charge] = await h.sql<{ id: string }>("insert into public.charges (user_id, round_id, amount_cents, unit) values ($1,$2,8900,'round') returning id", [clientId, round!.id]);
+    await h.sql("update public.charges set status='succeeded', attempts=1, charged_at=now(), last_attempt_at=now(), gateway='nmi', gateway_reference='test_live' where id=$1", [charge!.id]);
+    const now = new Date(Date.now() + 60_000);
+    const week = await loadAdsPayload(reader, { preset: 7 }, now, META_ENV);
+    expect(week.snapshot.acquisition).toMatchObject({ firstPayments: 1, netCents: 0 });
+    expect(week.leads.filter(l => l.paid)).toHaveLength(0);
+    const month = await loadAdsPayload(reader, { preset: 30 }, now, META_ENV);
+    expect(month.snapshot.acquisition).toMatchObject({ firstPayments: 1, netCents: 8900, byAd: { [ad]: { netCents: 8900 } } });
+    expect(month.leads.filter(l => l.paid).map(l => l.ad?.adId)).toEqual([ad]);
+    expect(JSON.stringify(month)).not.toContain(charge!.id);
+    const refund = await h.service.from("refunds").insert({ charge_id: charge!.id, user_id: clientId, amount_cents: 8900, reason: "Test refund" });
+    expect(refund.error).toBeNull();
+    const readCash = async () => (await loadAdsPayload(reader, { preset: 30 }, now, META_ENV)).snapshot.acquisition!;
+    expect((await readCash()).byAd[ad]).toMatchObject({ netCents: 8900, atRisk: true });
+    await h.sql("update public.refunds set failure_reason='processor failure' where charge_id=$1", [charge!.id]);
+    expect((await readCash()).byAd[ad]).toMatchObject({ netCents: 8900, atRisk: false });
+    await h.sql("update public.refunds set failure_reason=null, completed_at=now(), gateway_reference='test_returned' where charge_id=$1", [charge!.id]);
+    expect(await readCash()).toMatchObject({ netCents: 0, firstPayments: 0 });
+    for (const viewer of [ana, marta]) {
+      expect(await loadAdLeads(h.as(viewer.userId), ago(60))).toEqual([]);
+    }
+    expect((await h.service.rpc("ads_acquisition", { p_since: null, p_as_of: null, p_after: null })).data).toEqual([]);
+  });
+  it("never shows a previous account for a newly configured account", async () => {
+    const payload = await loadAdsPayload(h.as(admin.userId), {}, NOW, { ...META_ENV, META_AD_ACCOUNT_ID: "act_234567890" });
+    expect(payload.snapshot.account).toBeNull();
+    expect(payload.monthly).toEqual([]);
   });
 });

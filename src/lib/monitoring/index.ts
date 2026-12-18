@@ -16,7 +16,7 @@ export interface MonitoringAdapter {
   /**
    * False while the partner's report access is not built (no documentation or
    * credentials yet): «Import now» answers "waiting for partner access" and
-   * never calls the provider (monitoring/providers.ts). Absent: ready.
+   * never calls the provider (monitoring/providers.ts). A live adapter must opt in.
    */
   importReady?: boolean;
   /** The settings the real connection will need, named on the import screen and the launch checklist. */
@@ -40,16 +40,42 @@ const ADAPTERS: Record<string, MonitoringAdapter> = {
 
 /** One adapter by its key, whatever MONITORING_PROVIDER says (the import screen picks the provider). */
 export function monitoringAdapter(key: string): MonitoringAdapter | null {
-  return ADAPTERS[key] ?? null;
+  return Object.hasOwn(ADAPTERS, key) ? ADAPTERS[key] : null;
 }
 
-export function getMonitoringAdapter(): MonitoringAdapter {
-  const key = process.env.MONITORING_PROVIDER || "demo";
-  const adapter = ADAPTERS[key];
-  if (!adapter) {
-    throw new Error(
-      `Unknown MONITORING_PROVIDER "${key}". Available: ${Object.keys(ADAPTERS).join(", ")}`,
-    );
+type Settings = Record<string, string | undefined>;
+
+/** Staff selection and scheduled pulls use the same live readiness checks. */
+export function liveMonitoringAdapter(key: string, env: Settings = process.env): MonitoringAdapter | null {
+  if (key !== "identityiq" && key !== "smartcredit") return null;
+  const adapter = monitoringAdapter(key);
+  if (adapter?.importReady !== true || !adapter.partnerEnv?.length) return null;
+  for (const name of adapter.partnerEnv) {
+    // The cron selection is separate from staff choosing a provider by name.
+    if (name === "MONITORING_PROVIDER") continue;
+    const value = env[name]?.trim();
+    if (!value) return null;
+    if (name.endsWith("_BASE_URL")) {
+      try {
+        const url = new URL(value);
+        if (url.protocol !== "https:" || url.username || url.password) return null;
+      } catch {
+        return null;
+      }
+    }
   }
   return adapter;
+}
+
+export function reportSource(env: Settings = process.env) {
+  const key = env.MONITORING_PROVIDER?.trim().toLowerCase() ?? "";
+  if (key === "manual") return { mode: "manual", adapter: null } as const;
+  const adapter = liveMonitoringAdapter(key, env);
+  return adapter
+    ? { mode: "live", adapter } as const
+    : { mode: "unavailable", adapter: null } as const;
+}
+
+export function getMonitoringAdapter(env: Settings = process.env): MonitoringAdapter | null {
+  return reportSource(env).adapter;
 }

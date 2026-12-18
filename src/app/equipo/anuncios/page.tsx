@@ -237,6 +237,11 @@ function Ads() {
                 {account.status !== "active" && <span className="ml-2 font-semibold text-red-700">{text.accountStatus[account.status]}</span>}
               </p>
 
+              {!report.current && <p role="status" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{t(
+                "Datos guardados. Comprueba la conexión y actualiza la cuenta en USD antes de decidir. Las recomendaciones están pausadas.",
+                "Saved data. Verify the connection and refresh the USD account before deciding. Recommendations are paused.",
+              )}</p>}
+
               {report.needsYou.length > 0 && (
                 <section className="mt-4 rounded-[14px] border border-red-200 bg-red-50 px-4 py-3" aria-labelledby="needs-title" data-testid="ads-needs-you">
                   <h2 id="needs-title" className="flex items-center gap-2 text-[14.5px] font-semibold text-red-800">
@@ -252,7 +257,7 @@ function Ads() {
                         <button type="button" onClick={() => setOpen(row)} className="pressable flex min-h-11 w-full items-center justify-between gap-3 rounded-[10px] bg-white px-3 py-2 text-left text-[14px] hover:ring-2 hover:ring-red-300">
                           <span className="min-w-0 font-medium text-slate-900 [overflow-wrap:anywhere]">{row.ad.name}</span>
                           <span className="shrink-0 text-[13px] text-slate-600 tabular-nums">
-                            {money(row.metrics.costPerResultCents)} {t("por resultado", "per result")}
+                            {money(row.verdict.costPerResultCents)} {row.verdict.basis === "payments" ? t("por cliente que pagó", "per payer") : t("por resultado", "per result")}
                           </span>
                         </button>
                       </li>

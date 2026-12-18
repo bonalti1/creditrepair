@@ -21,7 +21,7 @@ export interface ReviewQueue {
 export type SendChannel = "whatsapp" | "sms" | "email" | "copy";
 
 export interface SendOptions {
-  whatsapp: "text" | "template" | "window_closed" | "opted_out";
+  whatsapp: "text" | "template" | "window_closed" | "opted_out" | "no_consent";
   sms: "ready" | "off" | "no_consent" | "opted_out" | "quiet_hours";
   email: boolean;
 }
@@ -232,7 +232,7 @@ export async function sendVideo(reviewId: string, videoId: string, channel: Send
   if (isDemoMode()) {
     const local = readDemo();
     const now = new Date().toISOString();
-    local.videos[reviewId] = (local.videos[reviewId] ?? []).map((v) => (v.id === videoId ? { ...v, sentAt: v.sentAt ?? now, sentVia: [...new Set([...v.sentVia, channel])] } : v));
+    if (channel === "whatsapp" || channel === "sms") local.videos[reviewId] = (local.videos[reviewId] ?? []).map((v) => (v.id === videoId ? { ...v, sentAt: v.sentAt ?? now, sentVia: [...new Set([...v.sentVia, channel])] } : v));
     writeDemo(local);
     const link = `${window.location.origin}/v/${demoTokenForLead(leadOfDemoReview(reviewId))}`;
     return { ok: true, link, message: demoMessage(link), email: channel === "email" ? "sample@example.com" : null, sent: false };

@@ -180,11 +180,11 @@ export function readGoal(value: string | null | undefined): GoalKey {
 
 const CONTACT_ID = /^[A-Za-z0-9_-]{4,64}$/;
 
-/** "2026-11-20T15:04:05Z" or a date HighLevel prints; null when unreadable. Never in the future by more than a day. */
+/** "2026-11-20T15:04:05Z" or a date HighLevel prints; null when unreadable. Receipt time is not evidence of consent. */
 function readDate(value: string | null | undefined, now: Date): string | null {
   if (!value) return null;
   const t = Date.parse(value);
-  if (Number.isNaN(t) || t > now.getTime() + 24 * 60 * 60 * 1000) return null;
+  if (Number.isNaN(t) || t > now.getTime()) return null;
   return new Date(t).toISOString();
 }
 
@@ -261,7 +261,7 @@ export function parseHighLevelLead(input: unknown, now: Date = new Date()): Lead
       state: state!,
       goal: readGoal(b.goal),
       consentText,
-      consentAt: readDate(b.consentAt || b.consent_at, now) ?? now.toISOString(),
+      consentAt: readDate(b.consentAt || b.consent_at, now),
       campaign: tidy(b.campaign, 120),
       utm: Object.keys(utm).length > 0 ? utm : null,
       ad,

@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Bilingual } from "../content/types";
 import { isSupabaseConfigured } from "../supabase/config";
 import { can, deniedReason, type Viewer } from "../staff/permissions";
-import { checkAdDraft, draftAdCopy, type AdCopyOutput, type AdCopyRequest, type AdCopyResult, type AdFormat, type AdGoal, type AdLanguage } from "./copy";
+import { checkAdDraft, checkAdText, draftAdCopy, parseAdCopy, selectedAdCopy, type AdCopyOutput, type AdCopyRequest, type AdCopyResult, type AdFormat, type AdGoal, type AdLanguage } from "./copy";
+import { aggregateAcquisition } from "./acquisition";
 import { buildDemoAds } from "./demo";
 import { adsSummary, buildReport, spendByMonth, type AdsSummary } from "./report";
 import { META_ADS_ENV, type AdBrief, type AdsPayload } from "./types";
@@ -28,7 +29,7 @@ const msg = (en: string, es: string): Bilingual => ({ en, es });
 function readDemoBriefs(): AdBrief[] {
   try {
     const list = JSON.parse(window.localStorage.getItem(BRIEFS_KEY) ?? "[]") as AdBrief[];
-    return Array.isArray(list) ? list : [];
+    return Array.isArray(list) ? list.filter((b) => b && typeof b.id === "string").map((b) => ({ ...b, copy: parseAdCopy(b.copy) ?? undefined })) : [];
   } catch {
     return [];
   }
@@ -46,6 +47,13 @@ export function resetDemoAds(): void {
 export function demoAdsPayload(selection: AdsSelection, now: Date = new Date()): AdsPayload {
   const { snapshot, leads } = buildDemoAds(now);
   const window = adWindow(selection, now, snapshot.account!.timeZone);
+  // Sample payments use the demo's first service delay and $89 fee.
+  const records = leads.map((lead) => ({
+    lead, firstPaidAt: lead.paid && lead.signedAt ? new Date(Date.parse(lead.signedAt) + 5 * 86_400_000).toISOString() : null,
+    netCents: lead.paid ? 8_900 : 0, atRisk: false,
+    awaiting: !!lead.signedAt && !lead.paid && now.getTime() - Date.parse(lead.signedAt) < 35 * 86_400_000,
+  }));
+  snapshot.acquisition = aggregateAcquisition(snapshot, records, window).totals;
   const monthly = [...spendByMonth(snapshot.days).entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([month, spendCents]) => ({ month, spendCents }));
   return { window, snapshot, leads, monthly, meta: { configured: false, missing: [...META_ADS_ENV] }, briefs: typeof globalThis.localStorage !== "undefined" ? readDemoBriefs() : [], sample: true };
 }
@@ -105,7 +113,9 @@ export function useAds(viewer: Viewer | null, selection: AdsSelection) {
   const [loading, setLoading] = useState(true);
   const key = `${selection.preset}:${selection.since ?? ""}:${selection.until ?? ""}`;
 
+  const requestId = useRef(0);
   const reload = useCallback(async () => {
+    const request = ++requestId.current;
     if (!seesNumbers) {
       setPayload(null);
       setLoading(false);
@@ -126,12 +136,16 @@ export function useAds(viewer: Viewer | null, selection: AdsSelection) {
       }
       const res = await fetch(`/api/staff/ads?${q.toString()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
-      setPayload((await res.json()) as AdsPayload);
+      const payload = (await res.json()) as AdsPayload;
+      if (request !== requestId.current) return;
+      setPayload(payload);
       setError(null);
     } catch {
+      if (request !== requestId.current) return;
+      setPayload(null);
       setError(msg("The ads could not be read right now. Try again in a minute.", "No se pudieron leer los anuncios ahora. Inténtalo en un minuto."));
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
     // The selection is read through its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -162,33 +176,40 @@ export function useAds(viewer: Viewer | null, selection: AdsSelection) {
       if (denied) return denied;
       if (!live) return { ok: true, value: await draftAdCopy(request, null) };
       const res = await post({ action: "draft", ...request });
-      return res.ok ? { ok: true, value: res.body as unknown as AdCopyResult } : { ok: false, message: msg("Alti could not write right now. Try again in a minute.", "Alti no pudo escribir ahora. Inténtalo en un minuto.") };
+      const body = res.body;
+      if (!res.ok || !body || body.draft !== true || !parseAdCopy(body) || (body.source !== "model" && body.source !== "templates")) {
+        return { ok: false, message: msg("Alti could not write right now. Try again in a minute.", "Alti no pudo escribir ahora. Inténtalo en un minuto.") };
+      }
+      return { ok: true, value: body as unknown as AdCopyResult };
     },
     [live, post, refuse],
   );
 
   /** A video brief for Video Studio, from a draft that passes every check. */
   const brief = useCallback(
-    async (input: { title: string; copy: AdCopyOutput; format: AdFormat; goal: AdGoal; language: AdLanguage; sourceAdId?: string | null }): Promise<AdsResult<{ id: string }>> => {
+    async (input: { title: string; source: AdCopyResult["source"]; copy: AdCopyOutput; format: AdFormat; goal: AdGoal; language: AdLanguage; sourceAdId?: string | null }): Promise<AdsResult<{ id: string }>> => {
       const denied = refuse("ads.draft");
       if (denied) return denied;
-      if (checkAdDraft(input.copy, input.language).some((i) => i.severity === "block")) {
+      const copy = selectedAdCopy(input.copy, input.language);
+      const issues = [...checkAdDraft(copy, input.language, input), ...checkAdText(input.title, "hook", input.language === "es" ? "es" : "en")];
+      if (input.format !== "video" || issues.some((i) => i.severity === "block")) {
         return { ok: false, message: msg("Fix what the check marks before sending it to Video Studio.", "Corrige lo que marca la revisión antes de mandarlo a Video Studio.") };
       }
       if (!live) {
-        const made: AdBrief = { id: `demo-brief-${Date.now().toString(36)}`, createdAt: new Date().toISOString(), by: viewer?.handle ?? "demo", title: input.title.slice(0, 120), sourceAdId: input.sourceAdId ?? null, format: input.format, goal: input.goal, language: input.language, status: "new" };
+        const made: AdBrief = { copy, aiDraft: input.source === "model", id: `demo-brief-${Date.now().toString(36)}`, createdAt: new Date().toISOString(), by: viewer?.handle ?? "demo", title: input.title.slice(0, 120), sourceAdId: input.sourceAdId ?? null, format: input.format, goal: input.goal, language: input.language, status: "new" };
         try {
           window.localStorage.setItem(BRIEFS_KEY, JSON.stringify([made, ...readDemoBriefs()].slice(0, 50)));
         } catch {
-          // This visit only.
+          return { ok: false, message: msg("This browser could not save the demo brief.", "El navegador no pudo guardar el brief de demostración.") };
         }
         setPayload((p) => (p ? { ...p, briefs: [made, ...p.briefs] } : p));
         return { ok: true, value: { id: made.id } };
       }
-      const res = await post({ action: "brief", ...input, sourceAdId: input.sourceAdId ?? null });
-      if (!res.ok) return { ok: false, message: (res.body.message as Bilingual | undefined) ?? msg("The brief could not be saved.", "No se pudo guardar el brief.") };
+      const res = await post({ action: "brief", ...input, copy, sourceAdId: input.sourceAdId ?? null });
+      const id = (res.body?.brief as { id?: unknown } | undefined)?.id;
+      if (!res.ok || res.body?.ok !== true || typeof id !== "string" || !id) return { ok: false, message: (res.body?.message as Bilingual | undefined) ?? msg("The brief could not be saved.", "No se pudo guardar el brief.") };
       await reload();
-      return { ok: true, value: { id: String((res.body.brief as { id?: string } | undefined)?.id ?? "") } };
+      return { ok: true, value: { id } };
     },
     [live, post, refuse, reload, viewer],
   );

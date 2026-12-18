@@ -205,6 +205,21 @@ describe("autopilot: when the system cannot write, the notice is a person's exac
     expect(personExceptions(c, NOW, { autopilot: one }).map((p) => p.exception)).toEqual(raw);
   });
 
+  it("a failed or unconfirmed send never advances a reminder or causes an automatic replay", () => {
+    const situation = openSituations(c, NOW)[0]!;
+    for (const status of ["failed", "sending"] as const) {
+      const interrupted = { ...c, outbound: [sent(c, situation.key, 1, ago(2), { status })] };
+      expect(followupStates(interrupted, NOW, ON)[0]).toMatchObject({
+        sent: [], next: null, exhausted: false, block: status === "failed" ? "delivery_failed" : "delivery_unknown",
+      });
+      expect(dueFollowups(interrupted, NOW, ON)).toEqual([]);
+      expect(workQueue([interrupted], NOW, { autopilot: ON })[0]?.action.kind).toBe("open");
+    }
+    const sending = { ...c, outbound: [sent(c, situation.key, 1, NOW.toISOString(), { status: "sending" })] };
+    expect(dueFollowups(sending, NOW, ON)).toEqual([]);
+    expect(workQueue([sending], NOW, { autopilot: ON })).toEqual([]);
+  });
+
   it("opted out, on hold, or no channel: the notice shows, with why", () => {
     const optedOut = { ...c, optOut: { at: ago(2), keyword: "BAJA", channel: "whatsapp" as const } };
     const q1 = workQueue([optedOut], NOW, { autopilot: ON });
@@ -462,7 +477,7 @@ describe("autopilot: the one-person work queue", () => {
   const env: AutopilotEnv = { settings: DEMO_SETTINGS, channels: DEMO_CHANNELS };
   const queue = workQueue(demo, later, { furnishers: seededBook(), autopilot: env });
 
-  it("shrinks the demo's list to what only a person can decide (19 notices → 11)", () => {
+  it("shrinks the demo's list to what only a person can decide (19 notices → 12)", () => {
     const raw = demo.flatMap((c) => clientExceptions(c, later, { furnishers: seededBook() }).map((e) => ({ ...e, id: `${c.id}:${e.key}` })));
     // 12 from the console's own rules, 2 from the AI intake demo (a document the
     // AI could not accept, a bureau letter that asks for something), 2 more
@@ -470,14 +485,14 @@ describe("autopilot: the one-person work queue", () => {
     // not confirm (autopilot/selfHealingDemo.ts). And a Credalti DIY client (c71) with a question and letters
     // prepared 16 days ago and not marked as mailed: a gentle follow-up for sales (docs/SERVICE-OPTIONS.md).
     expect(raw).toHaveLength(19);
-    expect(queue).toHaveLength(11);
+    expect(queue).toHaveLength(12);
     expect(queue.map((i) => i.exception.kind).sort()).toEqual(
-      ["agreement_unsigned", "bureau_letter_needs_person", "diy_followup", "furnisher_address_missing", "identity_theft_report_missing", "letter_returned", "payment_past_due", "question_waiting", "question_waiting", "response_overdue", "service_end_requested"].sort(),
+      ["agreement_unsigned", "bureau_letter_needs_person", "diy_followup", "furnisher_address_missing", "identity_theft_report_missing", "letter_returned", "payment_past_due", "question_waiting", "question_waiting", "report_stale", "response_overdue", "service_end_requested"].sort(),
     );
-    // Left to the system: documents, a review, monitoring, a payment method; the document the AI could not
+    // Left to the system: documents, a review, a payment method; the document the AI could not
     // accept (a re-upload request with the reason), the address to confirm (a one-tap request to the client).
     const off = raw.filter((e) => !queue.some((i) => i.id === e.id) && e.kind !== "furnisher_address_missing").map((e) => e.kind).sort();
-    expect(off).toEqual(["client_address_unconfirmed", "document_check_needs_person", "documents_missing", "payment_method_missing", "report_stale", "review_stalled"]);
+    expect(off).toEqual(["client_address_unconfirmed", "document_check_needs_person", "documents_missing", "payment_method_missing", "review_stalled"]);
     // The three clients waiting on Midland Credit Management are ONE item: the book is shared.
     const midland = queue.filter((i) => i.exception.kind === "furnisher_address_missing");
     expect(midland).toHaveLength(1);
@@ -501,7 +516,7 @@ describe("autopilot: the one-person work queue", () => {
     expect(heriberto.triedSummary).toMatch(/BAJA/);
     const dolores = queue.find((i) => i.client.id === "c16")!;
     expect(dolores.tried.length).toBeGreaterThan(0);
-    expect(workSummary(queue)).toEqual({ count: 11, minutes: queue.reduce((n, i) => n + i.minutes, 0), overdue: queue.filter((i) => i.overdue).length });
+    expect(workSummary(queue)).toEqual({ count: 12, minutes: queue.reduce((n, i) => n + i.minutes, 0), overdue: queue.filter((i) => i.overdue).length });
   });
 
   it("a role sees only its own kinds of notice", () => {

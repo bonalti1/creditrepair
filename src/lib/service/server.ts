@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { clientSelection } from "./clientAvailability";
 import { effectiveOption, optionOfTerms, parseServiceOption, type ServiceOption } from "./options";
 
 // A client's service option on the server (migration 0042). The signed
@@ -36,7 +37,7 @@ async function agreementInForce(db: SupabaseClient, userId: string): Promise<Row
   return rows.find((r) => r.signed_at && !r.superseded_at) ?? null;
 }
 
-export async function loadClientOption(db: SupabaseClient, userId: string): Promise<ClientOptionState> {
+async function recordedOption(db: SupabaseClient, userId: string): Promise<ClientOptionState> {
   const [{ data: choice }, agreement] = await Promise.all([
     db.from("client_service_options").select("service_option").eq("user_id", userId).maybeSingle(),
     agreementInForce(db, userId).catch(() => null),
@@ -50,6 +51,17 @@ export async function loadClientOption(db: SupabaseClient, userId: string): Prom
     agreementId: agreement ? String(agreement.id) : null,
     switchPending: signed !== null && chosen !== null && chosen !== signed,
   };
+}
+
+/** Client-facing state excludes stale unsigned choices. The original record is
+ * retained for the audit trail, and signed service remains in force.
+ */
+export async function loadClientOption(db: SupabaseClient, userId: string): Promise<ClientOptionState> {
+  const record = await recordedOption(db, userId);
+  if (record.chosen !== "diy" || record.signed === "diy") return record;
+  // The launch reader itself loads the plan store, which depends on clientOption.
+  const { diyOffered } = await import("./diyLaunchServer");
+  return { ...record, ...clientSelection(record.chosen, record.signed, await diyOffered()) };
 }
 
 /** The option that applies to a client, in one call. Full service when nothing can be read. */
@@ -76,7 +88,7 @@ export async function recordOptionChoice(
   via: ChosenVia,
   now: Date = new Date(),
 ): Promise<{ ok: true; state: ClientOptionState } | { ok: false; error: string }> {
-  const before = await loadClientOption(db, userId);
+  const before = await recordedOption(db, userId);
   if (before.chosen === option && (before.signed === null || before.signed === option || before.switchPending)) {
     return { ok: true, state: before };
   }
@@ -97,7 +109,7 @@ export async function recordOptionChoice(
     kind: switching ? "service_option_switch_requested" : "service_option_chosen",
     payload: { from: before.option, to: option, via: switching ? "switch" : via },
   });
-  return { ok: true, state: await loadClientOption(db, userId) };
+  return { ok: true, state: await recordedOption(db, userId) };
 }
 
 /**

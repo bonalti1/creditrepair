@@ -1,4 +1,5 @@
-import { buildAttackPlan, type ItemHistory } from "../domain/attack";
+import { isTestMail } from "../mail/evidence";
+import { buildAttackPlan, type FollowUpEvidence, type ItemHistory } from "../domain/attack";
 import type { AttackPlan, EscalationStage, ItemFlag, ReportItem } from "../domain/types";
 import type { DisputeReasonCode } from "../letters/reasons";
 import { itemReasonsFrom } from "../ux/disputeReason";
@@ -105,7 +106,7 @@ export function historyFromRows(
 ): ItemHistory {
   const sent = new Set(
     letterRows
-      .filter((l) => (SENT_LETTER_STATUSES as readonly string[]).includes(String(l.status)) && (excludeRoundId === null || l.round_id !== excludeRoundId))
+      .filter((l) => !isTestMail(l) && (SENT_LETTER_STATUSES as readonly string[]).includes(String(l.status)) && (excludeRoundId === null || l.round_id !== excludeRoundId))
       .map((l) => String(l.id)),
   );
   const history: ItemHistory = {};
@@ -133,6 +134,7 @@ export function nextRoundNumber(
   roundRows: ReadonlyArray<{ round_number: unknown; status: unknown }>,
   hasConfirmedPersonalInfo: boolean,
 ): number | null {
+  if (roundRows.some((r) => r.status === "approved")) return null;
   const mailed = roundRows.filter((r) => (MAILED_ROUND_STATUSES as readonly string[]).includes(String(r.status)));
   if (mailed.length === 0) return hasConfirmedPersonalInfo ? 1 : 2;
   const newest = mailed.reduce((a, b) => (Number(b.round_number) > Number(a.round_number) ? b : a));
@@ -183,21 +185,68 @@ export interface NextRoundPlan {
  * items they cover. Null when no round comes next yet. Active report items only.
  */
 export function planNextRound(input: RoundPlanInput): NextRoundPlan | null {
+  // Old test mailings need a human to reconcile before reopening the case.
+  if (input.letterRows.some(isTestMail)) return null;
   const active = input.itemRows.filter((r) => r.status === undefined || r.status === "active");
   const itemIdToFp = new Map(active.map((r) => [String(r.id), String(r.fingerprint)]));
   const items = active.map(itemFromRow);
-  const { flags, itemReasons } = attestedFlagsFromRows(input.flagRows, itemIdToFp);
+  // A returned item needs a new confirmation. Retain the historical decision
+  // for the audit trail, but do not reuse it as consent for this appearance.
+  const removals = new Map<string, { number: number; at: number }>();
+  for (const r of input.roundRows) {
+    for (const result of Array.isArray(r.results) ? r.results : []) {
+      if (result?.outcome !== "removed" || typeof result.fingerprint !== "string") continue;
+      const number = Number(r.round_number);
+      if (number > (removals.get(result.fingerprint)?.number ?? 0)) {
+        removals.set(result.fingerprint, { number, at: Date.parse(result.reportDate) });
+      }
+    }
+  }
+  const deletedAt = new Map(active.filter((i) => i.deleted_detected_at).map((i) => [String(i.id), Date.parse(String(i.deleted_detected_at))]));
+  const currentFlags = input.flagRows.filter((f) => {
+    const id = String(f.item_id);
+    const removed = removals.get(itemIdToFp.get(id) ?? "");
+    const after = Math.max(deletedAt.get(id) ?? 0, removed?.at ?? 0);
+    return after === 0 || Date.parse(String(f.attested_at)) > after;
+  });
+  const { flags, itemReasons } = attestedFlagsFromRows(currentFlags, itemIdToFp);
   const attested = new Set(flags.filter((f) => f.attested && f.attestedAt).map((f) => f.fingerprint));
   const hasPersonalInfo = items.some((i) => i.category === "personal_info" && attested.has(i.fingerprint));
   const roundNumber = nextRoundNumber(input.roundRows as Array<{ round_number: unknown; status: unknown }>, hasPersonalInfo);
   if (roundNumber === null) return null;
   const existing = input.roundRows.find((r) => Number(r.round_number) === roundNumber && r.status === "draft");
   const roundId = existing ? String(existing.id) : null;
-  const history = historyFromRows(input.letterRows, input.letterItemRows, itemIdToFp, roundId);
-  // An item a round's results showed gone that is on the report again was put back by the bureau
-  // (FCRA § 611(a)(5)(B)): if the client confirms it again, it is disputed again from the start.
-  for (const fp of reappearedFingerprints(input.roundRows, items)) delete history[fp];
-  const plan = buildAttackPlan({ roundNumber, items, flags, history });
-  const itemDetails = input.reportDate ? itemDetailsFromRows(items, input.flagRows, itemIdToFp, input.reportDate) : {};
+  // Reset history only through the last recorded removal. A later dispute
+  // belongs to the *new* appearance and must never be replayed each round.
+  const roundNumbers = new Map(input.roundRows.map((r) => [String(r.id), Number(r.round_number)]));
+  const lettersById = new Map(input.letterRows.map((r) => [String(r.id), r]));
+  const currentLinks = input.letterItemRows.filter((link) => {
+    const removal = removals.get(itemIdToFp.get(String(link.item_id)) ?? "");
+    const letter = lettersById.get(String(link.letter_id));
+    const number = letter && roundNumbers.get(String(letter.round_id));
+    return !removal || number === undefined || number > removal.number;
+  });
+  const history = historyFromRows(input.letterRows, currentLinks, itemIdToFp, roundId);
+  // An unchanged credit report does not prove a bureau's answer. Require an
+  // explicit, dated outcome for the most recent dispute of this item.
+  const evidence = new Map<string, FollowUpEvidence>();
+  const latest = new Map<string, number>();
+  for (const link of currentLinks) {
+    const fp = itemIdToFp.get(String(link.item_id));
+    const letter = lettersById.get(String(link.letter_id));
+    if (!fp || !letter || letter.round_id === roundId || isTestMail(letter)) continue;
+    if (link.escalation_stage !== "dispute" || !["mailed", "delivered"].includes(String(letter.status))) continue;
+    const mailed = Date.parse(String(letter.mailed_at));
+    if (!Number.isFinite(mailed) || mailed < (latest.get(fp) ?? 0)) continue;
+    latest.set(fp, mailed);
+    const replied = String(link.outcome_replied_on ?? "").slice(0, 10);
+    const verified = link.outcome === "verified" && !!link.outcome_intake_id && !!link.outcome_reviewed_by
+      && /^\d{4}-\d{2}-\d{2}$/.test(replied) && replied >= new Date(mailed).toISOString().slice(0, 10)
+      && Date.parse(String(link.outcome_at)) >= mailed && Date.parse(replied) <= Date.parse(String(link.outcome_at))
+      && letter.mail_status !== "returned" && letter.mail_status !== "undeliverable";
+    evidence.set(fp, { verified });
+  }
+  const plan = buildAttackPlan({ roundNumber, items, flags, history, evidence });
+  const itemDetails = input.reportDate ? itemDetailsFromRows(items, currentFlags, itemIdToFp, input.reportDate) : {};
   return { roundNumber, roundId, plan, items, itemReasons, itemDetails, attested };
 }

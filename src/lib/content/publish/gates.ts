@@ -1,3 +1,4 @@
+import { META_AD_TEMPLATE } from "../../ads/creative";
 import { approvalBlockers, blockingIssues, checkPiece, isImageAsset, isVideoAsset } from "../check";
 import { approvalHolds } from "../hash";
 import { trackedLink, type ContentPiece, type PublishChannel } from "../types";
@@ -32,6 +33,7 @@ export interface PublishSettings {
 export const DEFAULT_PUBLISH_SETTINGS: PublishSettings = { enabled: false, channels: { facebook: false, instagram: false, tiktok: false, youtube: false } };
 
 export type GateCode =
+  | "manual_ad"
   | "publishing_off"
   | "channel_off"
   | "not_configured"
@@ -48,6 +50,10 @@ export type GateCode =
 export const HOLDING_GATES: readonly GateCode[] = ["publishing_off", "channel_off", "not_configured", "not_connected", "token_expired"];
 
 export const GATE_TEXT: Record<GateCode, { en: string; es: string }> = {
+  manual_ad: {
+    en: "Paid ads require a manual launch in Meta after approval. Check the audience, destination and budget there.",
+    es: "Los anuncios pagados se lanzan manualmente en Meta después de la aprobación. Revisa allí el público, el destino y el presupuesto.",
+  },
   publishing_off: { en: "Publishing is off for the whole app. An administrator turns it on in Publishing.", es: "La publicación está apagada para toda la app. Un administrador la enciende en Publicar." },
   channel_off: { en: "Publishing is off for this channel.", es: "La publicación está apagada para este canal." },
   not_configured: { en: "This network is not set up on the server (its keys are missing).", es: "Esta red no está configurada en el servidor (faltan sus claves)." },
@@ -89,6 +95,7 @@ export function publishGates(input: { piece: ContentPiece; channel: PublishChann
 /** The gates that depend on the piece alone (also checked when it is scheduled). */
 export function pieceGates(piece: ContentPiece, channel: PublishChannel): GateCode[] {
   const out: GateCode[] = [];
+  if (piece.templateId === META_AD_TEMPLATE) out.push("manual_ad");
   // Posted or failed on one channel, the same approved version may still go out on another.
   if (!["approved", "scheduled", "posted", "measured", "failed"].includes(piece.status)) out.push("not_approved");
   if (!approvalHolds(piece)) out.push("approval_changed");
@@ -105,6 +112,7 @@ export function composePost(piece: ContentPiece, channel: PublishChannel, lang: 
   const caption = piece.copy.caption[lang].trim() || piece.copy.hook[lang].trim();
   const link = piece.links[0] ? trackedLink(piece.links[0], piece, channel) : null;
   const text = [caption, link].filter(Boolean).join("\n\n");
-  const title = (piece.copy.hook[lang].trim() || piece.title).slice(0, 95);
+  // Internal titles are editable without review. Use only approved customer-facing text.
+  const title = (piece.copy.hook[lang].trim() || caption).slice(0, 95);
   return { scheduleId, pieceId: piece.id, channel, contentType: piece.type, text, title, media, language: lang };
 }

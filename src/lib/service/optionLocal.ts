@@ -1,10 +1,10 @@
 import { readStoredAgreement } from "../ux/agreementLocal";
-import { effectiveOption, optionOfTerms, parseServiceOption, type ServiceOption } from "./options";
+import { clientSelection } from "./clientAvailability";
+import { optionOfTerms, parseServiceOption, type ServiceOption } from "./options";
 
 // The client's option as this device remembers it. In the demo (signed out)
-// this is the only copy; signed in, the server's record is the truth
-// (GET /api/service-option) and is mirrored here so every screen and the
-// journey engine can read it without waiting for the network.
+// this is the only copy. With a database, the client hook reads the server
+// directly. A stale cache is never proof of a signed agreement.
 //
 // Plain functions, no React.
 
@@ -28,7 +28,6 @@ export function readStoredOption(): StoredOption {
     const raw = window.localStorage.getItem(OPTION_STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as { chosen?: unknown; signed?: unknown }) : null;
     chosen = parseServiceOption(parsed?.chosen);
-    signed = parseServiceOption(parsed?.signed);
   } catch {
     // unreadable: nothing chosen
   }
@@ -39,9 +38,9 @@ export function readStoredOption(): StoredOption {
 }
 
 /** The option that applies on this device: the signed agreement's, else the chosen one, else Complete. */
-export function readEffectiveOption(): ServiceOption {
+export function readEffectiveOption(offered = false): ServiceOption {
   const stored = readStoredOption();
-  return effectiveOption({ signedOption: stored.signed, chosenOption: stored.chosen });
+  return clientSelection(stored.chosen, stored.signed, offered).option;
 }
 
 export function writeStoredOption(next: StoredOption): void {

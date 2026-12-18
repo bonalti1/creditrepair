@@ -1,3 +1,4 @@
+import type { IntakeRecord } from "../intake/types";
 import type { DocumentKind } from "../staff/types";
 
 // The client's documents (migration 0041; docs/FULFILLMENT.md, "Documents").
@@ -76,6 +77,7 @@ export type ReviewState = "not_reviewed" | "accepted" | "rejected";
 
 interface ClientDocs {
   documents: readonly DocumentKind[];
+  intake?: readonly IntakeRecord[];
   documentUploadedAt?: Partial<Record<DocumentKind, string>>;
   documentReviews?: readonly DocumentReview[];
   files?: readonly ClientFile[];
@@ -88,13 +90,24 @@ export function currentReview(client: ClientDocs, kind: ReviewableKind, fileId: 
     : client.documentUploadedAt?.[kind as DocumentKind];
   const reviews = (client.documentReviews ?? [])
     .filter((r) => r.kind === kind && (r.fileId ?? null) === fileId)
-    .filter((r) => !uploadedAt || r.documentUploadedAt >= uploadedAt)
+    .filter((r) => !uploadedAt || Date.parse(r.documentUploadedAt) === Date.parse(uploadedAt))
     .sort((a, b) => a.at.localeCompare(b.at));
   return reviews.at(-1) ?? null;
 }
 
 export function reviewState(client: ClientDocs, kind: ReviewableKind, fileId: string | null = null): ReviewState {
   return currentReview(client, kind, fileId)?.decision ?? "not_reviewed";
+}
+
+/** A live check or human decision must refer to this upload. Legacy unversioned
+ * records need a person before mailing. Demo records have no upload timestamps. */
+export function pendingDocumentReview(client: ClientDocs, kind: "government_id" | "proof_of_address"): boolean {
+  if (!client.documents.includes(kind) || currentReview(client, kind)) return false;
+  const at = client.documentUploadedAt?.[kind];
+  const check = client.intake?.filter((r) => r.kind === kind && (!at || r.documentUploadedAt === at))
+    .sort((a, b) => b.at.localeCompare(a.at))[0];
+  if (!at && !check) return false;
+  return !check || check.status !== "accepted" || check.simulated;
 }
 
 /** A document on file whose current upload a person did not accept: it counts as missing. */

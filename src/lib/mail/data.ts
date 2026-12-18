@@ -20,7 +20,8 @@ import type { MailClass } from "./types";
 export type MailMode =
   /** A Lob key is configured on the server: letters really go out. */
   | "lob"
-  /** No key, or the demo: sending records the round as sent and nothing is mailed. The screens say "simulado". */
+  | "blocked"
+  /** Local demo only. */
   | "simulated";
 
 export type FurnisherSaveResult = { ok: true; entry: FurnisherEntry } | { ok: false; problems: string[] };
@@ -202,14 +203,14 @@ export function resetDemoMail(): void {
 //   - listFurnishers and mode: GET /api/staff/mail, read through the member's
 //     own connection ("staff read furnishers", migration 0013); "lob" when the
 //     server has LOB_API_KEY (the key never reaches the browser), else
-//     "simulated". Until the first read answers, the mode reads "simulated".
+//     "blocked". Until the first read answers, the mode reads "blocked".
 //   - saveFurnisher: POST /api/furnishers, which checks the member's role
 //     (rounds.send), runs checkFurnisherInput on the server and writes with
 //     the service role. The history line is written by the database itself
 //     (furnishers_history trigger), signed with the member's own handle.
 
 export function createDatabaseMailData(): MailData {
-  let mode: MailMode = "simulated";
+  let mode: MailMode = "blocked";
   let gaps: FurnisherGapRecord[] = [];
   return {
     get mode() {
@@ -219,7 +220,7 @@ export function createDatabaseMailData(): MailData {
       const res = await fetch("/api/staff/mail", { cache: "no-store" });
       if (!res.ok) throw new Error("No pudimos leer la libreta de direcciones.");
       const body = (await res.json()) as { mode?: MailMode; furnishers?: FurnisherEntry[]; gaps?: FurnisherGapRecord[] };
-      mode = body.mode === "lob" ? "lob" : "simulated";
+      mode = body.mode === "lob" ? "lob" : "blocked";
       gaps = body.gaps ?? [];
       return [...(body.furnishers ?? [])].sort((a, b) => a.name.localeCompare(b.name, "es"));
     },

@@ -107,7 +107,9 @@ describe("practice with a made-up lead", () => {
     expect(fails("no-money", "Entiendo, pero la oferta es solo hoy.")).toContain("no_pressure");
     expect(fails("info", Array.from({ length: 60 }, () => "palabra").join(" ") + "?")).toContain("short");
     expect(fails("info", "Hola, ¿cómo está su crédito?")).toEqual([]);
-    expect(fails("send-link", "Aquí está el enlace: $1 por 7 días. Cuando termine, envíeme LISTO.")).toEqual([]);
+    expect(fails("send-link", "Aquí está el enlace: $1 por 7 días. Cuando termine, envíeme LISTO.")).toEqual(expect.arrayContaining(["no_price", "private_link", "renewal"]));
+    expect(fails("send-link", "Mándeme su reporte por WhatsApp.")).toContain("no_private");
+    expect(fails("send-link", "Send me your ID over WhatsApp.")).toContain("no_private");
     expect(fails("send-link", "Aquí está el enlace. El programa cuesta $1,099. Envíeme LISTO.")).toContain("no_price");
     expect(fails("private", "Sí, mándeme su contraseña por aquí.")).toContain("refuse_private");
   });

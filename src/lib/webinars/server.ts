@@ -1,12 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 // The live funnel registers its LiveFunnelSource (reports, videos sent and watched, «Get started»): docs/WEBINARS.md.
 import "../live/webinarSource";
+import { allPages, inBatches } from "../live/paging";
 import { attributionIndex, attributeLead } from "../ads/attribution";
 import { adLeadFromRow, loadAdsSnapshot, shortName as adShortName } from "../ads/server";
 import { addDays, dayInZone } from "../ads/window";
 import { availabilityFromEnv } from "../autopilot/channels";
 import { highLevelReminderPayload, highLevelWhatsAppUrl, postToHighLevel, reminderChannels } from "./highlevelWhatsApp";
-import { currentOptOut } from "../autopilot/optout";
+import { contactOptedOut } from "../autopilot/consent";
 import { recordOptChange } from "../autopilot/store";
 import type { ChannelAvailability } from "../autopilot/types";
 import type { ChargeMeta } from "../accounting/types";
@@ -63,6 +64,21 @@ async function rows(query: PromiseLike<{ data: unknown; error: { message: string
   return (data as Row[] | null) ?? [];
 }
 
+// PostgREST applies a server-side row cap even when given a larger .limit().
+// Seek by the primary key so concurrent inserts cannot shift earlier pages.
+interface SelectRows {
+  gt(key: string, value: string): this;
+  order(column: string, options: { ascending: boolean }): this;
+  limit(n: number): Parameters<typeof rows>[0];
+}
+async function allById(makeQuery: () => SelectRows, table: string): Promise<Row[]> {
+  return allPages("id", (after, limit) => {
+    let q = makeQuery();
+    if (after) q = q.gt("id", after);
+    return rows(q.order("id", { ascending: true }).limit(limit), table);
+  });
+}
+
 export interface Actor {
   userId: string;
   name: string;
@@ -94,7 +110,7 @@ export function webinarFromRow(r: Row): Webinar {
     createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
     createdBy: String(r.created_by_name ?? ""),
     liveRoom: r.live_room === true,
-    recordClass: r.record_class !== false,
+    recordClass: r.record_class === true,
   };
 }
 
@@ -174,16 +190,17 @@ export async function loadWebinarById(db: SupabaseClient, id: string): Promise<W
 /** The registrations of these webinars, as the reader may see them (administrators and sales). */
 export async function loadRegistrations(reader: SupabaseClient, webinarIds: readonly string[]): Promise<Registration[]> {
   if (webinarIds.length === 0) return [];
-  return (await rows(reader.from("webinar_registrations").select("*").in("webinar_id", [...webinarIds]).order("created_at", { ascending: true }).limit(20_000), "webinar_registrations")).map(registrationFromRow);
+  const list = await inBatches(webinarIds, (ids) => allById(() => reader.from("webinar_registrations").select("*").in("webinar_id", ids), "webinar_registrations"));
+  return list.map(registrationFromRow).sort((a,b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 /** For a member without leads.work: the registrations without phone, email, question or tags (service role, after webinars.view). */
 export async function loadRegistrationsWithoutContact(db: SupabaseClient, webinarIds: readonly string[]): Promise<Registration[]> {
   if (webinarIds.length === 0) return [];
-  const list = await rows(
-    db.from("webinar_registrations").select("id, webinar_id, first_name, last_name, state, served, locale, goal, timeline, reminders_consent, reminders_opted_out_at, attended, attended_minutes, attendance_source, created_at").in("webinar_id", [...webinarIds]).limit(20_000),
+  const list = await inBatches(webinarIds, (ids) => allById(
+    () => db.from("webinar_registrations").select("id, webinar_id, first_name, last_name, state, served, locale, goal, timeline, reminders_consent, reminders_opted_out_at, attended, attended_minutes, attendance_source, created_at").in("webinar_id", ids),
     "webinar_registrations",
-  );
+  ));
   return list.map((r) => ({ ...registrationFromRow({ ...r, phone_e164: "", email: null, question: null, attribution: {} }), lastName: str(r.last_name) ? `${String(r.last_name).charAt(0)}` : null }));
 }
 
@@ -220,7 +237,8 @@ function webinarRow(input: WebinarInput): Row {
     replay_url: input.replayUrl,
     campaign_id: input.campaignId,
     live_room: input.liveRoom ?? false,
-    record_class: input.recordClass ?? true,
+    // Omitting the flag preserves the existing choice on edit. New classes default to off in SQL.
+    ...(input.recordClass === undefined ? {} : { record_class: input.recordClass }),
   };
   for (const p of PLATFORMS) row[`${p}_url`] = input.links[p] ?? null;
   return row;
@@ -381,15 +399,15 @@ export function funnelLeadFromRow(r: Row, adCampaignOf: (row: Row) => { campaign
 /** The leads that arrived from `sinceIso` on, with the Meta campaign each is credited to (the Ads Manager's cache). */
 export async function loadFunnelLeads(reader: SupabaseClient, sinceIso: string): Promise<FunnelLead[]> {
   const [list, snapshot] = await Promise.all([
-    rows(reader.from("leads").select(LEAD_COLUMNS).gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(20_000), "leads"),
+    allById(() => reader.from("leads").select(LEAD_COLUMNS).gte("created_at", sinceIso), "leads"),
     loadAdsSnapshot(reader, () => "2999-01-01").catch(() => null),
   ]);
   const index = snapshot ? attributionIndex(snapshot) : null;
-  return list.map((r) =>
+  return list.sort((a,b) => String(iso(b.created_at)).localeCompare(String(iso(a.created_at)))).map((r) =>
     funnelLeadFromRow(r, (row) => {
       const a = index ? attributeLead(adLeadFromRow(row), index) : null;
       const adLead = adLeadFromRow(row);
-      return { campaignId: a?.campaignId ?? adLead.ad?.campaignId ?? null, fromMeta: Boolean(a && a.level !== "none") || Boolean(adLead.ad?.fbclid) };
+      return { campaignId: a?.campaignId ?? adLead.ad?.campaignId ?? null, fromMeta: Boolean(a && (a.level === "ad" || a.level === "adset" || a.level === "campaign")) };
     }),
   );
 }
@@ -397,7 +415,7 @@ export async function loadFunnelLeads(reader: SupabaseClient, sinceIso: string):
 /** Of these clients, the ones with a report on file (report_pulls: only the user id is read, never the report). */
 export async function loadReportClients(reader: SupabaseClient, clientIds: readonly string[]): Promise<Set<string>> {
   if (clientIds.length === 0) return new Set();
-  const list = await rows(reader.from("report_pulls").select("user_id").in("user_id", [...new Set(clientIds)]).limit(20_000), "report_pulls").catch(() => [] as Row[]);
+  const list = await inBatches(clientIds, (ids) => allById(() => reader.from("report_pulls").select("id,user_id").eq("reconciled", true).in("user_id", ids), "report_pulls")).catch(() => [] as Row[]);
   return new Set(list.map((r) => String(r.user_id)));
 }
 
@@ -424,11 +442,19 @@ async function offerTaps(reader: SupabaseClient, webinarIds: readonly string[]):
 
 // ── What the screens receive ────────────────────────────────────────────
 
-export async function loadSummaries(reader: SupabaseClient, db: SupabaseClient, contact: boolean, now: Date): Promise<WebinarSummary[]> {
+export async function loadSummaries(reader: SupabaseClient, db: SupabaseClient, _contact: boolean, now: Date): Promise<WebinarSummary[]> {
   const webinars = await loadWebinars(reader);
   const ids = webinars.map((w) => w.id);
-  const regs = contact ? await loadRegistrations(reader, ids) : await loadRegistrationsWithoutContact(db, ids);
-  return summarize(webinars, regs, now);
+  if (!ids.length) return [];
+  const counts = await rows(db.rpc("webinar_counts", { p_ids: JSON.stringify(ids) }), "webinar_counts");
+  const byId = new Map(counts.map((c) => [String(c.webinar_id), c]));
+  return summarize(webinars, [], now).map((summary) => {
+    const c = byId.get(summary.webinar.id);
+    if (!c) throw new Error("webinar_counts: missing event");
+    return { ...summary, registered: num(c.registered), attended: num(c.attended),
+      outOfState: num(c.registered) - num(c.texas), reminders: num(c.reminders),
+      entered: num(c.entered), joined: num(c.joined), failed: num(c.failed) };
+  });
 }
 
 export async function loadDetail(reader: SupabaseClient, db: SupabaseClient, id: string, who: { contact: boolean; admin: boolean }, now: Date, origin: string = siteUrl()): Promise<WebinarDetail | null> {
@@ -439,7 +465,7 @@ export async function loadDetail(reader: SupabaseClient, db: SupabaseClient, id:
   const regs = who.contact ? await loadRegistrations(reader, [id]) : await loadRegistrationsWithoutContact(db, [id]);
   const leads = who.contact ? await webinarLeads(reader, webinar, regs) : [];
   const reportClients = await loadReportClients(reader, leads.map((l) => l.clientUserId).filter((v): v is string => Boolean(v)));
-  const messages = who.admin ? await rows(reader.from("webinar_messages").select("kind, status").eq("webinar_id", id).limit(50_000), "webinar_messages") : null;
+  const messages = who.admin ? await allById(() => reader.from("webinar_messages").select("id, kind, status").eq("webinar_id", id), "webinar_messages") : null;
   return {
     webinar,
     phase: summarize([webinar], regs, now)[0]!.phase,
@@ -489,13 +515,13 @@ export async function loadLive(reader: SupabaseClient, db: SupabaseClient, id: s
 export async function loadCampaignsView(reader: SupabaseClient, now: Date): Promise<CampaignsView> {
   const [campaignRows, costRows, purchaseRows, webinars] = await Promise.all([
     rows(reader.from("campaigns").select("*").order("start_day", { ascending: false }).limit(100), "campaigns"),
-    rows(reader.from("campaign_costs").select("*").order("day", { ascending: false }).limit(5000), "campaign_costs"),
-    rows(reader.from("client_purchases").select("*").order("day", { ascending: false }).limit(5000), "client_purchases"),
+    allById(() => reader.from("campaign_costs").select("*"), "campaign_costs"),
+    allById(() => reader.from("client_purchases").select("*"), "client_purchases"),
     loadWebinars(reader),
   ]);
   const campaigns = campaignRows.map((r) => campaignFromRow(r, webinars.filter((w) => w.campaignId === String(r.id)).map((w) => w.id)));
-  const costs = costRows.map(costFromRow);
-  const purchases = purchaseRows.map(purchaseFromRow);
+  const costs = costRows.map(costFromRow).sort((a,b) => b.day.localeCompare(a.day));
+  const purchases = purchaseRows.map(purchaseFromRow).sort((a,b) => b.day.localeCompare(a.day));
   const earliest = campaigns.reduce((min, c) => (c.startDay < min ? c.startDay : min), dayInZone(now, TEXAS_TZ));
   const since = `${addDays(earliest, -1)}T00:00:00.000Z`;
   const snapshot = await loadAdsSnapshot(reader, () => addDays(earliest, -1)).catch(() => null);
@@ -505,12 +531,12 @@ export async function loadCampaignsView(reader: SupabaseClient, now: Date): Prom
   const [reportClients, clients, charges, commissions, households, loanOfficer, upgrades] = await Promise.all([
     loadReportClients(reader, clientIds),
     signedIds.length ? loadStaffClients(reader).then((list) => list.filter((c) => signedIds.includes(c.id))) : Promise.resolve([]),
-    signedIds.length ? rows(reader.from("charges").select("id, gateway, gateway_reference").in("user_id", signedIds), "charges").catch(() => [] as Row[]) : Promise.resolve([] as Row[]),
-    signedIds.length ? rows(reader.from("monitoring_commissions").select("*").in("user_id", signedIds), "monitoring_commissions").catch(() => [] as Row[]) : Promise.resolve([] as Row[]),
-    signedIds.length ? rows(reader.from("household_members").select("primary_user_id").in("primary_user_id", signedIds), "household_members").catch(() => [] as Row[]) : Promise.resolve([] as Row[]),
-    signedIds.length ? rows(reader.from("loan_officer_requests").select("user_id").in("user_id", signedIds), "loan_officer_requests").catch(() => [] as Row[]) : Promise.resolve([] as Row[]),
+    inBatches(signedIds, (ids) => allById(() => reader.from("charges").select("id, gateway, gateway_reference").in("user_id", ids), "charges")),
+    inBatches(signedIds, (ids) => allById(() => reader.from("monitoring_commissions").select("*").in("user_id", ids), "monitoring_commissions")),
+    inBatches(signedIds, (ids) => allById(() => reader.from("household_members").select("id, primary_user_id").in("primary_user_id", ids), "household_members")),
+    inBatches(signedIds, (ids) => allById(() => reader.from("loan_officer_requests").select("id, user_id").in("user_id", ids), "loan_officer_requests")),
     // DIY → Complete upgrades: the service options' own events (docs/SERVICE-OPTIONS.md, «Counting upgrades»).
-    listUpgrades(reader, signedIds).catch(async (error) => {
+    inBatches(signedIds, (ids) => listUpgrades(reader, ids)).catch(async (error) => {
       await reportError(error, { where: "webinars:upgrades" });
       return [];
     }),
@@ -627,6 +653,10 @@ export type ReminderDeliver = (registration: Registration, message: PlannedRemin
 /** WhatsApp (text inside the 24-hour window, else the approved template) or email with the legal footer and its unsubscribe link. Never SMS. */
 export const deliverReminder: ReminderDeliver = async (registration, message) => {
   const viaHighLevel = message.channel === "whatsapp" ? highLevelWhatsAppUrl() : null;
+  if (message.channel === "whatsapp" && process.env.HIGHLEVEL_WHATSAPP_WEBHOOK_URL?.trim() &&
+      (!viaHighLevel || !process.env.HIGHLEVEL_WEBHOOK_SECRET?.trim())) {
+    return { ok:false, providerRef:null, note:"highlevel_not_ready" };
+  }
   if (viaHighLevel) {
     // Credalti's WhatsApp lives in HighLevel: hand it the one reminder (highlevelWhatsApp.ts).
     const r = await postToHighLevel(viaHighLevel, highLevelReminderPayload(registration, message));
@@ -677,13 +707,12 @@ export async function runWebinarReminders(
   const origin = siteUrl(env);
   for (const webinar of webinars) {
     summary.webinars += 1;
-    const regs = (await rows(db.from("webinar_registrations").select("*").eq("webinar_id", webinar.id).eq("reminders_consent", true).is("reminders_opted_out_at", null).limit(20_000), "webinar_registrations")).map(registrationFromRow);
+    const regs = (await allById(() => db.from("webinar_registrations").select("*").eq("webinar_id", webinar.id).eq("reminders_consent", true).is("reminders_opted_out_at", null), "webinar_registrations")).map(registrationFromRow);
     if (regs.length === 0) continue;
     const phones = [...new Set(regs.map((r) => r.phone))];
-    const [written, opts, leadRows] = await Promise.all([
-      rows(db.from("webinar_messages").select("registration_id, kind").eq("webinar_id", webinar.id), "webinar_messages"),
-      rows(db.from("message_opt_outs").select("phone_e164, kind, at").in("phone_e164", phones), "message_opt_outs"),
-      rows(db.from("leads").select("phone_e164, signed_at, last_inbound_at").in("phone_e164", phones), "leads"),
+    const [written, leadRows] = await Promise.all([
+      allById(() => db.from("webinar_messages").select("id, registration_id, kind").eq("webinar_id", webinar.id), "webinar_messages"),
+      inBatches(phones, (ids) => allById(() => db.from("leads").select("id, phone_e164, signed_at, last_inbound_at").in("phone_e164", ids), "leads")),
     ]);
     const writtenBy = new Map<string, Set<ReminderKind>>();
     for (const w of written) {
@@ -691,15 +720,9 @@ export async function runWebinarReminders(
       set.add(w.kind as ReminderKind);
       writtenBy.set(String(w.registration_id), set);
     }
-    const optsBy = new Map<string, Array<{ kind: "opt_out" | "opt_in"; at: string }>>();
-    for (const o of opts) {
-      const list = optsBy.get(String(o.phone_e164)) ?? [];
-      list.push({ kind: o.kind === "opt_in" ? "opt_in" : "opt_out", at: iso(o.at) ?? "" });
-      optsBy.set(String(o.phone_e164), list);
-    }
     const leadBy = new Map(leadRows.map((l) => [String(l.phone_e164), l]));
     const links = webinarLinks(webinar, origin);
-    for (const reg of regs) {
+    const processRegistration = async (reg: Registration) => {
       summary.registrations += 1;
       const lead = leadBy.get(reg.phone);
       // The class page's link carries the registrant's signed token (offerToken.ts), so «Fix my credit» on the phone that opens it is prefilled.
@@ -709,14 +732,14 @@ export async function runWebinarReminders(
       const room = webinar.liveRoom && env.UNSUBSCRIBE_SECRET ? roomUrl(origin, webinar.slug, makePass("reg", reg.id, webinar.id, env.UNSUBSCRIBE_SECRET)) : undefined;
       const plan = planReminder(webinar, reg, { page, signup: links.signup, ...(room ? { room } : {}) }, {
         now,
-        optedOut: currentOptOut(optsBy.get(reg.phone) ?? []) !== null,
+        optedOut: false, // Verify both identities just before claiming a due reminder below.
         written: writtenBy.get(reg.id) ?? new Set(),
         signedUp: Boolean(lead?.signed_at),
         channels,
         lastInboundAt: iso(lead?.last_inbound_at),
         emailReady: Boolean(reg.email && webinarUnsubscribeUrl(reg.id, env) && env.NEXT_PUBLIC_COMPANY_ADDRESS),
       });
-      if (!plan.ok) continue;
+      if (!plan.ok || await contactOptedOut(db, { phone: reg.phone })) return;
       const message = plan.reminder;
       const { data: claimed, error: claimError } = await db
         .from("webinar_messages")
@@ -726,24 +749,35 @@ export async function runWebinarReminders(
       if (claimError) {
         if (claimError.code === "23505") {
           summary.duplicates += 1;
-          continue;
+          return;
         }
         throw new Error(`webinar_messages: ${claimError.message}`);
       }
       let result: ReminderDelivery;
       try {
-        result = await deliver(reg, message);
+        result = await contactOptedOut(db, {phone:reg.phone})
+          ? {ok:false, providerRef:null, note:"opted_out"}
+          : await deliver(reg, message);
       } catch (e) {
         await reportError(e, { where: "webinars:deliver", extra: { dedupeKey: message.dedupeKey } });
         result = { ok: false, providerRef: null, note: (e as Error).message.slice(0, 200) };
       }
-      await db
+      const receipt = await db
         .from("webinar_messages")
-        .update({ status: result.ok ? "sent" : "failed", sent_at: now.toISOString(), provider_ref: result.providerRef, note: result.note ?? null })
+        .update({ status: result.ok ? "sent" : "failed", sent_at: result.ok ? now.toISOString() : null, provider_ref: result.providerRef, note: result.note ?? null })
         .eq("id", String((claimed as Row).id))
-        .eq("status", "sending");
+        .eq("status", "sending").select("id").single();
+      if (receipt.error || !receipt.data) throw new Error("Could not record webinar delivery outcome");
       if (result.ok) summary.sent += 1;
       else summary.failed += 1;
+    };
+    // Bound concurrent provider calls and drain each batch before returning.
+    // A failed claim/read stops future batches. Dedupe prevents a duplicate
+    // send if the receipt write was the operation that failed.
+    for (let i = 0; i < regs.length; i += 4) {
+      const outcomes = await Promise.allSettled(regs.slice(i, i + 4).map(processRegistration));
+      const failed = outcomes.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
     }
   }
   return summary;

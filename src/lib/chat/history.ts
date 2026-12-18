@@ -107,6 +107,10 @@ export interface StoreRow {
   source: ChatSource;
   text: string;
   externalId?: string | null;
+  /** Provider timestamp for delayed inbound messages. Receive time would reopen a stale reply window. */
+  inboundAt?: string;
+  /** Webhooks should retry a storage outage, but not a duplicate provider message. */
+  retryOnFailure?: boolean;
   /** The teammate writing it. Stored only with source "human". */
   authorName?: string | null;
 }
@@ -124,9 +128,11 @@ export async function storeMessage(db: SupabaseClient, row: StoreRow): Promise<b
     source: row.source,
     body: text,
     external_id: row.externalId ?? null,
+    ...(row.inboundAt && row.role === "user" ? { created_at: row.inboundAt } : {}),
     // Sent only when there is a name, so rows written by the assistant or the client
     // are stored the same way on a database without the column (before 0009).
     ...(authorName ? { author_name: authorName } : {}),
   });
+  if (error && row.retryOnFailure && error.code !== "23505") throw new Error("Could not persist the inbound chat message");
   return !error;
 }

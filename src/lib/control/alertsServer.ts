@@ -3,6 +3,7 @@ import { handoffReason } from "../leads/autopilot";
 import { firstTouchLine, waitingMinutes, waitingSince } from "../leads/inbox";
 import { loadLeads } from "../leads/inboxServer";
 import { pushConfig, sendTickle, type PushConfig } from "../push/webPush";
+import { byIdBatch, readPages } from "../staff/pages";
 import { isStaffRole } from "../staff/permissions";
 import { normalizeStaffLocale, type StaffLocale } from "../staff/i18n/locale";
 import type { StaffMember } from "../staff/access";
@@ -63,9 +64,9 @@ export interface AlertTarget {
 /** Every active member, with their topics and their console language. */
 export async function loadAlertMembers(db: SupabaseClient): Promise<Array<AlertMember & { locale: StaffLocale }>> {
   const [members, topics, prefs] = await Promise.all([
-    rows(db.from("staff_members").select("user_id, handle, role, active").eq("active", true), "staff_members"),
-    rows(db.from("staff_alert_topics").select("*"), "staff_alert_topics"),
-    rows(db.from("staff_preferences").select("user_id, locale"), "staff_preferences"),
+    readPages(db.from("staff_members").select("user_id, handle, role, active").eq("active", true), "staff_members"),
+    readPages(db.from("staff_alert_topics").select("*"), "staff_alert_topics"),
+    readPages(db.from("staff_preferences").select("user_id, locale"), "staff_preferences"),
   ]);
   const localeOf = new Map(prefs.map((p) => [String(p.user_id), normalizeStaffLocale(p.locale) ?? "en"]));
   return members
@@ -84,33 +85,67 @@ export interface DeliveryResult {
   pushed: number;
 }
 
-/** Records each alert once per member, then wakes each member's subscribed browsers once. */
-export async function deliverAlerts(db: SupabaseClient, targets: readonly AlertTarget[], now: Date, push: { config: PushConfig | null; fetcher?: typeof fetch } = { config: pushConfig() }): Promise<DeliveryResult> {
-  const fresh = new Map<string, string[]>();
+const ALERT_WINDOW = 30 * MIN;
+export const ALERT_PAGE = 50;
+type PushOptions = { config: PushConfig | null; fetcher?: typeof fetch };
+
+/**
+ * One durable row per member and alert. Ignore duplicate keys only. A database
+ * failure must fail the sweep, not look like an empty queue.
+ */
+export async function deliverAlerts(
+  db: SupabaseClient,
+  targets: readonly AlertTarget[],
+  now: Date,
+  push: PushOptions = { config: pushConfig() },
+  retryMembers: readonly AlertMember[] = [],
+): Promise<DeliveryResult> {
   let created = 0;
-  for (const t of targets) {
-    const { data, error } = await db
-      .from("staff_alerts")
-      .insert({ user_id: t.member.userId, topic: t.topic, dedupe_key: t.key, title: t.text.title.slice(0, 140), body: t.text.body.slice(0, 300), url: t.url, created_at: now.toISOString() })
-      .select("id")
-      .single();
-    if (error || !data) continue; // Already told (the unique key), or the row could not be written.
-    created += 1;
-    fresh.set(t.member.userId, [...(fresh.get(t.member.userId) ?? []), String((data as Row).id)]);
+  for (let i = 0; i < targets.length; i += 100) {
+    const batch = targets.slice(i, i + 100).map((t) => ({
+      user_id: t.member.userId, topic: t.topic, dedupe_key: t.key, title: t.text.title.slice(0, 140),
+      body: t.text.body.slice(0, 300), url: t.url, created_at: now.toISOString(),
+    }));
+    const inserted = await rows(db.from("staff_alerts").upsert(batch, { onConflict: "user_id,dedupe_key", ignoreDuplicates: true }).select("id"), "staff_alerts");
+    created += inserted.length;
   }
   let pushed = 0;
-  if (!push.config || fresh.size === 0) return { created, pushed };
-  for (const [userId, ids] of fresh) {
-    const subs = await rows(db.from("staff_push_subscriptions").select("id, endpoint").eq("user_id", userId).is("revoked_at", null), "staff_push_subscriptions");
-    let any = false;
-    for (const sub of subs) {
+  if (!push.config) return { created, pushed };
+
+  // The delivery queue is independent of this sweep's inserts. Retry a failed
+  // tickle on the next sweep, or an accepted one still unseen after five minutes.
+  // This also recovers one-off escalations, which never recur as candidates.
+  const members = new Map<string, AlertMember>();
+  for (const t of targets) members.set(t.member.userId, t.member);
+  for (const m of retryMembers) members.set(m.userId, m);
+  const subs = await byIdBatch([...members.keys()], (batch) => readPages(
+    db.from("staff_push_subscriptions").select("id, user_id, endpoint").in("user_id", batch).is("revoked_at", null),
+    "staff_push_subscriptions",
+  ));
+  const eligible = await byIdBatch([...new Set(subs.map((s) => String(s.user_id)))], (batch) => readPages(
+    db.from("staff_alerts").select("id, user_id, topic").in("user_id", batch).is("seen_at", null)
+      .gte("created_at", new Date(now.getTime() - ALERT_WINDOW).toISOString())
+      .or(`pushed_at.is.null,pushed_at.lt.${new Date(now.getTime() - 5 * MIN).toISOString()}`),
+    "staff_alerts",
+  ));
+  const pending = new Map<string, string[]>();
+  for (const row of eligible) {
+    const member = members.get(String(row.user_id));
+    if (!member || !(row.topic === "test" || topicsFor(member.role).some((t) => t === row.topic && member.prefs[t].enabled))) continue;
+    const ids = pending.get(member.userId) ?? [];
+    ids.push(String(row.id));
+    pending.set(member.userId, ids);
+  }
+  for (const [userId, ids] of pending) {
+    let accepted = false;
+    for (const sub of subs.filter((s) => s.user_id === userId)) {
       const outcome = await sendTickle(String(sub.endpoint), push.config, push.fetcher, now);
-      if (outcome.ok) any = true;
-      if (outcome.gone) await db.from("staff_push_subscriptions").update({ revoked_at: now.toISOString() }).eq("id", sub.id);
+      if (outcome.ok) accepted = true;
+      if (outcome.gone) await rows(db.from("staff_push_subscriptions").update({ revoked_at: now.toISOString() }).eq("id", sub.id).eq("user_id", userId), "staff_push_subscriptions");
     }
-    if (any) {
+    if (accepted) {
       pushed += 1;
-      await db.from("staff_alerts").update({ pushed_at: now.toISOString() }).in("id", ids);
+      await byIdBatch(ids, (batch) => rows(db.from("staff_alerts").update({ pushed_at: now.toISOString() }).eq("user_id", userId).in("id", batch), "staff_alerts"));
     }
   }
   return { created, pushed };
@@ -129,7 +164,7 @@ export interface SweepResult extends DeliveryResult {
 export async function sweepAlerts(db: SupabaseClient, now: Date, push?: { config: PushConfig | null; fetcher?: typeof fetch }): Promise<SweepResult> {
   const members = await loadAlertMembers(db);
   const listening = members.filter((m) => ALERT_TOPICS.some((t) => m.prefs[t].enabled && topicsFor(m.role).includes(t)));
-  if (listening.length === 0) return { candidates: 0, created: 0, pushed: 0 };
+  if (listening.length === 0) return { candidates: 0, ...await deliverAlerts(db, [], now, push, members) };
   const targets: AlertTarget[] = [];
   const add = (topic: AlertTopic, subject: Parameters<typeof alertRecipients>[0], key: string, url: string, words: (locale: StaffLocale) => AlertText) => {
     for (const member of alertRecipients({ ...subject, topic }, listening)) {
@@ -151,7 +186,7 @@ export async function sweepAlerts(db: SupabaseClient, now: Date, push?: { config
   }
 
   // Complaints the lead autopilot handed to a person.
-  const handoffs = await rows(db.from("lead_auto_messages").select("id, lead_id, reason, created_at").eq("kind", "handoff").eq("reason", "complaint").gte("created_at", new Date(now.getTime() - 24 * HOUR).toISOString()), "lead_auto_messages");
+  const handoffs = await readPages(db.from("lead_auto_messages").select("id, lead_id, reason, created_at").eq("kind", "handoff").eq("reason", "complaint").gte("created_at", new Date(now.getTime() - 24 * HOUR).toISOString()), "lead_auto_messages");
   const leadById = new Map(leads.map((l) => [l.id, l]));
   for (const h of handoffs) {
     const lead = leadById.get(String(h.lead_id));
@@ -160,18 +195,18 @@ export async function sweepAlerts(db: SupabaseClient, now: Date, push?: { config
   }
 
   // A client's own words that read as a complaint (the app's chat and WhatsApp), last 2 hours.
-  const clientMessages = await rows(
-    db.from("chat_messages").select("id, user_id, body, created_at").eq("role", "user").gte("created_at", new Date(now.getTime() - 2 * HOUR).toISOString()).limit(500),
+  const clientMessages = await readPages(
+    db.from("chat_messages").select("id, user_id, body, created_at").eq("role", "user").gte("created_at", new Date(now.getTime() - 2 * HOUR).toISOString()),
     "chat_messages",
   );
   const complaints = clientMessages.filter((m) => m.user_id && handoffReason(String(m.body)) === "complaint");
-  const partnerNotes = await rows(db.from("partner_team_notes").select("id, user_id, author_first_name, created_at").eq("author_kind", "partner").gte("created_at", new Date(now.getTime() - 24 * HOUR).toISOString()), "partner_team_notes");
+  const partnerNotes = await readPages(db.from("partner_team_notes").select("id, user_id, author_first_name, created_at").eq("author_kind", "partner").gte("created_at", new Date(now.getTime() - 24 * HOUR).toISOString()), "partner_team_notes");
   const clientIds = [...new Set([...complaints.map((m) => String(m.user_id)), ...partnerNotes.map((n) => String(n.user_id))])];
   if (clientIds.length > 0) {
     const [assignments, profiles, staff] = await Promise.all([
-      rows(db.from("client_assignments").select("user_id, staff_user_id").in("user_id", clientIds), "client_assignments"),
-      rows(db.from("profiles").select("id, full_name").in("id", clientIds), "profiles"),
-      rows(db.from("staff_members").select("user_id, handle"), "staff_members"),
+      byIdBatch(clientIds, (batch) => rows(db.from("client_assignments").select("user_id, staff_user_id").in("user_id", batch), "client_assignments")),
+      byIdBatch(clientIds, (batch) => rows(db.from("profiles").select("id, full_name").in("id", batch), "profiles")),
+      readPages(db.from("staff_members").select("user_id, handle"), "staff_members"),
     ]);
     const handleOf = new Map(staff.map((s) => [String(s.user_id), String(s.handle)]));
     const specialistOf = new Map(assignments.map((a) => [String(a.user_id), a.staff_user_id ? (handleOf.get(String(a.staff_user_id)) ?? null) : null]));
@@ -188,7 +223,7 @@ export async function sweepAlerts(db: SupabaseClient, now: Date, push?: { config
     }
   }
 
-  const delivered = await deliverAlerts(db, targets, now, push);
+  const delivered = await deliverAlerts(db, targets, now, push, members);
   return { candidates: targets.length, ...delivered };
 }
 
@@ -219,12 +254,35 @@ export async function escalateToOwner(
   return { id, alerted: delivered.created };
 }
 
-/** For the service worker: the member's alerts pushed in the last half hour and not shown yet. Marks them shown. */
-export async function takePendingAlerts(db: SupabaseClient, userId: string, now: Date): Promise<Array<{ id: string; title: string; body: string | null; url: string }>> {
-  const list = await rows(
-    db.from("staff_alerts").select("id, title, body, url").eq("user_id", userId).is("seen_at", null).gte("created_at", new Date(now.getTime() - 30 * MIN).toISOString()).order("created_at", { ascending: false }).limit(3),
-    "staff_alerts",
-  );
-  if (list.length > 0) await db.from("staff_alerts").update({ seen_at: now.toISOString() }).in("id", list.map((a) => a.id));
-  return list.map((a) => ({ id: String(a.id), title: String(a.title), body: (a.body as string | null) ?? null, url: String(a.url) }));
+/** Read with the staff session so a reassignment also takes effect on queued alerts. */
+export async function visibleAlerts(reader: SupabaseClient, member: StaffMember, alerts: Row[]): Promise<Row[]> {
+  if (member.role === "admin") return alerts;
+  const sales = member.role === "sales";
+  const prefix = sales ? "/equipo/leads?lead=" : "/equipo/clientes/";
+  const subject = (a: Row) => String(a.url).startsWith(prefix) ? String(a.url).slice(prefix.length) : "";
+  const ids = [...new Set(alerts.map(subject).filter((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)))];
+  const visible = await byIdBatch(ids, (batch) => sales
+    ? rows(reader.from("leads").select("id").in("id", batch), "leads")
+    : rows(reader.from("client_assignments").select("user_id").eq("staff_user_id", member.userId).in("user_id", batch), "client_assignments"));
+  const allowed = new Set(visible.map((row) => String(sales ? row.id : row.user_id)));
+  return alerts.filter((a) => a.topic === "test" || (topicsFor(member.role).some((t) => t === a.topic) && allowed.has(subject(a))));
+}
+
+/** A cursor survives each page's acknowledgments. Reading alone never consumes a notification. */
+export async function pendingAlerts(reader: SupabaseClient, member: StaffMember, now: Date, after: string | null) {
+  const prefs = await loadAlertPrefs(reader, member.userId);
+  const enabled = topicsFor(member.role).filter((t) => prefs[t].enabled);
+  const query = reader.from("staff_alerts").select("id, topic, title, body, url")
+    .eq("user_id", member.userId).in("topic", [...enabled, "test"]).is("seen_at", null)
+    .gte("created_at", new Date(now.getTime() - ALERT_WINDOW).toISOString()).order("id").limit(ALERT_PAGE + 1);
+  if (after) query.gt("id", after);
+  const list = await rows(query, "staff_alerts");
+  const alerts = await visibleAlerts(reader, member, list.slice(0, ALERT_PAGE));
+  return { alerts, next: list.length > ALERT_PAGE ? String(list[ALERT_PAGE - 1]!.id) : null };
+}
+
+/** Only the signed-in member's successfully displayed IDs. Replays are harmless. */
+export async function acknowledgeAlerts(db: SupabaseClient, userId: string, ids: string[], now: Date): Promise<void> {
+  await rows(db.from("staff_alerts").update({ seen_at: now.toISOString() })
+    .eq("user_id", userId).is("seen_at", null).in("id", ids), "staff_alerts");
 }

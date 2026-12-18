@@ -171,6 +171,14 @@ describe("video: who may do what (routes)", () => {
     expect(piece.status).toBe(200);
     const pieceId = String((piece.body.piece as { id: string }).id);
     expect((await post({ action: "link_piece", id: project.id, pieceId })).status).toBe(200);
+    expect((await post({ action: "publish", id: project.id, pieceId })).status).toBe(422);
+    expect((await content.POST(request("/api/staff/content", { action: "submit", id: pieceId }))).status).toBe(200);
+    expect((await post({ action: "publish", id: project.id, pieceId })).status).toBe(422);
+    // The storage API isn't emulated. Record the metadata it would have confirmed.
+    const record = project.exports[0]!;
+    await h.sql(`insert into public.content_assets (id, piece_id, kind, ref, name, media_type, bytes, added_by_handle)
+      values ('as_videohandoff', $1, 'upload', $2, $3, 'video/mp4', $4, 'marta')`,
+      [pieceId, `${pieceId}/video.mp4`, `video-${record.id}.mp4`, record.bytes]);
     const published = await post({ action: "publish", id: project.id, pieceId });
     expect(published.status, JSON.stringify(published.body)).toBe(200);
     expect((published.body.project as VideoProject).status).toBe("published");

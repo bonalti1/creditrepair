@@ -1,10 +1,69 @@
-# Two ways to work with Credalti: Credalti Complete and Credalti DIY
+# Credalti service options
 
-Each client chooses how the service is delivered, **once Credalti DIY is
-launched**: at launch only Credalti Complete is sold (see "Launch: only
-Credalti Complete" below). The choice is theirs, it is
-recorded, and it decides the agreement they sign, how they are billed, what
-the app shows them and what the team does for them.
+## Launch: only Credalti Complete
+
+**January enrollment is for Credalti Complete only.** The client reviews the
+report and identifies each inaccuracy. The team prepares and mails the
+letters. The signed Complete plan sets the price and timing for completed
+work. Credit monitoring is a separate subscription.
+
+### What to check in January
+
+- The website, signup, onboarding, invitations, webinars, private review
+  videos and Alti offer only Complete in English and Spanish. Old links
+  containing `option=diy` or `o=diy` open Complete without a comparison.
+- Administrators can manage Complete plans in `/equipo/planes`. The January
+  release has no DIY launch switch in the console. An API request to enable
+  public DIY sales cannot turn them on.
+- The team can still prepare and test DIY plans internally. Staff cannot
+  assign a new DIY offer to an individual client. The staff plan API returns
+  HTTP 409 and leaves any existing Complete offer intact.
+- Existing signed agreements continue to govern service and billing. A
+  previously signed DIY client keeps that service. Recorded options,
+  payments, reports and historical statistics stay intact.
+- The DIY agreement approval belongs under **Later** on
+  `/equipo/lanzamiento`. The Complete agreement and each offered Complete
+  plan still require their own approvals.
+
+### How the release is enforced
+
+`DIY_PUBLIC_RELEASE_ENABLED` in `src/lib/service/diyLaunch.ts` is a source
+constant set to `false` for January. A database setting, a browser cookie,
+an environment variable or a saved invitation cannot override it.
+`src/lib/service/diyLaunchServer.ts` supplies the effective offer through
+`diyOffered()` and the layout's `DiyOfferProvider`.
+
+Migration `0049_diy_launch.sql` preserves the administrator's recorded
+choice in `diy_launch_changes` and exposes it through `public.diy_offered()`.
+This history alone cannot establish public availability. The application
+also checks the release constant. `POST /api/service-option` rejects a new
+DIY choice with HTTP 409. Agreement routes apply `offerableOption` to
+unsigned choices before preparing a contract.
+
+### Future DIY release
+
+A later release needs all of the following steps. None belongs on the
+January sales checklist.
+
+1. Have counsel review the DIY terms, billing model, sales channels and
+   plan version. Record approval of the exact plan version. After approval,
+   set `NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION` to the reviewed
+   `DIY_AGREEMENT_VERSION` and verify that an approved DIY plan is active.
+2. Review the last administrator choice saved in each environment. Verify
+   the stored choice is off before deploying a build that can honor it.
+   A previously saved on state could expose DIY early.
+3. Review a code change setting `DIY_PUBLIC_RELEASE_ENABLED` to `true`.
+   Test both choices in staging, including old links, agreement signatures,
+   billing, and existing clients. A reviewed build and deployment are
+   required to restore the administrator control.
+4. Only in that future release, an administrator can enable the original
+   public offer switch on `/equipo/planes` after the approvals are verified.
+   Confirm the effective state in both languages before announcing DIY.
+
+### Internal reference for the future offer
+
+The comparison below describes the retained product. Keep it out of
+January sales materials.
 
 | | **Credalti Complete** · Done for you | **Credalti DIY** · Do it yourself, guided by Alti |
 | --- | --- | --- |
@@ -18,70 +77,11 @@ the app shows them and what the team does for them.
 
 Names, subtitles and "Who it's for" are in `src/lib/service/options.ts`
 (`OPTION_NAME`, `OPTION_SUBTITLE`, `OPTION_FOR`) and are used everywhere.
-Complete is always listed first. Every comparison carries the line "Start
-with DIY, upgrade anytime and keep everything you've done", the price of each
-option from its offered plan (or "Price set by the team" when none is offered,
-as in the demo), and the note that credit monitoring is a separate monthly
-subscription (`NEXT_PUBLIC_MONITORING_PRICE`) on which Credalti earns a
-commission. The monitoring provider is named (IdentityIQ) only when
-`NEXT_PUBLIC_MONITORING_SIGNUP_URL` is set, the existing partner-name rule.
-
-## Launch: only Credalti Complete
-
-The owner's decision (2026-12-04): **at launch only Credalti Complete is
-sold.** Credalti DIY keeps being built and tested by the team and is
-announced later, by flipping one switch: **"Offer Credalti DIY to the
-public"** on `/equipo/planes` (administrators only). Default: **Off**.
-
-- **Where it lives.** Migration `0049_diy_launch.sql`: the append-only
-  `diy_launch_changes` (who turned it on or off, and when; the newest row is
-  the state; no row means Off) and `public.diy_offered()`. Row level
-  security: administrators insert as themselves and read the history; the
-  server reads it with the service role (`src/lib/service/diyLaunchServer.ts`,
-  a few seconds of memory per server, cleared on a change) and hands it down:
-  the root layout's `DiyOfferProvider` for client screens, `diyOffered()` for
-  server pages and routes. No `NEXT_PUBLIC_` variable, no rebuild: it changes
-  at once. Anything that cannot be read is Off. In the demo it is a cookie in
-  this browser (`demo_diy_public`), set by the demo's `/equipo/planes`.
-- **Off: what the public and clients see.** Only Credalti Complete,
-  everywhere: the website (home, `/precios` and `/como-funciona` show one
-  Complete card, no comparison; FAQ, hero, footer line, metadata), the SEO
-  guides, the signup chat (no option step: straight from the report to
-  Complete's plan), onboarding (no comparison), the video page `/v/<token>`
-  (only «Get started · Complete»), `/live`, the classes and their reminders
-  and scripts (the moderator's messages and the host's call to action
-  present Complete alone), Ask Alti and Alti in the app (Complete only; a
-  model reply naming DIY is replaced), sales' invitation and its "what you
-  can say", the video review's script, and More → My option (their package,
-  nothing to switch to). A link with `option=diy` or `o=diy` opens Complete
-  without a word (`linkOption`, `offerableOption` in
-  `src/lib/service/diyLaunch.ts`). Never "start with DIY", never "upgrade
-  anytime", never a hint of a cheaper option. The words are
-  `siteCopy(locale, diy)`, `liveCopy(locale, diy)` and the `withDiy`
-  overlays; the Off words are the defaults.
-- **The server enforces it.** `POST /api/service-option` refuses DIY
-  (`diy_not_offered`, 409) unless the client already signed DIY; the
-  agreement routes (`/api/agreement`, `acknowledge`, `sign`) treat a DIY
-  choice as Complete while it is Off (`offerableOption`).
-- **Never bypasses the attorney.** DIY is signed only when the switch is On
-  **and** the gate is met: `NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION` is
-  `DIY_AGREEMENT_VERSION` and an approved DIY plan is offered
-  (`readiness.ts`, unchanged). With the switch On and the gate not met, the
-  card on `/equipo/planes` lists what is missing (`diyGateMissing`).
-- **The team keeps DIY.** Plans (DIY plans can be built, approved and offered;
-  they carry «Not launched · hidden from clients»), the option badge and
-  filter, the accounting and scorecard splits, the demo's DIY clients.
-  Clients who already signed DIY keep their service untouched: the switch
-  only decides new offers.
-- **Launch checklist.** `diy_agreement_approved` is "later" (not for launch)
-  while the switch is Off and "required" once it is On; the switch itself is
-  the item `diy_public` ("ready" while Off; On, it needs the gate).
-- **On: exactly as before.** Every comparison, "Start with DIY, upgrade
-  anytime", the option step and the DIY lines come back. The rest of this
-  document describes that state.
-- **Tests.** `src/lib/__tests__/diyLaunch.test.ts` scans every public and
-  client copy module and the rendered pieces with the switch Off and fails on
-  "DIY", "hazlo tú" and the comparison's lines.
+In the future comparison, Complete appears first. The price comes from
+each offered plan, and the screen explains that credit monitoring is a
+separate monthly subscription (`NEXT_PUBLIC_MONITORING_PRICE`). Verify
+the provider name, pricing and commission disclosures against the current
+partner agreement before releasing that comparison.
 
 ## The owner's decisions (2026-11-25)
 
@@ -111,8 +111,8 @@ Recorded as the owner reported them; not legal advice.
 
 ## Where the choice is made
 
-Only while "Offer Credalti DIY to the public" is On (above). While it is
-Off, none of these show a choice: everyone gets Credalti Complete.
+These choices apply only after a reviewed future release and activation
+of the public offer. January signup goes directly to Complete.
 
 - **Signup chat** (`/registro`): after the report step and before the plan, a
   side-by-side comparison with one button per option and an "Ask Alti"
@@ -136,10 +136,9 @@ Off, none of these show a choice: everyone gets Credalti Complete.
 The choice is written by the server (`POST /api/service-option`,
 `src/lib/service/server.ts`) to `client_service_options`, with every change
 in the append-only `service_option_changes` and an `events` row. The option
-that applies is the **signed agreement in force**, else the chosen option,
-else Credalti Complete (`effectiveOption`). `NEXT_PUBLIC_SERVICE_MODE` is
-retired: there is no global switch any more (`src/lib/service/mode.ts` keeps
-only the type and the default).
+that applies follows the **signed agreement in force**. An unsigned choice
+can apply only when that option is available. The default is Complete.
+`NEXT_PUBLIC_SERVICE_MODE` is retired.
 
 ## The agreements
 
@@ -227,7 +226,7 @@ messages or turned reminders off (`UpgradeOffer.tsx`, `firstTimeFor`):
   are cancelled, since the team now mails every letter. Billing switches at
   the next cycle without a double charge: Complete charges wait for their own
   window and work, and full service's 30-day spacing counts the DIY charges.
-- **Complete → DIY (downgrade).** The same, the other way. The DIY
+- **Complete → DIY (future release only).** The DIY
   subscription's first period starts at the later of the new window's end and
   30 days after the last charge under the earlier agreement.
 - Until the new agreement is signed, the one in force keeps governing (work
@@ -250,31 +249,20 @@ always labelled "Alti · AI assistant".
 
 ## Demo
 
-Demo mode starts with the switch Off, like a fresh launch: the public pages
-show Credalti Complete only. Turn it on in the demo's `/equipo/planes` (kept
-in this browser) to see both options with labelled sample data. Three demo DIY
-clients: Valeria (c70, mailed her round herself), Arturo (c71, letters
-prepared 16 days ago, a question waiting, the follow-up for sales) and Celia
-(c72, an open "Mail them for me" request). The demo plan catalogue has a DIY
-plan ("Credalti DIY · monthly", $39 a month, $4 per letter mailed); the
-comparison shows "Price set by the team" because no demo plan is approved.
+The January demo shows Complete to new clients. A saved demo cookie cannot
+enable a second offer. Staff can inspect retained synthetic DIY cases
+internally, including Valeria (c70), Arturo (c71) and Celia (c72). Their
+example prices and mailing requests are test data.
 
 ## What the owner must do
 
-1. Set the prices on `/equipo/planes`: the Credalti Complete plans (new
-   monthly plans default to "charge when the month's round is mailed"); for
-   launch that is all. Before announcing DIY: at least one Credalti DIY plan
-   (monthly amount, the most it can cost, the fee per letter for "Mail them
-   for me").
-2. Have the attorney approve each plan version's contract text, record the
-   approval, then offer it. Nothing is offered before.
-3. Have the attorney approve the Credalti DIY agreement text
-   (`DIY_AGREEMENT_VERSION`), then set
-   `NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION` to it. Until then nobody can
-   sign DIY. Not needed for launch while the switch is Off.
-4. **Launch with "Offer Credalti DIY to the public" Off** (the default). On
-   announcement day: approve the DIY agreement and a DIY plan, then turn it
-   on in `/equipo/planes`. The card says what is still missing.
-5. Run migrations `0042_service_options.sql` and `0049_diy_launch.sql`
-   (`npm run db:setup-sql` already includes them in `supabase/setup.sql`).
-6. Remove `NEXT_PUBLIC_SERVICE_MODE` from the environment; it does nothing now.
+1. For January, obtain approval of the Complete agreement and each
+   Complete plan version to be offered. Record those approvals and select
+   the approved Complete default in `/equipo/planes`.
+2. Follow [GO-LIVE.md](GO-LIVE.md) for deployment, migration order and
+   release checks. Keep the service option and launch history migrations
+   (`0042` and `0049`) in the database.
+3. Test enrollment in English and Spanish using a new invitation and an
+   older DIY link. Both must lead to Complete. Confirm the console has no
+   DIY launch control and that existing signed clients retain their terms.
+4. For a later DIY launch, use the [future release procedure](#future-diy-release).

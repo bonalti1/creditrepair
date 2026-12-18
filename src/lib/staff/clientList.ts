@@ -135,7 +135,8 @@ export function filterRows(rows: ClientRow[], filters: ClientFilters, viewer: Vi
     if (filters.mine && !isMine(viewer, client)) return false;
     if (filters.stage && stage !== filters.stage) return false;
     if (filters.notice === "any" && exceptions.length === 0) return false;
-    if (filters.notice && filters.notice !== "any" && !exceptions.some((e) => e.kind === filters.notice)) return false;
+    if (filters.notice === "payments" && !exceptions.some((e) => e.kind === "payment_past_due" || e.kind === "payment_method_missing")) return false;
+    if (filters.notice && filters.notice !== "payments" && filters.notice !== "any" && !exceptions.some((e) => e.kind === filters.notice)) return false;
     if (filters.assigned === "none" && client.assignedTo) return false;
     if (filters.assigned && filters.assigned !== "none" && client.assignedTo !== filters.assigned) return false;
     if (filters.seller && client.salesperson !== filters.seller) return false;

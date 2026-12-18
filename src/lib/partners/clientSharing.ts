@@ -29,7 +29,7 @@ export interface ClientPartner {
 export interface ClientSharingState {
   partners: ClientPartner[];
   views: Array<{ partnerId: string; at: string }>;
-  history: Array<{ partnerId: string; level: ShareLevel; previousLevel: ShareLevel; at: string }>;
+  history: Array<{ partnerId: string; level: ShareLevel; previousLevel: ShareLevel; homeReady?: boolean; at: string }>;
   counts: { disputing: number; noLongerReported: number } | null;
   me: { name: string; goal: string | null };
   /** A partner's requests to follow the client's progress (migration 0033). */
@@ -81,6 +81,7 @@ export function useClientSharing() {
       const res = await fetch("/api/sharing", { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
       setState((await res.json()) as ClientSharingState);
+      setFailed(false);
     } catch {
       setFailed(true);
     }
@@ -104,7 +105,7 @@ export function useClientSharing() {
         const res = await fetch("/api/sharing", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "set", ...target, level, locale, version: SHARING_CONSENT_VERSION, textHash }),
+          body: JSON.stringify({ action: "set", ...target, level, locale, version: SHARING_CONSENT_VERSION, ...(level === "none" ? {} : { textHash }) }),
         });
         const body = (await res.json().catch(() => ({}))) as { unchanged?: boolean; code?: string; error?: string };
         await reload();

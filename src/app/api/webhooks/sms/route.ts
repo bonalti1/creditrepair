@@ -52,16 +52,20 @@ export async function POST(req: Request) {
   const text = (params.Body ?? "").slice(0, 500);
   const sid = (params.MessageSid ?? params.SmsSid ?? "").slice(0, 80);
   const db = getAdminClient();
-  if (!phone || !db) return twiml();
+  if (!phone) return twiml();
+  if (!db) return new Response("Storage unavailable", { status: 503 });
   try {
     const opt = parseOptKeyword(text);
     if (opt) {
-      await db.from("live_sms_opt_outs").insert({ phone_e164: phone, kind: opt.kind, keyword: opt.keyword.slice(0, 20) });
+      if (opt.kind === "opt_in" && !sid) return twiml();
+      const { error } = await db.from("live_sms_opt_outs").insert({ phone_e164: phone, kind: opt.kind, keyword: opt.keyword.slice(0, 20), inbound_ref: sid || null });
+      if (error && !(sid && error.code === "23505")) throw new Error("Could not save SMS preferences");
       return twiml();
     }
     const match = keywordOf(text);
     if (!match) return twiml();
-    const { data: profile } = await db.from("profiles").select("id").eq("phone_e164", phone).maybeSingle();
+    const { data: profile, error } = await db.from("profiles").select("id").eq("phone_e164", phone).maybeSingle();
+    if (error) throw new Error("Could not verify SMS recipient");
     if (profile) return twiml();
     const now = new Date();
     await ensureFunnelLead(db, { phone, channel: "sms", origin: { tag: "webinar", platform: "sms", keyword: match.keyword.word, campaign: match.campaign, src: "sms" }, locale: match.keyword.locale, now });
@@ -72,6 +76,7 @@ export async function POST(req: Request) {
     );
   } catch (error) {
     await reportError(error, { where: "api/webhooks/sms" });
+    return new Response("Please retry", { status: 503 });
   }
   return twiml();
 }

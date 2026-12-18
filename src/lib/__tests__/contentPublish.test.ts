@@ -143,7 +143,7 @@ describe("publishing: TikTok and YouTube", () => {
   it("TikTok posts privately until the app is audited, and never re-sends an accepted post", async () => {
     const { http, calls } = mock([{ body: { data: { publish_id: "PUB1" }, error: { code: "ok" } } }]);
     const out = await tiktokProvider.publish(job({ channel: "tiktok", media: [{ url: "https://s/v.mp4", mediaType: "video/mp4", altText: "" }] }), conn({ provider: "tiktok", account: { displayName: "credalti" } }), http, NOENV);
-    expect(out).toMatchObject({ ok: true, externalId: "PUB1", url: "https://www.tiktok.com/@credalti" });
+    expect(out).toMatchObject({ ok: true, pending: true, externalId: "PUB1", url: null });
     expect(out.ok && out.note).toMatch(/private/);
     expect(JSON.parse(calls[0]!.body!).post_info.privacy_level).toBe("SELF_ONLY");
     expect(calls[0]!.headers.authorization).toBe("Bearer TOKEN");
@@ -151,6 +151,18 @@ describe("publishing: TikTok and YouTube", () => {
     await tiktokProvider.publish(job({ channel: "tiktok", media: [{ url: "https://s/v.mp4", mediaType: "video/mp4", altText: "" }] }), conn({ provider: "tiktok" }), audited.http, { TIKTOK_AUDITED: "true" } as unknown as NodeJS.ProcessEnv);
     expect(JSON.parse(audited.calls[0]!.body!).post_info.privacy_level).toBe("PUBLIC_TO_EVERYONE");
     expect(await tiktokProvider.publish(job({ channel: "tiktok" }), conn({ provider: "tiktok" }), mock([]).http, NOENV)).toMatchObject({ ok: false, kind: "permanent" });
+  });
+
+  it("requires a confirmed public post ID after an upload, and never posts again to check", async () => {
+    const tiktok = mock([{ body: { data: { status: "PROCESSING_UPLOAD" } } }, { body: { data: { status: "PUBLISH_COMPLETE", publicaly_available_post_id: ["123456789"] } } }]);
+    expect(await tiktokProvider.confirm!("PUB1", conn(), tiktok.http)).toBeNull();
+    expect(await tiktokProvider.confirm!("PUB1", conn(), tiktok.http)).toMatchObject({ externalId: "123456789" });
+    expect(tiktok.calls.every((c) => c.url.endsWith("/status/fetch/"))).toBe(true);
+    const youtube = mock([{ body: { items: [{ id: "abc", status: { uploadStatus: "processed", privacyStatus: "private" } }] } },
+      { body: { items: [{ id: "abc", status: { uploadStatus: "processed", privacyStatus: "public" } }] } }]);
+    expect(await youtubeProvider.confirm!("abc", conn(), youtube.http)).toBeNull();
+    expect(await youtubeProvider.confirm!("abc", conn(), youtube.http)).toMatchObject({ externalId: "abc" });
+    expect(youtube.calls.every((c) => c.method === "GET")).toBe(true);
   });
 
   it("TikTok's own error codes are read even on HTTP 200", async () => {
@@ -162,7 +174,7 @@ describe("publishing: TikTok and YouTube", () => {
 
   it("YouTube uploads the file with a resumable upload; a short gets #Shorts and a /shorts link", async () => {
     const bytes = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]).buffer;
-    const { http, calls } = mock([{ body: bytes }, { status: 200, headers: { location: "https://upload.test/session1" } }, { body: { id: "VID1" } }]);
+    const { http, calls } = mock([{ body: bytes }, { status: 200, headers: { location: "https://upload.test/session1" } }, { body: { id: "VID1", status: { privacyStatus: "public", uploadStatus: "processed" } } }]);
     const out = await youtubeProvider.publish(job({ channel: "youtube", media: [{ url: "https://storage.test/v.mp4", mediaType: "video/mp4", altText: "" }] }), conn({ provider: "youtube" }), http, NOENV);
     expect(out).toEqual({ ok: true, externalId: "VID1", url: "https://www.youtube.com/shorts/VID1" });
     expect(calls[1]!.url).toContain("uploadType=resumable");

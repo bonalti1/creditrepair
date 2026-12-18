@@ -5,6 +5,7 @@ import type { Lead } from "@/lib/leads/types";
 import { useStaffLocale, useTx } from "@/lib/staff/i18n/StaffLocale";
 import { LANGUAGE_NAME } from "@/lib/staff/i18n/locale";
 import Icon from "@/components/Icon";
+import { followUp, FOLLOW_UP_LABELS } from "@/lib/leads/followUp";
 import { stageTone } from "./LeadBits";
 import { FUNNEL_STAGE_LABELS, funnelLine, type FunnelStage } from "@/lib/live/stages";
 
@@ -32,6 +33,7 @@ export function LeadRow({ lead, now, selected, onOpen, members }: { lead: Lead; 
   const { locale } = useStaffLocale();
   const t = useTx();
   const stage = effectiveStage(lead);
+  const next = followUp(lead, now);
   const waited = waitingMinutes(lead, now);
   const wa = whatsappWindow(lead.lastInboundAt, now);
   const language = leadLanguage(lead);
@@ -68,6 +70,11 @@ export function LeadRow({ lead, now, selected, onOpen, members }: { lead: Lead; 
           <span className="mt-1 block truncate text-[13.5px] leading-snug text-slate-600">
             {lead.lastMessage.role === "user" ? "" : lead.lastMessage.source === "human" ? `${t("Equipo", "Team")}: ` : "Alti: "}
             {lead.lastMessage.excerpt}
+          </span>
+        )}
+        {next && (
+          <span className={`mt-1 block text-[13px] font-semibold leading-snug ${next.rank <= 1 ? "text-red-700" : "text-blue-800"}`} data-testid="lead-next-action">
+            {FOLLOW_UP_LABELS[locale][next.action]}
           </span>
         )}
         <span className="mt-1.5 flex flex-wrap gap-1.5 text-[11.5px]">

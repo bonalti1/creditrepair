@@ -3,6 +3,7 @@ import { reportError } from "@/lib/observability/errors";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { personFromCookie } from "@/lib/webinars/classServer";
+import { recordVideoPresence } from "@/lib/webinars/roomServer";
 import { viewerPass } from "@/lib/webinars/classVideo";
 import { dailyConfigured } from "@/lib/webinars/daily";
 import { demoVideoReady, demoViewerPass } from "@/lib/webinars/demoVideo";
@@ -26,14 +27,14 @@ type Params = { params: Promise<{ slug: string }> };
 const PRIVATE = { "Cache-Control": "private, no-store" };
 
 export async function GET(req: NextRequest, { params }: Params) {
-  const limited = rateLimit(req, "webinar-video", { limit: 20, windowMs: 60_000 });
-  if (limited) return limited;
   const { slug } = await params;
   try {
     const now = new Date();
     const { webinar, demo } = await loadRoomWebinar(slug, now);
     if (!webinar) return NextResponse.json({ error: "Not found" }, { status: 404 });
     if (demo) {
+      const limited = rateLimit(req, "webinar-video", { limit: 20, windowMs: 60_000 });
+      if (limited) return limited;
       if (!demoVideoReady()) return new NextResponse(null, { status: 204, headers: PRIVATE });
       const pass = await demoViewerPass(req.nextUrl.searchParams.get("name") ?? "", now);
       if (!pass.ok) {
@@ -46,13 +47,19 @@ export async function GET(req: NextRequest, { params }: Params) {
     const phase = doorPhase(webinar, now);
     if (phase === "not_room") return NextResponse.json({ error: "Not found" }, { status: 404 });
     if (!doorOpen(phase)) return NextResponse.json({ error: "The room is closed.", code: "closed" }, { status: 409 });
-    if (!dailyConfigured()) return new NextResponse(null, { status: 204, headers: PRIVATE });
     const db = getAdminClient();
     if (!db) return NextResponse.json({ error: "Not configured" }, { status: 503 });
     const person = await personFromCookie(db, webinar.id, req.cookies.get(ROOM_COOKIE)?.value, process.env.UNSUBSCRIBE_SECRET);
     if (!person) return NextResponse.json({ error: "Come in through the door first.", code: "no_pass" }, { status: 401 });
+    const limited = rateLimit(req, "webinar-video", { limit: 20, windowMs: 60_000, subject: person.entryId });
+    if (limited) return limited;
+    if (!dailyConfigured()) {
+      await recordVideoPresence(db, webinar.id, person.entryId, false);
+      return new NextResponse(null, { status: 204, headers: PRIVATE });
+    }
     const pass = await viewerPass(db, webinar, person, now);
     if (!pass.ok) {
+      await recordVideoPresence(db, webinar.id, person.entryId, false);
       await reportError(new Error(`daily ${pass.code} ${pass.status ?? ""} ${pass.detail ?? ""}`), { where: "webinar video:viewer" });
       return NextResponse.json({ error: "The video is not available right now.", code: "video_unavailable" }, { status: 502, headers: PRIVATE });
     }

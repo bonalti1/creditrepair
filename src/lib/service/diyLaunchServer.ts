@@ -4,18 +4,10 @@ import { listPlans } from "../billing/planStore";
 import { planOption } from "../billing/plans";
 import { getAdminClient } from "../supabase/admin";
 import { isDemoMode } from "../supabase/config";
-import { DIY_DEMO_COOKIE, DIY_LAUNCH_OFF, diyAgreementApproved, diyLaunchState, parseDemoDiyCookie, type DiyGate, type DiyLaunchState } from "./diyLaunch";
+import { DIY_PUBLIC_RELEASE_ENABLED, DIY_DEMO_COOKIE, DIY_LAUNCH_OFF, diyAgreementApproved, diyLaunchState, parseDemoDiyCookie, type DiyGate, type DiyLaunchState } from "./diyLaunch";
 
-// «Offer Credalti DIY to the public» on the server (migration 0049,
-// src/lib/service/diyLaunch.ts). Read at request time, so turning it on or off
-// on /equipo/planes changes every page at once, with no rebuild:
-//
-//   - with a database: the newest diy_launch_changes row (service role);
-//   - in the demo: this browser's cookie (DIY_DEMO_COOKIE), set by the demo's
-//     /equipo/planes, like the rest of the demo's per-browser state.
-//
-// Anything that cannot be read is OFF: DIY is never shown by accident.
-
+// The release policy takes precedence over migration 0049's stored preference.
+// Keep history visible to administrators without enabling public enrollment.
 type Row = Record<string, unknown>;
 
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString());
@@ -23,11 +15,13 @@ const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : new D
 export async function loadDiyLaunch(db: SupabaseClient): Promise<DiyLaunchState> {
   const { data, error } = await db.from("diy_launch_changes").select("offered, changed_by_name, changed_at").order("seq", { ascending: false }).limit(20);
   if (error) throw new Error(`diy_launch_changes: ${error.message}`);
-  return diyLaunchState(((data as Row[] | null) ?? []).map((r) => ({ offered: r.offered === true, at: iso(r.changed_at), by: String(r.changed_by_name ?? "") || "—" })));
+  const state = diyLaunchState(((data as Row[] | null) ?? []).map((r) => ({ offered: r.offered === true, at: iso(r.changed_at), by: String(r.changed_by_name ?? "") || "—" })));
+  return DIY_PUBLIC_RELEASE_ENABLED ? state : { ...state, offered: false };
 }
 
 /** Turns DIY on or off for the public (a new record each time: the history is kept). Returns the state after. */
 export async function setDiyLaunch(db: SupabaseClient, offered: boolean, actor: { userId: string; name: string }, now: Date = new Date()): Promise<DiyLaunchState> {
+  if (offered && !DIY_PUBLIC_RELEASE_ENABLED) throw new Error("Complete only in this release");
   const { error } = await db.from("diy_launch_changes").insert({ offered, changed_by: actor.userId, changed_by_name: actor.name.trim().slice(0, 80) || "Equipo", changed_at: now.toISOString() });
   if (error) throw new Error(`diy_launch_changes: ${error.message}`);
   memo = null;
@@ -51,6 +45,7 @@ async function readDemoCookie(): Promise<DiyLaunchState> {
 
 /** The switch's state for this request. Off when it cannot be read. */
 export const diyLaunchNow = cache(async (): Promise<DiyLaunchState> => {
+  if (!DIY_PUBLIC_RELEASE_ENABLED) return DIY_LAUNCH_OFF;
   if (isDemoMode()) return readDemoCookie();
   const db = getAdminClient();
   if (!db) return DIY_LAUNCH_OFF;

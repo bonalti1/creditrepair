@@ -239,7 +239,14 @@ describe("the client's address: confirmed by the client first", () => {
     const demo = buildDemoClients(NOW);
     const ramiro = demo.find((c) => c.id === "c09")!;
     expect(clientExceptions(ramiro, NOW).map((e) => e.kind)).toContain("client_address_unconfirmed");
-    expect(sendBlockReason({ ...ramiro, report: { ...ramiro.report!, pulledAt: NOW.toISOString() } }, NOW)).toMatch(/confirmar/);
+    expect(sendBlockReason({ ...ramiro, report: { ...ramiro.report!, pulledAt: NOW.toISOString() } }, NOW)).toMatch(/documentos/);
+    const reviewed = { ...ramiro, documentReviews: [...(ramiro.documentReviews ?? []), {
+      id: "checked", kind: "proof_of_address" as const, fileId: null, documentUploadedAt: ramiro.documentUploadedAt!.proof_of_address!,
+      decision: "accepted" as const, reasonCode: null, askAgain: false, by: "Demo", note: "", at: NOW.toISOString(),
+    }] };
+    expect(sendBlockReason({ ...reviewed, report: { ...ramiro.report!, pulledAt: NOW.toISOString() } }, NOW)).toMatch(/confirmar/);
+    expect(clientExceptions(reviewed, NOW).map((e) => e.kind)).not.toContain("document_check_needs_person");
+    expect(openSituations(reviewed, NOW).some((s) => s.kind === "document_reupload")).toBe(false);
     const state = followupStates(ramiro, NOW, ENV).find((s) => s.situation.kind === "address_unconfirmed");
     expect(state).toMatchObject({ block: null, exhausted: false });
     expect(state!.sent.length).toBeGreaterThan(0);

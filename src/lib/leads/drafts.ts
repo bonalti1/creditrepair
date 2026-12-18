@@ -1,11 +1,12 @@
 import { BRAND } from "../brand";
 import { redactSensitive } from "../intake/redact";
-import { askLibrary } from "../site/askAlti";
+import { askLibrary, containsPersonalData } from "../site/askAlti";
 import { bestMatch, type AnswerMatch, type SavedAnswer } from "../staff/answers";
 import type { ReplyProblem } from "../staff/conversation";
 import { DRAFT_MESSAGES, draftProblems, type DraftCaller } from "../staff/drafts";
 import { MAX_REPLY_CHARS } from "../staff/conversation";
 import type { StaffLocale } from "../staff/i18n/locale";
+import { checkLeadReply } from "./followUp";
 import { effectiveStage, leadLanguage } from "./inbox";
 import type { Lead, LeadMessage } from "./types";
 
@@ -28,12 +29,12 @@ Sobre ${BRAND.name} (lo que es cierto y se puede decir):
 - Es una empresa de servicios de crédito con servicio completo, en inglés y en español. Hoy trabaja en Texas.
 - El cliente revisa su reporte y dice qué está inexacto; el equipo prepara y envía por correo las cartas de disputa, en rondas de unos 40 días. Los burós deciden el resultado.
 - Para empezar, el prospecto recibe un enlace personal (la invitación) o se registra en un chat con ${BRAND.assistant}. Firma el acuerdo de servicio en la app y tiene 3 días hábiles para cancelar sin costo.
-- El monitoreo de crédito es una suscripción aparte que se le paga al servicio de monitoreo.
+- El monitoreo de crédito es una suscripción mensual aparte. Credalti recibe una comisión. Antes de suscribirse, la persona debe confirmar las condiciones de la prueba, el precio y la fecha de renovación y cómo cancelar con el proveedor.
 - El plan y la cuota están escritos en el acuerdo, antes de firmar. Nunca se cobra un trabajo antes de hacerlo.
 
 Reglas (obligatorias, sin excepción):
 1. Nunca prometas ni insinúes un resultado: nada de eliminar, borrar, reparar, limpiar, subir el puntaje, aprobaciones ni plazos de resultados.
-2. Nunca des un precio, un monto ni una cifra de dinero, ni descuentos. Si preguntan el precio, di que el plan se explica por escrito antes de firmar y que la persona se lo comparte.
+2. Nunca des un precio, un monto ni una cifra de dinero, ni descuentos. Si preguntan el precio, di que los planes aprobados se comparten por escrito antes de pedir documentos.
 3. Nada de presión ni urgencia ("hoy", "últimos lugares"). Nada de "gratis".
 4. No vendas por teléfono ni ofrezcas llamar para cerrar: todo por escrito, aquí.
 5. Nunca digas qué marcar como inexacto: la decisión es del cliente.
@@ -50,6 +51,11 @@ export type LeadDraftOutcome =
   | { ok: false; code: "nothing_to_answer" | "not_configured" | "model_error" | "failed_rules"; message: string; problems?: ReplyProblem[]; savedAnswer: AnswerMatch | null };
 
 const MAX_LINES = 12;
+
+function safeContext(text: string): string {
+  if (containsPersonalData(text) || /\b(password|contraseña|passcode|clave de acceso)\b/i.test(text)) return "[REDACTED]";
+  return redactSensitive(text);
+}
 
 /** What the lead wrote since the last answer, or their last message. */
 export function leadQuestion(messages: readonly LeadMessage[]): string | null {
@@ -74,10 +80,10 @@ export function leadDraftUserMessage(input: { lead: Lead; messages: readonly Lea
   lines.push("CONVERSACIÓN RECIENTE (la más nueva al final):");
   for (const m of input.messages.slice(-MAX_LINES)) {
     const who = m.role === "user" ? "Prospecto" : m.source === "human" ? `Equipo (${m.authorName ?? "persona"})` : `${BRAND.assistant} (IA)`;
-    lines.push(`${who}: ${redactSensitive(m.text.replace(/\s+/g, " ").trim()).slice(0, 800)}`);
+    lines.push(`${who}: ${safeContext(m.text.replace(/\s+/g, " ").trim()).slice(0, 800)}`);
   }
   lines.push("");
-  lines.push(`LO QUE HAY QUE RESPONDER: ${redactSensitive(input.question).slice(0, 1000)}`);
+  lines.push(`LO QUE HAY QUE RESPONDER: ${safeContext(input.question).slice(0, 1000)}`);
   if (input.savedAnswer) {
     lines.push("");
     lines.push(`RESPUESTA APROBADA DEL EQUIPO QUE SE PARECE (a «${input.savedAnswer.question}»):`);
@@ -97,7 +103,12 @@ export async function draftLeadReply(
 ): Promise<LeadDraftOutcome> {
   const words = DRAFT_MESSAGES[input.locale ?? "en"];
   const question = leadQuestion(input.messages);
-  const savedAnswer = question ? bestMatch(question, input.savedAnswers ?? [], undefined, leadLanguage(input.lead)) : null;
+  const approved = (input.savedAnswers ?? []).filter((answer) => !checkLeadReply(answer.answer, answer.language).length
+    && !draftProblems(answer.answer, answer.language).length && safeContext(answer.question) === answer.question && safeContext(answer.answer) === answer.answer);
+  const savedAnswer = question ? bestMatch(question, approved, undefined, leadLanguage(input.lead)) : null;
+  if (input.lead.optedOutAt || (question && (safeContext(question) !== question || /\[(attachment|private information) withheld\]/i.test(question)))) {
+    return { ok: false, code: "failed_rules", message: input.locale === "es" ? "Revisa esta conversación en persona antes de responder." : "Review this conversation personally before replying.", savedAnswer: null };
+  }
   if (!question) return { ok: false, code: "nothing_to_answer", message: input.locale === "es" ? "El prospecto no tiene un mensaje esperando respuesta." : "The lead has no message waiting for an answer.", savedAnswer };
   if (!caller) return { ok: false, code: "not_configured", message: words.noKey, savedAnswer };
   let reasons: string[] = [];
@@ -111,11 +122,11 @@ export async function draftLeadReply(
     const text = answer.reply?.trim().slice(0, MAX_REPLY_CHARS) ?? "";
     last = text;
     if (!text) return { ok: false, code: "model_error", message: words.modelError(BRAND.assistant), savedAnswer };
-    const problems = [...draftProblems(text, "es"), ...(/\bgratis\b|\bfree\b/i.test(text) ? [{ phrase: "free / gratis", why: "No se dice «gratis»." }] : [])];
+    const problems = [...draftProblems(text, "es"), ...checkLeadReply(text, "es"), ...(/\bgratis\b|\bfree\b/i.test(text) ? [{ phrase: "free / gratis", why: "No se dice «gratis»." }] : [])];
     if (problems.length === 0) return { ok: true, draft: text, retried: attempt > 0, savedAnswer };
     reasons = problems.map((p) => `«${p.phrase}»: ${p.why}`);
   }
-  return { ok: false, code: "failed_rules", message: words.failedRules(BRAND.assistant), problems: draftProblems(last, input.locale ?? "en"), savedAnswer };
+  return { ok: false, code: "failed_rules", message: words.failedRules(BRAND.assistant), problems: [...draftProblems(last, input.locale ?? "en"), ...checkLeadReply(last, input.locale ?? "en")], savedAnswer };
 }
 
 /** The demo's stand-in for the model (no key): a short reply in the lead's language that only acknowledges, through the same checks. */

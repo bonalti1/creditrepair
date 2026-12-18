@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CONTENT_TIME_ZONE, dayIn, zonedInstant, zonedLabel } from "@/lib/content/calendar";
 import { CHANNEL_LABEL } from "@/lib/content/labels";
+import { META_AD_TEMPLATE } from "@/lib/ads/creative";
 import { GATE_TEXT, pieceGates, publishGates, type PublishSettings } from "@/lib/content/publish/gates";
 import { PROVIDER_OF, type ConnectionView } from "@/lib/content/publish/types";
 import type { ActResult, ScheduleView } from "@/lib/content/store";
@@ -77,6 +78,9 @@ export function PiecePosting({
         <span id="posting-title">{t("Publicación", "Posting")}</span>
       </SectionTitle>
       <div className="card space-y-4 px-4 py-4">
+        {piece.templateId === META_AD_TEMPLATE && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">{GATE_TEXT.manual_ad[locale]}</p>
+        )}
         {piece.failure ? <Notice message={t(`No se pudo publicar: ${piece.failure}`, `Publishing failed: ${piece.failure}`)} tone="error" /> : null}
 
         {piece.posts.length > 0 ? (
@@ -138,7 +142,7 @@ export function PiecePosting({
               </button>
             </form>
 
-            {publishable.length > 0 ? (
+            {publishable.length > 0 && piece.templateId !== META_AD_TEMPLATE ? (
               <form
                 className="space-y-2 border-t hairline pt-4"
                 onSubmit={async (e) => {

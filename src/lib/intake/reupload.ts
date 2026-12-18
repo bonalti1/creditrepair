@@ -13,6 +13,7 @@ import type { IntakeRecord } from "./types";
 // person looks, exactly as before.
 
 const FIXABLE: ReadonlyArray<{ test: RegExp; en: string }> = [
+  { test: /necesitamos una foto JPG o PNG/i, en: "we need a JPG or PNG photo to include with your letter" },
   { test: /borrosa/i, en: "the photo is blurry" },
   { test: /reflejo de luz/i, en: "there is a glare on the document" },
   { test: /quedó fuera de la foto/i, en: "part of the document is outside the photo" },

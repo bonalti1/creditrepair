@@ -39,8 +39,8 @@ export interface AuditRecord {
 export interface AuditSendOptions {
   /** ready, or why not: no email on file, no consent to email, they opted out, or email isn't set up on the server. */
   email: "ready" | "no_email" | "no_consent" | "opted_out" | "not_configured";
-  /** WhatsApp is a message the teammate copies and sends themselves; only an opt-out stops it. */
-  whatsapp: "ready" | "opted_out";
+  /** WhatsApp is a message the teammate copies and sends themselves; permission and a destination are required. */
+  whatsapp: "ready" | "opted_out" | "no_consent" | "no_phone";
   /** The email address it would go to, masked for the screen ("r•••@gmail.com"). */
   emailMasked: string | null;
   phone: string | null;
@@ -74,8 +74,8 @@ export function maskEmail(email: string | null | undefined): string | null {
 }
 
 export const AUDIT_EVENT_LABEL: Record<AuditLocale, Record<AuditEventKind, string>> = {
-  en: { generated: "Audit generated", sent_email: "Audit sent (email)", whatsapp_copied: "Audit sent (WhatsApp copied)", opened: "Audit opened" },
-  es: { generated: "Auditoría generada", sent_email: "Auditoría enviada (correo)", whatsapp_copied: "Auditoría enviada (WhatsApp copiado)", opened: "Auditoría abierta" },
+  en: { generated: "Audit generated", sent_email: "Audit sent (email)", whatsapp_copied: "WhatsApp link prepared", opened: "Audit opened" },
+  es: { generated: "Auditoría generada", sent_email: "Auditoría enviada (correo)", whatsapp_copied: "Enlace de WhatsApp preparado", opened: "Auditoría abierta" },
 };
 
 const LANGUAGE: Record<AuditLocale, Record<AuditLocale, string>> = { en: { en: "English", es: "Spanish" }, es: { en: "inglés", es: "español" } };

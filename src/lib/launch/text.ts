@@ -20,7 +20,7 @@ export const LAUNCH_TEXT = defineText({
     requiredLine: "Required items. Recommended and later items are counted apart.",
     recommendedCount: (ready: number, total: number) => `Recommended: ${ready} of ${total}`,
     laterCount: (ready: number, total: number) => `Later: ${ready} of ${total}`,
-    live: "Every required item is ready. The business can serve real clients.",
+    live: "All required checks are recorded. Follow the approved pilot limits.",
     notLive: "Not ready to go live yet: real clients wait until every required item is ready.",
     nextTitle: "The next things to do",
     nextNone: "Nothing required is left.",
@@ -49,7 +49,7 @@ export const LAUNCH_TEXT = defineText({
       leads: "Answering leads",
       automation: "Scheduled and automatic work",
       alti: "Alti and the letters' wording",
-      monitoring: "The monitoring signup button",
+      monitoring: "Monitoring and report review",
       alerts: "Alerts to the team",
       publishing: "Posting content from the app",
     },
@@ -110,11 +110,14 @@ export const LAUNCH_TEXT = defineText({
       texas_closed: "Texas is not open in /equipo/estados.",
       audited: "TikTok audit passed: posts can be public.",
       not_audited: "Until TikTok's audit passes, posts are private.",
-      demo_provider: "Everyone sees the sample report until IdentityIQ report access exists.",
-      provider_set: "A report provider is set.",
-      diy_not_launched: "Not needed for launch while Credalti DIY is not offered to the public.",
-      diy_hidden: "Off: only Credalti Complete is offered. Credalti DIY is hidden from the public and clients.",
-      diy_offered: "On: Credalti DIY is offered to the public.",
+      check_addresses: "Use a public HTTPS address without a path, query or login details.",
+      manual_reporting: "Staff review and upload each report. Automatic pulls are off.",
+      report_source_missing: "Choose manual uploads until a verified partner connection is available.",
+      adapter_missing: "Report access requires both a working adapter and partner settings.",
+      provider_set: "The report adapter is implemented and configured.",
+      diy_not_launched: "January enrollment requires the Complete agreement only.",
+      diy_hidden: "Only Credalti Complete is available for new enrollment.",
+      diy_offered: "Credalti DIY is available for new enrollment.",
       diy_gate_missing: (what: string) => `Nobody can sign DIY yet. Missing: ${what}.`,
     },
     probeCodes: { ok: "working", refused: "the key was refused", unreachable: "the service could not be reached", off: "turned off", not_configured: "not set up", error: "an unexpected answer", cooldown: "checked less than a minute ago" },
@@ -144,7 +147,7 @@ export const LAUNCH_TEXT = defineText({
         lob: { title: "Letters by mail (Lob)", what: "Printing, mailing and tracking." },
         whatsapp: { title: "WhatsApp (Meta)", what: "Messages to clients and leads." },
         email: { title: "Email", what: "Automatic messages by email, with the unsubscribe link." },
-        payments: { title: "Payments (NMI or Authorize.Net)", what: "Charges by card and bank debit: Complete after the work, DIY's subscription after the cancellation window." },
+        payments: { title: "Payments (NMI or Authorize.Net)", what: "Card and bank payments for completed work under the signed Complete plan." },
         error_alerts: { title: "Error alerts", what: "Failures posted to Slack or n8n." },
         phone_alerts: { title: "Phone alerts (web push)", what: "The team's alerts on their phones." },
         publishing: { title: "Content publishing", what: "Posting approved pieces to the social accounts." },
@@ -161,8 +164,8 @@ export const LAUNCH_TEXT = defineText({
     items: {
       attorney_review: item(
         "The attorney's review session",
-        "Launch itself waits on it: the name, the commission, what salespeople may say, the Texas registration and the agreement.",
-        "Send the attorney the message in docs/GO-LIVE.md Step 1 with the brief, hold the session, then tick this.",
+        "Review the offer, sales channels, commissions, registration, disclosures and fee timing together.",
+        "Have counsel review the current English and Spanish materials. Record the dated decision and any limits.",
       ),
       agreement_approved: item(
         "Service agreement approved by the attorney",
@@ -171,8 +174,8 @@ export const LAUNCH_TEXT = defineText({
       ),
       diy_agreement_approved: item(
         "Credalti DIY agreement approved by the attorney",
-        "Not for launch: only Credalti Complete is sold while «Offer Credalti DIY to the public» is off. Once it is on, this is required: nobody can sign DIY until this exact version is approved.",
-        "After the attorney approves it, set NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION to the DIY version shown on /acuerdo/copia.",
+        "This approval is for a future release. January enrollment is for Credalti Complete only.",
+        "For a future DIY release, have the attorney review the exact agreement version before setting NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION.",
       ),
       statutes_verified: item(
         "Statutory text compared with the official source",
@@ -236,13 +239,13 @@ export const LAUNCH_TEXT = defineText({
       ),
       lob_key: item(
         "Letters by mail (Lob)",
-        "Without it letters are recorded but not mailed.",
+        "The test key supports a connection check. Live posting also requires a signed tracking webhook.",
         "Create a Lob account and set LOB_API_KEY, starting with the test key.",
       ),
       lob_live: item(
         "Lob in live mode",
         "With the test key nothing is mailed for real.",
-        "After the full test pass and a letter to yourself, switch LOB_API_KEY to the live key.",
+        "After the dry run, configure the live key and webhook secret. Keep automatic sending off for the controlled mail test.",
       ),
       lob_webhook: item(
         "Mail tracking (Lob webhook)",
@@ -304,15 +307,20 @@ export const LAUNCH_TEXT = defineText({
         "The price shown must match the checkout page the link leads to.",
         "Set NEXT_PUBLIC_MONITORING_PRICE to the price on that checkout page.",
       ),
+      report_refresh: item(
+        "How new reports arrive",
+        "Each due round needs a verified report before it can close.",
+        "Set MONITORING_PROVIDER=manual and assign someone to check No new report daily.",
+      ),
       identityiq_reports: item(
         "Reading reports from IdentityIQ",
         "Until then the team imports each report by hand.",
-        "Waits on IdentityIQ's partner documentation; then set MONITORING_PROVIDER and its key.",
+        "Obtain partner documentation, implement and test the integration, then configure its key and HTTPS address.",
       ),
       smartcredit_reports: item(
         "Reading reports from SmartCredit",
         "«Import Credit Report» offers SmartCredit, but its report access isn't built: until then the team uploads the PDF.",
-        "Waits on SmartCredit's partner API documentation and test credentials; then set SMARTCREDIT_API_KEY and SMARTCREDIT_API_BASE_URL.",
+        "Build and test the integration with partner documentation. Then set SMARTCREDIT_API_KEY and SMARTCREDIT_API_BASE_URL.",
       ),
       email: item(
         "Email for automatic messages",
@@ -406,7 +414,7 @@ export const LAUNCH_TEXT = defineText({
       ),
       job_rounds: item(
         "Hourly round check",
-        "Pulls the new report when a round's window is over and closes the round.",
+        "Checks which rounds need a new report. In manual mode they stay open for staff review.",
         "In n8n, call /api/cron/rounds every hour with the shared secret (docs/n8n.md Workflow 1).",
       ),
       job_autopilot: item(
@@ -416,7 +424,7 @@ export const LAUNCH_TEXT = defineText({
       ),
       job_billing: item(
         "Billing run (hourly)",
-        "The only place a charge is made: Complete after the work, DIY's subscription after the cancellation window.",
+        "The billing run checks for completed work before charging under the signed Complete plan.",
         "In n8n, call /api/cron/billing every hour (Workflow 4).",
       ),
       job_leads: item(
@@ -505,14 +513,34 @@ export const LAUNCH_TEXT = defineText({
         "In /equipo/planes, pick the default among the approved plans.",
       ),
       diy_public: item(
-        "«Offer Credalti DIY to the public» (the switch)",
-        "Off at launch: the website, the signup and Alti show only Credalti Complete. Turned on, DIY appears everywhere at once, so the DIY agreement and an approved DIY plan become required.",
-        "Leave it off for launch. On announcement day: approve the DIY agreement and a DIY plan, then turn it on in /equipo/planes.",
+        "Availability of Credalti DIY",
+        "In January, new clients can enroll only in Credalti Complete. Administrators cannot enable DIY in this release.",
+        "Check that signup and invitations offer only Complete. A future DIY launch requires a reviewed software release, attorney approval of the agreement and plan, and administrator approval.",
       ),
       fee_estimates: item(
         "Processing fee estimates",
         "Only for the dashboard's fee estimates; the defaults are used until set.",
         "Set the NEXT_PUBLIC_BILLING_FEE_* values from your merchant pricing.",
+      ),
+      domain_health: item(
+        "Production domain and alerts",
+        "A working home page alone cannot verify sign-in, job status or alerts.",
+        "Test HTTPS, sign-in and sent links on the intended domain. Check protected health results and route a test alert to the on-call team.",
+      ),
+      backup_restore: item(
+        "Restore a backup in isolation",
+        "A database backup may omit the private files linked to each case.",
+        "Restore a test case and its private document in an isolated environment. Verify access restrictions and record the recovery time.",
+      ),
+      report_owner: item(
+        "Assign daily report review",
+        "A due round needs a person to review missing or incomplete reports.",
+        "Name a reviewer and backup. Rehearse a missing bureau and a complete upload in the No new report queue.",
+      ),
+      pilot_approval: item(
+        "Owner approval for a limited pilot",
+        "The first clients need individual oversight for every letter, cancellation and charge.",
+        "Confirm counsel’s approved scope. Record the pilot limit, accountable owner, stop conditions and review date before opening enrollment.",
       ),
       bureau_addresses: item(
         "Bureau addresses confirmed",
@@ -527,12 +555,12 @@ export const LAUNCH_TEXT = defineText({
       test_pass: item(
         "One full test pass",
         "Proves sign-in, the documents, the report, the letters and the mail work together.",
-        "Follow docs/GO-LIVE.md Step 4 with a second phone and Lob's test key, then tick this.",
+        "Run Step 4 in docs/GO-LIVE.md with test data. Confirm a test key cannot mail or create billable work.",
       ),
       letter_to_self: item(
         "A letter mailed to yourself",
         "Shows how a real letter looks and that tracking reaches the client page.",
-        "Mail one letter (and one certified) to yourself, first with the test key, then the live key, then tick this.",
+        "Use approved test mail addressed only to yourself. Verify live posting and tracking for each mail class you use.",
       ),
     },
   },
@@ -547,7 +575,7 @@ export const LAUNCH_TEXT = defineText({
     requiredLine: "Pasos obligatorios. Los recomendados y los de después se cuentan aparte.",
     recommendedCount: (ready: number, total: number) => `Recomendados: ${ready} de ${total}`,
     laterCount: (ready: number, total: number) => `Para después: ${ready} de ${total}`,
-    live: "Todos los pasos obligatorios están listos. El negocio puede atender clientes reales.",
+    live: "Todas las verificaciones obligatorias están registradas. Respeta los límites aprobados del piloto.",
     notLive: "Todavía no se puede lanzar: los clientes reales esperan hasta que todo lo obligatorio esté listo.",
     nextTitle: "Lo siguiente por hacer",
     nextNone: "No queda nada obligatorio.",
@@ -576,7 +604,7 @@ export const LAUNCH_TEXT = defineText({
       leads: "Contestar a los prospectos",
       automation: "El trabajo programado y automático",
       alti: "Alti y la redacción de las cartas",
-      monitoring: "El botón para suscribirse al monitoreo",
+      monitoring: "Monitoreo y revisión de reportes",
       alerts: "Avisos al equipo",
       publishing: "Publicar contenido desde la app",
     },
@@ -637,11 +665,14 @@ export const LAUNCH_TEXT = defineText({
       texas_closed: "Texas no está abierto en /equipo/estados.",
       audited: "TikTok aprobó la auditoría: las publicaciones pueden ser públicas.",
       not_audited: "Hasta que TikTok apruebe la auditoría, las publicaciones son privadas.",
-      demo_provider: "Todos ven el reporte de ejemplo hasta que haya acceso a los reportes de IdentityIQ.",
-      provider_set: "Hay un proveedor de reportes configurado.",
-      diy_not_launched: "No hace falta para el lanzamiento mientras Credalti DIY no se ofrezca al público.",
-      diy_hidden: "Apagado: solo se ofrece Credalti Complete. Credalti DIY está oculto para el público y los clientes.",
-      diy_offered: "Encendido: Credalti DIY se ofrece al público.",
+      check_addresses: "Usa una dirección HTTPS pública sin ruta, parámetros ni credenciales.",
+      manual_reporting: "El equipo revisa y sube cada reporte. Las descargas automáticas están desactivadas.",
+      report_source_missing: "Elige la carga manual hasta contar con una conexión verificada con el proveedor.",
+      adapter_missing: "El acceso requiere una integración funcional y los ajustes del proveedor.",
+      provider_set: "La integración de reportes está implementada y configurada.",
+      diy_not_launched: "En enero solo se necesita el acuerdo de Credalti Complete.",
+      diy_hidden: "Los nuevos clientes solo pueden contratar Credalti Complete.",
+      diy_offered: "Los nuevos clientes pueden contratar Credalti DIY.",
       diy_gate_missing: (what: string) => `Nadie puede firmar DIY todavía. Falta: ${what}.`,
     },
     probeCodes: { ok: "funciona", refused: "rechazó la clave", unreachable: "no se pudo conectar con el servicio", off: "apagado", not_configured: "sin configurar", error: "una respuesta inesperada", cooldown: "se revisó hace menos de un minuto" },
@@ -671,7 +702,7 @@ export const LAUNCH_TEXT = defineText({
         lob: { title: "Cartas por correo (Lob)", what: "Imprimir, enviar y rastrear." },
         whatsapp: { title: "WhatsApp (Meta)", what: "Mensajes a clientes y prospectos." },
         email: { title: "Correo electrónico", what: "Mensajes automáticos por correo, con el enlace para darse de baja." },
-        payments: { title: "Pagos (NMI o Authorize.Net)", what: "Cobros con tarjeta y débito bancario: Complete después del trabajo, la suscripción DIY después del periodo para cancelar." },
+        payments: { title: "Pagos (NMI o Authorize.Net)", what: "Cobros con tarjeta o débito bancario por el trabajo realizado según el plan Complete firmado." },
         error_alerts: { title: "Avisos de errores", what: "Las fallas se publican en Slack o n8n." },
         phone_alerts: { title: "Alertas al teléfono (web push)", what: "Las alertas del equipo en sus teléfonos." },
         publishing: { title: "Publicación de contenido", what: "Publicar las piezas aprobadas en las redes." },
@@ -688,8 +719,8 @@ export const LAUNCH_TEXT = defineText({
     items: {
       attorney_review: item(
         "La sesión de revisión con el abogado",
-        "El lanzamiento depende de ella: el nombre, la comisión, qué puede decir ventas, el registro en Texas y el acuerdo.",
-        "Mándale al abogado el mensaje de docs/GO-LIVE.md (Paso 1) con el resumen, hagan la sesión y marca esto.",
+        "Revisen la oferta, los canales de venta, las comisiones, el registro, los avisos y cuándo se cobra.",
+        "Pide al abogado que revise las versiones actuales en inglés y español. Registra la fecha, la decisión y los límites.",
       ),
       agreement_approved: item(
         "Acuerdo de servicio aprobado por el abogado",
@@ -698,8 +729,8 @@ export const LAUNCH_TEXT = defineText({
       ),
       diy_agreement_approved: item(
         "Acuerdo de Credalti DIY aprobado por el abogado",
-        "No es para el lanzamiento: solo se vende Credalti Complete mientras «Ofrecer Credalti DIY al público» está apagado. Encendido, es obligatorio: nadie puede firmar DIY hasta que se apruebe esta versión exacta.",
-        "Cuando el abogado lo apruebe, pon en NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION la versión DIY que muestra /acuerdo/copia.",
+        "Esta aprobación corresponde a una versión futura. En enero solo se ofrece Credalti Complete.",
+        "Para una versión futura de DIY, pide al abogado que revise la versión exacta del acuerdo antes de configurar NEXT_PUBLIC_DIY_AGREEMENT_APPROVED_VERSION.",
       ),
       statutes_verified: item(
         "Texto de la ley comparado con la fuente oficial",
@@ -763,13 +794,13 @@ export const LAUNCH_TEXT = defineText({
       ),
       lob_key: item(
         "Cartas por correo (Lob)",
-        "Sin esto las cartas quedan registradas pero no se envían.",
+        "La clave de prueba permite revisar la conexión. Para enviar se requiere además un webhook de rastreo firmado.",
         "Crea una cuenta de Lob y configura LOB_API_KEY, empezando con la clave de prueba.",
       ),
       lob_live: item(
         "Lob en modo real",
         "Con la clave de prueba nada se envía de verdad.",
-        "Después de la prueba completa y de una carta para ti, cambia LOB_API_KEY a la clave real.",
+        "Después del ensayo, configura la clave real y el secreto del webhook. Mantén pausado el envío automático durante la prueba postal.",
       ),
       lob_webhook: item(
         "Rastreo del correo (webhook de Lob)",
@@ -831,15 +862,20 @@ export const LAUNCH_TEXT = defineText({
         "El precio que se muestra debe coincidir con la página de pago a la que lleva el enlace.",
         "Configura NEXT_PUBLIC_MONITORING_PRICE con el precio de esa página de pago.",
       ),
+      report_refresh: item(
+        "Cómo llegan los nuevos reportes",
+        "Para cerrar una ronda se necesita un reporte verificado.",
+        "Configura MONITORING_PROVIDER=manual y asigna a alguien para revisar Sin reporte nuevo cada día.",
+      ),
       identityiq_reports: item(
         "Leer los reportes de IdentityIQ",
         "Hasta entonces el equipo importa cada reporte a mano.",
-        "Espera la documentación de socios de IdentityIQ; luego configura MONITORING_PROVIDER y su clave.",
+        "Consigue la documentación de socios, implementa y prueba la integración y luego configura la clave y la dirección HTTPS.",
       ),
       smartcredit_reports: item(
         "Leer los reportes de SmartCredit",
         "«Importar reporte de crédito» ofrece SmartCredit, pero su acceso a reportes no está hecho: mientras tanto el equipo sube el PDF.",
-        "Espera la documentación de la API de socios de SmartCredit y credenciales de prueba; luego configura SMARTCREDIT_API_KEY y SMARTCREDIT_API_BASE_URL.",
+        "Implementa y prueba la integración con la documentación de socios. Luego configura SMARTCREDIT_API_KEY y SMARTCREDIT_API_BASE_URL.",
       ),
       email: item(
         "Correo para los mensajes automáticos",
@@ -933,7 +969,7 @@ export const LAUNCH_TEXT = defineText({
       ),
       job_rounds: item(
         "Revisión de rondas cada hora",
-        "Trae el reporte nuevo cuando termina la ventana de una ronda y la cierra.",
+        "Revisa qué rondas necesitan un nuevo reporte. En modo manual siguen abiertas para la revisión del equipo.",
         "En n8n, llama a /api/cron/rounds cada hora con el secreto compartido (docs/n8n.md, flujo 1).",
       ),
       job_autopilot: item(
@@ -943,7 +979,7 @@ export const LAUNCH_TEXT = defineText({
       ),
       job_billing: item(
         "Corrida de cobros (cada hora)",
-        "El único lugar donde se hace un cobro: Complete después del trabajo, la suscripción DIY después del periodo para cancelar.",
+        "El sistema verifica que se haya realizado el trabajo antes de cobrar según el plan Complete firmado.",
         "En n8n, llama a /api/cron/billing cada hora (flujo 4).",
       ),
       job_leads: item(
@@ -1032,14 +1068,34 @@ export const LAUNCH_TEXT = defineText({
         "En /equipo/planes, elige el predeterminado entre los planes aprobados.",
       ),
       diy_public: item(
-        "«Ofrecer Credalti DIY al público» (el interruptor)",
-        "Apagado en el lanzamiento: el sitio, el registro y Alti muestran solo Credalti Complete. Al encenderlo, DIY aparece en todas partes al momento, así que el acuerdo DIY y un plan DIY aprobado pasan a ser obligatorios.",
-        "Déjalo apagado para el lanzamiento. El día del anuncio: aprueba el acuerdo DIY y un plan DIY, y enciéndelo en /equipo/planes.",
+        "Disponibilidad de Credalti DIY",
+        "En enero los nuevos clientes solo pueden contratar Credalti Complete. Los administradores no pueden activar DIY en esta versión.",
+        "Comprueba que el registro y las invitaciones solo ofrezcan Complete. Para lanzar DIY se requiere una nueva versión revisada del software, la aprobación del acuerdo y del plan por el abogado y la autorización del administrador.",
       ),
       fee_estimates: item(
         "Estimados de comisiones del procesador",
         "Solo para los estimados del tablero; mientras tanto se usan los valores por defecto.",
         "Configura los valores NEXT_PUBLIC_BILLING_FEE_* según tus tarifas de comerciante.",
+      ),
+      domain_health: item(
+        "Dominio de producción y alertas",
+        "La portada por sí sola no confirma el acceso, las tareas ni las alertas.",
+        "Prueba HTTPS, el acceso y los enlaces enviados en el dominio final. Revisa el diagnóstico protegido y una alerta de prueba con el equipo de guardia.",
+      ),
+      backup_restore: item(
+        "Restaurar una copia de seguridad aislada",
+        "La copia de la base de datos puede excluir los archivos privados de cada caso.",
+        "Restaura un caso de prueba y su documento privado en un entorno aislado. Verifica los permisos y registra el tiempo de recuperación.",
+      ),
+      report_owner: item(
+        "Asignar la revisión diaria de reportes",
+        "Una persona debe revisar los reportes incompletos o pendientes de las rondas vencidas.",
+        "Designa responsable y suplente. Practiquen con un reporte al que le falta un buró y otro completo en Sin reporte nuevo.",
+      ),
+      pilot_approval: item(
+        "Autorización del dueño para un piloto limitado",
+        "Los primeros casos requieren revisar cada carta, cancelación y cobro.",
+        "Confirma el alcance aprobado por el abogado. Registra el cupo, la persona responsable, los motivos de pausa y la fecha de revisión antes de abrir las inscripciones.",
       ),
       bureau_addresses: item(
         "Direcciones de los burós confirmadas",
@@ -1054,12 +1110,12 @@ export const LAUNCH_TEXT = defineText({
       test_pass: item(
         "Una prueba completa",
         "Comprueba que el acceso, los documentos, el reporte, las cartas y el correo funcionan juntos.",
-        "Sigue docs/GO-LIVE.md (Paso 4) con un segundo teléfono y la clave de prueba de Lob, y marca esto.",
+        "Haz el paso 4 de docs/GO-LIVE.md con datos de prueba. Verifica que la clave de prueba no permita enviar ni generar cobros.",
       ),
       letter_to_self: item(
         "Una carta enviada a ti mismo",
         "Muestra cómo se ve una carta real y que el rastreo llega a la página del cliente.",
-        "Envíate una carta (y una certificada), primero con la clave de prueba y luego con la real, y marca esto.",
+        "Usa cartas de prueba aprobadas dirigidas solo a ti. Verifica el envío real y el rastreo de cada modalidad que uses.",
       ),
     },
   },

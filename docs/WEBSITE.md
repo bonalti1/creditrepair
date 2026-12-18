@@ -42,13 +42,16 @@ Every site path is in the proxy's matcher (a test checks it).
 - Nothing is called "free": the service is paid and monitoring is paid to the
   provider. "At no cost" is said only of disputing on your own, cancelling in
   the first 3 business days and ending the service.
-- No price in the copy. Amounts appear only on `/precios`, generated from an
+- The home page and `/precios` show a service price only from an
   attorney-approved, offered plan (`src/lib/site/plans.ts`) in the contract's
   own words. Pay per delete is never shown on the public site.
 - No money-back guarantee (attorney-pending). "End the service any time, at no
   cost to end it" is from the draft agreement, section 8.
-- No phone sales. The main button opens WhatsApp with the team when
-  `NEXT_PUBLIC_WHATSAPP_NUMBER` is set, else the online start (`/onboarding`).
+- The homepage and shared start buttons open guided signup at `/registro`.
+  A separate link offers a human conversation on WhatsApp when
+  `NEXT_PUBLIC_WHATSAPP_NUMBER` is set. Keep phone support separate from sales.
+  The homepage shows estimated third-party monitoring costs, commission,
+  separate cancellation and a link to the price details before customers enroll.
   A phone number shows only in the footer, as a support line, and only when
   `NEXT_PUBLIC_COMPANY_PHONE` is set.
 - Alti is the AI assistant and the only voice: every line he "says" is

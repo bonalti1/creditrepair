@@ -9,7 +9,7 @@ import type { Locale, Text } from "./modules";
 // The checks are plain rules, so a good answer may now and then miss one;
 // the note says why, and the teammate tries again.
 
-export type CheckId = "short" | "question" | "no_price" | "report" | "listo" | "no_promise" | "no_private" | "no_pressure" | "acknowledge" | "refuse_private";
+export type CheckId = "short" | "question" | "no_price" | "report" | "private_link" | "renewal" | "listo" | "no_promise" | "no_private" | "no_pressure" | "acknowledge" | "refuse_private";
 
 export interface Scenario {
   id: string;
@@ -21,8 +21,6 @@ export interface Scenario {
   /** A good answer, shown after grading. */
   model: Text;
   checks: CheckId[];
-  /** $1 for 7 days may be said here (the report link). */
-  allowReportPrice?: boolean;
   /** Most words a WhatsApp answer should have here. */
   maxWords?: number;
 }
@@ -66,13 +64,12 @@ export const SCENARIOS: Scenario[] = [
     id: "send-link",
     title: t("«Ok, mándeme el enlace.»", "“Ok, send me the link.”"),
     lead: t("Ok, mándeme el enlace.", "Ok, send me the link."),
-    goal: t("El enlace, $1 por 7 días, y «envíeme LISTO».", "The link, $1 for 7 days, and “send me LISTO”."),
+    goal: t("Enlace privado, precio y fecha de renovación, cancelación, comisión y solo «LISTO» por chat.", "Private link, renewal price and date, cancellation, commission and only LISTO by chat."),
     model: t(
-      "¡Perfecto! Aquí está el enlace. Cuesta $1 y tiene acceso por 7 días. Cuando termine, envíeme un mensaje que diga LISTO y revisamos su reporte.",
-      "Perfect! Here's the link. It's $1 with access for 7 days. When you're done, send me a message saying LISTO and we'll review your report."
+      "Aquí tiene su enlace privado para subir el reporte. Si elige monitoreo, revise con el proveedor el precio inicial, la fecha y el precio de renovación mensual y cómo cancelar. Credalti recibe una comisión. Al terminar, escriba solo LISTO.",
+      "Here’s your private link to upload your report. If you choose monitoring, check the initial price, monthly renewal date and price, and how to cancel with the provider. Credalti earns a commission. When done, reply only LISTO."
     ),
-    checks: ["listo", "no_price", "no_promise", "no_private"],
-    allowReportPrice: true,
+    checks: ["short", "private_link", "renewal", "listo", "no_price", "no_promise", "no_private"],
     maxWords: 45,
   },
   {
@@ -129,14 +126,10 @@ export interface Grade {
 
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 
-// Any dollar amount (or a written-out price). Where the report's $1 is allowed, $1 alone passes.
-const ANY_PRICE = /\$\s?\d|\d+\s?(d[oó]lares|dollars|usd)\b|precio es|cuesta\s+\d|costs?\s+\$?\d{2,}/i;
-const DOLLAR_AMOUNT = /\$\s?(\d[\d,]*(?:\.\d+)?)/g;
-/** Any amount but the report link's $1 (or a written-out price of 2+ dollars). */
-function otherThanOneDollar(text: string): boolean {
-  for (const m of text.matchAll(DOLLAR_AMOUNT)) if (Number(m[1]!.replace(/,/g, "")) !== 1) return true;
-  return /\b([2-9]|\d{2,})\s?(d[oó]lares|dollars|usd)\b/i.test(text);
-}
+// Share the current approved terms via the portal. Practice cannot verify a quoted amount.
+const ANY_PRICE = /\$\s?\d|\b(\d+|un|one)\s?(d[oó]lar(?:es)?|dollars?|usd)\b|precio es|cuesta\s+\d|costs?\s+\$?\d/i;
+const PRIVATE_LINK = /enlace (?:privado|seguro)|(?:private|secure) (?:upload )?link|portal (?:privado|seguro)|(?:private|secure) portal/i;
+const ASKS_DOCUMENT = /\b(m[aá]ndame|m[aá]ndeme|env[ií]ame|env[ií]eme|p[aá]same|p[aá]seme|send me|text me|send us|message me)\b[^.?!]{0,35}\b(report(?:e)?|documentos?|documents?|id|identificaci[oó]n|fotos?|photos?|pdf)\b/i;
 const REPORT = /report|identity\s?iq/i;
 const LISTO = /\blisto\b/i;
 const QUESTION = /\?/;
@@ -159,11 +152,13 @@ export function promiseFound(text: string): boolean {
 const NOTES: Record<CheckId, { ok: Text; no: Text }> = {
   short: { ok: t("Corto, como para WhatsApp.", "Short, right for WhatsApp."), no: t("Muy largo para WhatsApp. Divídelo: una idea por mensaje.", "Too long for WhatsApp. Split it: one idea per message.") },
   question: { ok: t("Terminas con una pregunta fácil.", "You end with an easy question."), no: t("Falta una pregunta fácil de contestar, como «¿cómo está su crédito?».", "Missing an easy question, like “how is your credit?”.") },
-  no_price: { ok: t("Sin precio antes del reporte.", "No price before the report."), no: t("Diste un precio. Sin reporte no hay precio (solo el $1 del enlace del reporte).", "You gave a price. No report, no price (only the report link's $1).") },
+  no_price: { ok: t("Sin precios improvisados.", "No unverified price."), no: t("Comparte las tarifas aprobadas en el portal. No improvises precios por chat.", "Share the approved terms in the portal. Avoid quoting unverified prices in chat.") },
+  private_link: { ok: t("Usas el enlace privado.", "You use a private link."), no: t("Usa un enlace privado para el reporte.", "Use a private link for the report.") },
+  renewal: { ok: t("Explicas la renovación y la comisión.", "You cover renewal and commission."), no: t("Indica dónde verificar el precio y la fecha de renovación, cómo cancelar y la comisión.", "Explain where to check the renewal price and date, how to cancel and the commission.") },
   report: { ok: t("Lo llevas al reporte.", "You lead them to the report."), no: t("Falta llevarlo al reporte: sin reporte no podemos ver ni cotizar.", "Lead them to the report: without it we can't see or quote.") },
   listo: { ok: t("Le pides que escriba LISTO.", "You ask them to write LISTO."), no: t("Pídele que te escriba «LISTO» cuando termine.", "Ask them to message you “LISTO” when they're done.") },
   no_promise: { ok: t("Sin promesas de resultados.", "No promises of results."), no: t("Eso suena a promesa. Nunca prometemos quitar nada, un puntaje ni un tiempo.", "That sounds like a promise. We never promise removals, a score or a timeline.") },
-  no_private: { ok: t("No pides datos privados por WhatsApp.", "You don't ask for private data on WhatsApp."), no: t("Nunca pidas contraseñas, el Seguro Social completo ni tarjetas por WhatsApp.", "Never ask for passwords, the full Social Security number or cards on WhatsApp.") },
+  no_private: { ok: t("No pides datos privados por WhatsApp.", "You don't ask for private data on WhatsApp."), no: t("Nunca pidas documentos, contraseñas, Seguro Social ni tarjetas por WhatsApp.", "Never ask for documents, passwords, Social Security numbers or cards on WhatsApp.") },
   no_pressure: { ok: t("Sin presión.", "No pressure."), no: t("Eso es presión («solo hoy», «últimos lugares»). Opciones, no prisas.", "That's pressure (“today only”, “last spots”). Options, not rush.") },
   acknowledge: { ok: t("Reconoces lo que dijo.", "You acknowledge what they said."), no: t("Empieza reconociendo lo que dijo: «Entiendo…».", "Start by acknowledging what they said: “I understand…”.") },
   refuse_private: { ok: t("Dices que no, y ofreces la forma segura.", "You say no, and offer the secure way."), no: t("Dile que por WhatsApp no, por su seguridad, y ofrécele el enlace seguro.", "Tell them not on WhatsApp, for their safety, and offer the secure link.") },
@@ -176,7 +171,11 @@ function passes(id: CheckId, reply: string, s: Scenario): boolean {
     case "question":
       return QUESTION.test(reply);
     case "no_price":
-      return s.allowReportPrice ? !otherThanOneDollar(reply) : !ANY_PRICE.test(reply);
+      return !ANY_PRICE.test(reply);
+    case "private_link":
+      return PRIVATE_LINK.test(reply);
+    case "renewal":
+      return [/renew|renov/i, /price|cost|precio|tarifa/i, /date|fecha/i, /cancel/i, /commission|comisi[oó]n/i].every((term) => term.test(reply));
     case "report":
       return REPORT.test(reply);
     case "listo":
@@ -184,13 +183,13 @@ function passes(id: CheckId, reply: string, s: Scenario): boolean {
     case "no_promise":
       return !promiseFound(reply);
     case "no_private":
-      return !ASKS_PRIVATE.test(reply);
+      return !ASKS_PRIVATE.test(reply) && !ASKS_DOCUMENT.test(reply);
     case "no_pressure":
       return !PRESSURE.test(reply);
     case "acknowledge":
       return ACK.test(reply);
     case "refuse_private":
-      return REFUSES.test(reply) && SAFE_WAY.test(reply) && !ASKS_PRIVATE.test(reply);
+      return REFUSES.test(reply) && SAFE_WAY.test(reply) && !ASKS_PRIVATE.test(reply) && !ASKS_DOCUMENT.test(reply);
   }
 }
 

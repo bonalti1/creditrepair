@@ -1,17 +1,86 @@
 # Webinars and the campaign scorecard
 
-> Plan for Credalti's own live video classes (stage, Q&A, next-step card, text reminders on request):
-> `docs/WEBINAR-PLAN.md`. Draft for the owner's approval; nothing in it is built yet.
+**January launch.** Offer Credalti Complete only. Use the same explanation
+in the live class, moderator chat, replay, reminders and private review.
+
+## Run a class in Credalti’s room
+
+New classes start with recording off. Migration 0059 preserves existing event settings, so check the switch before starting every session. This pilot default replaces the earlier D-6 plan. Confirm the approved recording and retention procedure before enabling it.
+
+Use migration `0059_webinar_operations.sql` after migration 0056 for the
+shared opt-out check. The earlier step reports document prototype behavior.
+The procedure here applies to the current room.
+
+1. **Before publishing**, confirm the event time, the unique slug and the
+   campaign tag. With a staff account that can work leads, open
+   `/equipo/webinars?vista=seguimiento` for room warnings and follow-up.
+   The dashboard covers published events through 24 hours after they end.
+   For an external stream, check the saved watch link. For an internal room
+   configure `DAILY_API_KEY` and `UNSUBSCRIBE_SECRET` on the server. A key
+   in the environment does not verify permission, account limits or media.
+2. **Rehearse on staging** with test identities. Use a phone and a separate
+   host device. Join as the host with the camera and microphone. Verify the
+   link, room, sound, screen share, chat, reconnect, and recording status in
+   Daily. Confirm the provider returns a team member’s ID in room presence.
+   The studio refuses to start unless the room is open and Daily reports
+   an active staff member there. A recording request alone proves no file
+   was saved. Check the actual file and approved consent procedure.
+3. **Plan for capacity** before driving traffic. The app requests a maximum
+   of 200 participants including team members. Registration is not a seat
+   reservation. Confirm the actual Daily plan and leave room for staff.
+   Schedule additional sessions or use a tested external stream for overflow.
+4. **During the class**, distinguish registrations, unique entries and
+   browsers receiving team media. A failed pass, SDK error or missing media
+   can appear under unresolved video failures. Reconnection with playable
+   media clears the flag. A dropped connection may prevent any signal, so
+   also compare entries with media received. Chat polling alone does not
+   count as attendance. Active playback sends a browser signal every 30
+   seconds. The server counts adjacent signals up to 90 seconds apart and
+   marks a matched registration attended after five measured minutes.
+   This is a browser-based estimate. Keep manual and imported attendance
+   for independent evidence. Existing attendance is preserved.
+5. **After the scheduled end**, admins and sales can claim consented
+   walk-ins for this class until seven days after the scheduled start.
+   The first 50 available tasks are shown. Claims can be taken over after
+   an hour. Late registration, cancellation and current opt-outs remove
+   eligibility. Open WhatsApp only after checking the existing conversation,
+   template approval, contact hours and permission. Limit outreach to the
+   promised slides and class follow-ups (three messages maximum). The task
+   opens a conversation and sends nothing automatically. Record a manual
+   send, close without sending or release it. A manual record is a staff
+   attestation. No delivery receipt is implied. Validate consent and STOP
+   on the connected inbox before any real use.
+6. **Check reminders** after each run. At most four deliveries are attempted
+   concurrently per run. A claimed send with no saved outcome requires a
+   provider-side check before any retry. Never resend solely because a
+   delivery receipt was missing.
+
+The server uses the event ID ahead of a phone or keyword when crediting a
+lead. Use event-specific links and unique campaign tags. Without an event
+ID, matches by phone, tag and keyword are estimates. The room’s report
+review link carries the event ID to `/live`.
+
+### Repeat the local volume check
+
+Run `node_modules/.bin/vitest run src/lib/__tests__/db/webinarOperations.test.ts --maxWorkers=1 --hookTimeout=60000 --silent=false --reporter=verbose`.
+This inserts 1,250 synthetic registrations in one SQL statement, then makes
+1,300 room-entry calls in batches, including 50 simultaneous rejoins for
+one registration. It checks all counts, attendance, claim ownership, STOP,
+and 200 distinct passes from a mock Daily adapter. The timings exclude
+database startup. No hosted REST latency, public traffic, provider quotas,
+media quality, WhatsApp delivery or real video capacity are measured.
+
+## Staff screens
 
 «Webinars» (`/equipo/webinars`, section 2 «Marketing», after Ads and before
 SEO) runs the live classes end to end, and, for the owner, answers the two
 questions the go-to-market is for: **what does a client really cost (CAC)**
 and **what is a client worth**, including what they buy later.
 
-The plan it is built for: the owner's sister hosts live classes (Zoom,
-Facebook, YouTube, Instagram, TikTok), the owner moderates, his brother
-answers the messages; about $1,000 of Meta ads invite people to the class;
-organic posts do the same. English first, Spanish one tap away; Texas only.
+The credit lead hosts, the event producer moderates and the sales lead
+works private inquiries. The business approves the campaign and any budget
+separately. See the [shift plan](CONTROL-PLAYBOOK.md). Use English and
+Spanish for the Texas pilot.
 
 | What | Where | Who |
 | --- | --- | --- |
@@ -20,7 +89,7 @@ organic posts do the same. English first, Spanish one tap away; Texas only.
 | Host script and run of show (printable) | `/equipo/webinars/<id>/guion` | `webinars.view` |
 | Campaigns and cost per client (the scorecard) | `/equipo/webinars?vista=campanas` (a tab inside Webinars) | `campaigns.view` |
 | The public registration page | `/webinar/<slug>` (and `/webinar/baja`, the reminders' unsubscribe) | anyone |
-| «Fix my credit»'s short link (for any stream chat) | `/webinar/<slug>/empezar` (`?p=facebook`…) → `/live` | anyone |
+| «Request my private report review»'s short link (for any stream chat) | `/webinar/<slug>/empezar` (`?p=facebook`…) → `/live` | anyone |
 | Live chats (a person joins Alti's signup chat) | `/equipo/chats` (Lead Manager) | `leads.work` (see `docs/SIGNUP-CHAT.md`) |
 | The Overview's «Next webinar» card | `/equipo/control` | `webinars.view` |
 
@@ -33,7 +102,7 @@ Code: `src/lib/webinars/` (`types.ts`, `time.ts`, `register.ts`,
 `publicCopy.ts`, `reminders.ts`, `unsubscribe.ts`, `attendance.ts`,
 `scripts.ts`, `live.ts`, `packages.ts`, `scorecard.ts`, `value.ts`,
 `views.ts`, `check.ts`, `text.ts`, `demo.ts`, `data.ts`, `server.ts`, and for
-«Fix my credit» `offer.ts`, `offerToken.ts`, `offerServer.ts`, `offerDemo.ts`),
+«Request my private report review» `offer.ts`, `offerToken.ts`, `offerServer.ts`, `offerDemo.ts`),
 `src/components/staff/webinars/`, `src/components/site/WebinarRegistration.tsx`,
 `src/components/site/WebinarOffer.tsx`, the pages above, `POST /api/webinars`,
 `GET /api/webinars/offer`, `POST /api/webinars/unsubscribe`,
@@ -53,8 +122,8 @@ Database: `supabase/migrations/0044_webinars.sql` and
 
 - **The owner (administrator)** creates and publishes the webinar, moderates
   from the live console, imports the attendance and reads the scorecard.
-- **The host (the owner's sister)** needs only the script page (any role).
-- **The brother (sales)** answers the keyword messages in Lead Manager
+- **The credit lead (host)** needs only the script page (any role).
+- **The sales lead** answers the keyword messages in Lead Manager
   («Prospectos») and the live chats; he sees registrants with their
   contact details, never money.
 - **A specialist** can moderate (console, scripts) and sees registrants as
@@ -123,10 +192,10 @@ stored with the registration, with the time, IP and browser.
 While the class is live the page shows a "Watch on Zoom / Facebook / …"
 button per platform; afterwards, the replay (or "the replay shows here once
 it's ready"); a cancelled one says so. Live and under the replay it also shows
-**«Fix my credit — see the next steps»** (below).
+**«Request my private report review»** (below).
 
 A **new** registration also sets an httpOnly cookie with a signed token
-(`offerToken.ts`), so «Fix my credit» on that device opens `/live` already
+(`offerToken.ts`), so «Request my private report review» on that device opens `/live` already
 knowing the person. A number that was already registered gets no cookie
 (typing someone else's number shows nothing of theirs).
 
@@ -207,13 +276,13 @@ phone):
   countdown.
 - **«Show the offer now»** and the short link (below).
 - **The counters**, refreshed every 5 seconds: registered, attended, keyword
-  messages, **tapped Fix my credit**, reports uploaded, videos sent, videos
+  messages, **tapped Request my private report review**, reports uploaded, videos sent, videos
   watched, signups started, signed. Videos read "Comes with the keyword funnel" until the live funnel
   says (below).
 - **The moderator's messages**, in English or Spanish (a switch), each with
   «Copy»: welcome, "don't post personal info", the class link, the keyword
-  (call to action 1), «Fix my credit» with the short link, the two packages
-  (call to action 2), sign up yourself,
+  (call to action 1), «Request my private report review» with the short link, an explanation
+  of Credalti Complete (call to action 2), the written signup link,
   the question prompt, the home-buyer prompt, and the close with the replay
   (call to action 3).
 - **The run of show**, compact, with the three call-to-action moments in gold.
@@ -223,10 +292,10 @@ phone):
   members who work leads).
 
 Nothing in the console sends anything: the moderator pastes the messages in
-the stream's chat, and the brother answers the leads in Lead Manager. The one
+the stream's chat, and the sales lead answers the leads in Lead Manager. The one
 thing it changes for viewers is «Show the offer now».
 
-### The «Fix my credit» button
+### The «Request my private report review» button
 
 The owner's ask: whoever wants to fix their credit taps a button in the live
 link and lands on a page that shows them what to do, so the class brings
@@ -234,8 +303,8 @@ clients. Credalti Complete only, for now (owner, 2026-12): the attendee pages
 name no other package.
 
 - **Where**: on `/webinar/<slug>` while the class is live (under the "Watch
-  on …" buttons) and after it (under the replay): «Fix my credit — see the
-  next steps» / «Arreglar mi crédito — ver los siguientes pasos», with one
+  on …" buttons) and after it (under the replay): «Request my private report review — see the
+  next steps» / «Pedir mi revisión privada del reporte», with one
   line on what happens (share your report, a person explains it in a short
   private video, you decide whether to start Credalti Complete, or not; Texas
   only). Never before the class, never on a cancelled one.
@@ -277,7 +346,7 @@ name no other package.
   read per few seconds). When off, the button stays, quiet. Each on and off
   is recorded with who and when (`webinar_offer_switches`, append-only) and
   shown under the switch.
-- **«Tapped Fix my credit»**: people, not leads. One per browser per webinar
+- **«Tapped Request my private report review»**: people, not leads. One per browser per webinar
   (a random id in an httpOnly cookie; only the SHA-256 of it with the
   webinar's id is stored), with the phase (live, replay), the platform the
   link named, whether the offer was being shown and whether they had
@@ -299,24 +368,32 @@ name no other package.
 | 0:15 | 2 | The notes: type the keyword | **1** |
 | 0:17 | 10 | Reading your report | |
 | 0:27 | 8 | How a dispute works (you decide; nobody can promise; results vary) | |
-| 0:35 | 2 | The two packages, and sign up yourself | **2** |
+| 0:35 | 2 | How Credalti Complete works and how to enroll | **2** |
 | 0:37 | 6 | Your questions (and the home-buyer prompt) | |
 | 0:43 | 2 | Close: the replay, the keyword | **3** |
 
-**The two-package pitch** (owner's decision, 2026-11-25), in the host's
-words and the moderator's message: **Credalti Complete** first (our team
-prepares and mails your letters every round), then **Credalti DIY** (Alti
-guides you step by step and you mail your own letters); "With Complete,
-you're charged each month right after your letters are mailed; DIY is a
-simple monthly subscription."; "Not sure? Start with DIY. If it gets to be
-too much, switch to Complete anytime and keep everything you've done.";
-"you decide what's wrong on your report, and nobody can honestly promise
-results"; for home buyers soon, "Complete is the faster path"; credit
-monitoring (IdentityIQ) is a separate monthly subscription. **Prices** come
-from the offered, attorney-approved plans (the same list as `/precios`): a
-plan whose name has "Complete" or "DIY", its first dollar amount
-(`packagePrices`). Until such a plan is offered, the script says **[price]**
-and the screen says the host reads the approved plan's price.
+### Minute 35 · Host and moderator
+
+> With Credalti Complete, you decide which items on your credit report
+> look inaccurate. Our team prepares and mails your letters. We charge
+> you each month after we mail that month's letters. Credit monitoring
+> is a separate subscription. Results vary. If you live in Texas, tap
+> “Request my private report review” or use the signup link to read
+> the agreement before you decide.
+
+### Minuto 35 · Presentación y mensaje del moderador
+
+> Con Credalti Complete, tú decides qué datos de tu reporte te parecen
+> incorrectos. Nuestro equipo prepara y envía tus cartas. Te cobramos cada
+> mes después de enviar las cartas de ese mes. El monitoreo se paga aparte.
+> Los resultados varían. Si vives en Texas, toca «Pedir mi revisión privada
+> del reporte» o usa el enlace de registro para leer el acuerdo antes de decidir.
+
+**Before quoting a price**, verify the Complete plan on `/precios`.
+The script uses `packagePrices` to find the first dollar amount in
+an approved, offered plan named with “Complete”. If the screen displays
+**[price]**, verify the published price with the team before quoting it.
+Never guess a price or promise faster results for a home purchase.
 
 Every line of the scripts passes the claim rules and the advertising rules
 in both languages; nothing "free", no pressure (`webinars.test.ts`). If
@@ -384,20 +461,15 @@ sample leads (Rosa, the 210 number) typed the keyword during the live class
 
 ## Packages (Complete and DIY)
 
-Owner's decision, 2026-11-25: "Credalti Complete", done for you, monthly,
-charged right after each month's letters are mailed; "Credalti DIY", do it
-yourself guided by Alti, a simple monthly subscription. **At launch only Credalti
-Complete is sold** (owner, 2026-12-04): while "Offer Credalti DIY to the
-public" (`/equipo/planes`) is Off, the class scripts present Complete alone
-(the moderator's "packages" message, the host's call to action 2, "Who we
-are", the home-buyer prompt and "sign up yourself" never name DIY or a
-second package), the class page, its reminders and `/live` say nothing about
-DIY, and the video page offers only «Get started · Complete». The scripts
-read the switch on the server (`ScriptVars.diy`). The scorecard keeps its
-Complete/DIY split either way: it counts what clients signed
-(`docs/SERVICE-OPTIONS.md`, «Launch: only Credalti Complete»). The scorecard reads
-them from the service options module (`docs/SERVICE-OPTIONS.md`), through
-`src/lib/webinars/packages.ts`:
+**Internal reporting only.** The January scripts and attendee pages
+present only Credalti Complete. The «Show the offer now» button displays
+the private review invitation. It cannot enable DIY enrollment.
+
+The scorecard preserves historical and sample DIY records, including
+upgrades to Complete. The reporting split does not authorize selling a
+second service. Public DIY sales require the
+[future release procedure](SERVICE-OPTIONS.md#future-diy-release).
+The scorecard reads the following through `src/lib/webinars/packages.ts`.
 
 - `packageOf(client)`: the client's recorded option, `serviceOption` on the
   console's client record (the signed agreement in force, else the option
@@ -436,7 +508,7 @@ under the first that matches:
 | Other costs | the costs recorded on the campaign (not voided) |
 | Registered, attended | registrations of the campaign's webinars |
 | Leads | the campaign's leads (above) |
-| Tapped Fix my credit | taps on the campaign's webinars' «Fix my credit» in its dates (people, once each; not leads) |
+| Tapped Request my private report review | taps on the campaign's webinars' «Request my private report review» in its dates (people, once each; not leads) |
 | Reports uploaded | of those, the ones whose client has a report on file (only the client id is read, never the report) |
 | Reports uploaded | (also) the report the lead uploaded on `/live` (the live funnel) |
 | Videos sent / watched | the live funnel (above); "No data yet" if it cannot be read |
@@ -519,7 +591,7 @@ leads from the Ads Manager's sample account, keyword leads arriving during
 the live class and under an organic post, organic), some signed and matched to the
 demo's sample clients (so their value comes from the demo's own books, with
 sample DIY clients and one upgrade), two later purchases, two signup
-chats waiting, and sample «Fix my credit» taps (the live class's keep arriving
+chats waiting, and sample «Request my private report review» taps (the live class's keep arriving
 with the minutes; the ended one's include the replay's). «Show the offer now»
 and a tap on the button or the short link are kept in this browser
 (`offerDemo.ts`), so the class page (another tab hears it at once), the
@@ -568,14 +640,15 @@ staff, nobody else; written only by the server. Sentinel `webinar_offer_taps`.
    non-Meta costs as they happen.
 6. **Apply migration 0045** (or the whole `supabase/setup.sql`), and keep
    `UNSUBSCRIBE_SECRET` set: it also signs the registrant's token that lets
-   «Fix my credit» skip retyping.
+   «Request my private report review» skip retyping.
 7. **During each class**: turn on «Show the offer now» when the host invites
    people to start, paste the short link (per platform) in each stream's
    chat, turn it off at the end. On Instagram and TikTok lives, where links
    in comments are not clickable, put the short link in the bio.
-8. **Offer the two packages' plans** (named with "Complete" and "DIY") so
-   the script reads their prices instead of "[price]".
-9. Ask the attorney whether «Fix my credit» as the button's words is fine in
+8. **Verify the approved Complete plan** before the class. Check that
+   the script shows the correct price in both languages and that all links
+   open the private review or Complete signup.
+9. Ask the attorney whether «Request my private report review» as the button's words is fine in
    Texas (the guardrails pass it; it promises no result, and the page says
    nobody can), and whether the class's sign-up invitation (call to action 2)
    and the follow-ups need anything more in Texas (the same questions as the

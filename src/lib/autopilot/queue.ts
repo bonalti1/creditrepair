@@ -202,6 +202,9 @@ export function personExceptions(client: StaffClient, now: Date, context: QueueC
       ? (states.find((s) => s.situation.kind === kind && (!s.situation.exceptionKey || s.situation.exceptionKey === exception.key)) ?? null)
       : null;
     if (!followup) return [{ exception, followup: null }];
+    // Refresh and comparison remain staff work, even during a separately
+    // warranted reminder about a confirmed monitoring cancellation.
+    if (exception.kind === "report_stale" || exception.kind === "response_overdue") return [{ exception, followup }];
     // The system cannot write: a person's, as before.
     if (followup.block) return [{ exception, followup }];
     // A person from the start (identity theft); the messages only help.
@@ -246,7 +249,10 @@ const times = (n: number, locale: StaffLocale) => (locale === "es" ? (n === 1 ? 
 
 function actionFor(client: StaffClient, exception: StaffException, followup: FollowupState | null, locale: StaffLocale): QueueAction {
   // The automatic messages did not work: a call is the next thing a person can do that they could not.
-  if (followup?.exhausted && followup.sent.length > 0 && !followup.block) {
+  if (followup?.block === "delivery_unknown" || followup?.block === "delivery_failed") {
+    return { kind: "open", label: locale === "es" ? "Revisar el intento" : "Review the attempt", href: `/equipo/clientes/${client.id}` };
+  }
+  if (exception.action !== "open_client" && followup?.exhausted && followup.sent.length > 0 && !followup.block) {
     return { kind: "call", label: locale === "es" ? "Llamarle" : "Call them", href: `tel:${client.phone}` };
   }
   if (exception.action === "whatsapp") return { kind: "whatsapp", label: exception.actionLabel, href: whatsappHref(client.phone, exceptionMessage(client, exception)) };

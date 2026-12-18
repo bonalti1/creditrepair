@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { isDemoMode } from "@/lib/supabase/config";
 import {
+  DIY_PUBLIC_RELEASE_ENABLED,
   DIY_DEMO_COOKIE,
   DIY_LAUNCH_OFF,
   DIY_LAUNCH_TEXT,
@@ -17,12 +18,24 @@ import {
 import { useStaffLocale } from "@/lib/staff/i18n/StaffLocale";
 import { Chip, DemoNote, ROW_BUTTON, SECONDARY_BUTTON } from "@/components/staff/ui";
 
-// «Offer Credalti DIY to the public» (/equipo/planes, administrators only;
-// migration 0049, src/lib/service/diyLaunch.ts). Off at launch: only Credalti
-// Complete is sold. Turning it on shows DIY everywhere the public and clients
-// look, at once and without a redeploy; it never skips the attorney, so the
-// card says what still keeps DIY from being signed. Who changed it and when
-// is recorded (the database; in the demo, this browser's cookie).
+type LaunchCardProps = { diyPlanApproved: boolean; by: string };
+
+export default function DiyLaunchCard(props: LaunchCardProps) {
+  const { locale } = useStaffLocale();
+  if (DIY_PUBLIC_RELEASE_ENABLED) return <FutureDiyLaunch {...props} />;
+  return (
+    <section className="card px-5 py-4" data-testid="diy-launch">
+      <h2 className="text-[16px] font-semibold text-slate-900" data-testid="diy-launch-state">
+        {locale === "es" ? "Lanzamiento de enero · Solo Credalti Complete" : "January launch · Credalti Complete only"}
+      </h2>
+      <p className="mt-1 text-sm text-slate-700">
+        {locale === "es"
+          ? "El equipo prepara y envía las cartas de disputa. DIY queda disponible para pruebas internas. Los clientes nuevos solo pueden elegir Complete. Se respetan los acuerdos ya firmados."
+          : "Our team prepares and mails dispute letters. DIY stays available for internal testing. New clients can only enroll in Complete. We honor existing signed agreements."}
+      </p>
+    </section>
+  );
+}
 
 function readDemo(): DiyLaunchState {
   if (typeof document === "undefined") return DIY_LAUNCH_OFF;
@@ -33,7 +46,7 @@ function readDemo(): DiyLaunchState {
   return parseDemoDiyCookie(raw);
 }
 
-export default function DiyLaunchCard({ diyPlanApproved, by }: { /** From the catalogue this page shows: an active DIY plan with the attorney's approval. */ diyPlanApproved: boolean; by: string }) {
+function FutureDiyLaunch({ diyPlanApproved, by }: LaunchCardProps) {
   const { locale } = useStaffLocale();
   const l = locale;
   const router = useRouter();

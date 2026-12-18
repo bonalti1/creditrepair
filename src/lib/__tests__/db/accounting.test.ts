@@ -1,3 +1,4 @@
+import { recordPosting } from "./mailFixture";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { addMonths, monthOf } from "../../accounting/periods";
@@ -105,6 +106,7 @@ async function mailedRound(user: string, daysAgo: number): Promise<string> {
      values ($1, $2, 'bureau', 'equifax', 'Equifax', 'initial_dispute', 'initial', 'x', 'mailed', $3)`,
     [user, round!.id, mailed],
   );
+  await recordPosting(h, round!.id);
   return round!.id;
 }
 

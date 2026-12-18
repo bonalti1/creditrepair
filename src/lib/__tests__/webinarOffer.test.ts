@@ -30,7 +30,7 @@ import { moderatorMessages, PRICE_PLACEHOLDER, type ScriptVars } from "../webina
 import { TEXAS_TZ } from "../webinars/time";
 import { scorecardsFor, webinarLinks } from "../webinars/views";
 
-// «Fix my credit» on the class page (docs/WEBINARS.md, «The Fix my credit
+// «Request my private report review» on the class page (docs/WEBINARS.md, «The Request my private report review
 // button»), without a database: the links and their attribution, who sees the
 // button, the host's switch, the registrant's token, counting, the words, and
 // the demo. The database side is db/webinarOffer.test.ts.
@@ -120,7 +120,7 @@ describe("the registrant's token: opaque, signed, httpOnly", () => {
   });
 });
 
-describe("counting «Tapped Fix my credit»", () => {
+describe("counting «Tapped Request my private report review»", () => {
   it("link previews are not people", () => {
     expect(isLinkPreview("facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)")).toBe(true);
     expect(isLinkPreview("WhatsApp/2.23.20.0")).toBe(true);
@@ -181,9 +181,9 @@ describe("the words: Credalti Complete only, no promise, never free", () => {
     });
   }
 
-  it("the button reads «Fix my credit — see the next steps»", () => {
-    expect(WEBINAR_PUBLIC_COPY.en.offerCta).toBe("Fix my credit — see the next steps");
-    expect(WEBINAR_PUBLIC_COPY.es.offerCta).toBe("Arreglar mi crédito — ver los siguientes pasos");
+  it("the button reads «Request my private report review»", () => {
+    expect(WEBINAR_PUBLIC_COPY.en.offerCta).toBe("Request my private report review");
+    expect(WEBINAR_PUBLIC_COPY.es.offerCta).toBe("Pedir mi revisión privada del reporte");
   });
 
   it("the moderator's message with the short link passes the rules and names only Complete", () => {

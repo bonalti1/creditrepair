@@ -21,8 +21,9 @@ export async function POST(req: Request) {
   if (!db) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
   try {
     const result = await runContentPublishing(db, new Date(), { http: fetch, env: process.env });
-    await safeBeat(db, "content", new Date(), { ok: true });
-    return NextResponse.json(result);
+    const ok = result.failed === 0;
+    await safeBeat(db, "content", new Date(), { ok, detail: { ...result }, ...(ok ? {} : { error: "Content publishing needs review." }) });
+    return NextResponse.json(result, { status: ok ? 200 : 503 });
   } catch (error) {
     await reportError(error, { where: "api/cron/content" });
     await safeBeat(db, "content", new Date(), { ok: false, error: error instanceof Error ? error.message : "error" });

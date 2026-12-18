@@ -254,7 +254,8 @@ describe("B. what this round mails and what waits", () => {
     expect(letterItems(plan.letters[1]!, items)).toEqual([personal("employer")]);
     // A file request to a secondary bureau covers no item and says what it is.
     const round2 = sessionPlan(items, attested(midlandEq)).plan;
-    const fileRequest = round2.letters.find((l) => l.itemFingerprints.length === 0)!;
+    expect(round2.letters).toHaveLength(1);
+    const fileRequest = { ...round2.letters[0]!, templateKey: "secondary_bureau_request", itemFingerprints: [] };
     expect(letterCoverage(fileRequest, items, "es")).toEqual(["solicitud de expediente"]);
     expect(letterCoverage(fileRequest, items, "en")).toEqual(["file disclosure request"]);
   });

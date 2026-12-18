@@ -1,6 +1,6 @@
 import { workMayStart } from "../agreement/gate";
 import { BRAND } from "../brand";
-import { billingDay, formatCents, isPerformed, isUnpaid } from "./rules";
+import { allLettersReturned, billingDay, formatCents, isPerformed, isUnpaid } from "./rules";
 import type { Bilingual, BillingAccount, BillingCharge, BillingContext, L } from "./types";
 
 // What happens when a payment does not go through.
@@ -142,7 +142,22 @@ export function retryEligibility(charge: BillingCharge, context: BillingContext,
   if (!isUnpaid(charge)) return block("not_unpaid");
   // The work must still be on record: a round un-marked as sent is not collected for.
   const round = context.rounds.find((r) => r.number === charge.roundNumber);
-  if (!round || !isPerformed(round, now)) return block("work_not_on_record", true);
+  if (charge.unit === "mailing") {
+    // A DIY request can cover just part of a round. Its own letters are the
+    // work being charged, including on a retry after a declined payment.
+    const mailing = context.mailings?.find((m) => m.id === charge.mailRequestId && m.roundNumber === charge.roundNumber);
+    if (mailing?.status !== "mailed" || !mailing.mailedAt || !(Date.parse(mailing.mailedAt) <= now.getTime()) || mailing.allReturned) {
+      return block("work_not_on_record", true);
+    }
+  } else if (charge.unit === "results") {
+    if (!charge.resultItemIds?.length || !charge.resultItemIds.every((id) => context.results?.some((r) =>
+      r.itemId === id && r.stillGone && context.rounds.some((dispute) =>
+        dispute.number === r.disputedRound && isPerformed(dispute, now) && !allLettersReturned(dispute)
+      )
+    ))) return block("work_not_on_record", true);
+  } else if (!round || !isPerformed(round, now) || allLettersReturned(round)) {
+    return block("work_not_on_record", true);
+  }
   if (context.agreement?.cancelledAt) return block("agreement_cancelled", true);
   // The client asked to stop: whether work already done may still be collected is a person's call.
   const gate = workMayStart(context.agreement, now);

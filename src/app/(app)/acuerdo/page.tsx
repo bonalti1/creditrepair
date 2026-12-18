@@ -137,7 +137,7 @@ function errorText(code: string, locale: L, profileName: string | null): string 
 
 export default function AcuerdoPage() {
   const { locale } = useLocale();
-  const { agreement, hydrated, signedIn, profileName, mode, plan, stateDocuments, acknowledge, sign, cancel, option, previous } = useAgreement();
+  const { agreement, unavailable, hydrated, signedIn, profileName, mode, plan, stateDocuments, acknowledge, sign, cancel, option, previous } = useAgreement();
   // Under a plan, the contract's payment terms are generated from it (billing/plans.ts); the option decides
   // which agreement (Credalti Complete or Credalti DIY, docs/SERVICE-OPTIONS.md).
   const terms = useMemo(() => withOption(withPlan(resolveTerms(), plan), option), [plan, option]);
@@ -159,6 +159,11 @@ export default function AcuerdoPage() {
   }, []);
 
   if (!hydrated || !now) return null;
+
+  if (unavailable) return <main className="card space-y-4 p-6">
+    <p role="alert">{locale === "es" ? "No pudimos cargar tu acuerdo. Si quieres cancelar ahora, usa los datos de contacto de tu copia firmada." : "We couldn't load your agreement. To cancel now, use the contact details on your signed copy."}</p>
+    <button className="underline" onClick={() => window.location.reload()}>{locale === "es" ? "Reintentar" : "Retry"}</button>
+  </main>;
 
   const phase = agreementPhase(agreement, now);
   // The draft markings stay until an attorney approved this version; the banner also covers the demo.
@@ -595,7 +600,7 @@ function Signed({
   fromOnboarding: boolean;
 }) {
   const es = locale === "es";
-  const { flags, roundApproved, hydrated } = useFlags();
+  const { flags, roundApproved, roundMailedAt, roundSchedule, hydrated } = useFlags();
   // The sample report in the demo; the client's own with a database (lib/ux/reportStore.ts).
   const view = useClientReport();
   const [confirming, setConfirming] = useState(false);
@@ -609,7 +614,7 @@ function Signed({
   const endRequested = Boolean(agreement.serviceEndRequestedAt);
 
   // The same next step Home shows, once the agreement is out of the way.
-  const step = hydrated && view.ready ? nextAction(withReport(sessionJourneyState(view.items, flags, roundApproved, agreement), view), locale, { now }) : null;
+  const step = hydrated && view.ready ? nextAction(withReport(sessionJourneyState(view.items, flags, roundApproved, agreement), view, roundMailedAt, roundSchedule), locale, { now }) : null;
   const next = fromOnboarding
     ? { href: "/onboarding?paso=monitoreo", label: es ? "Continuar: mi monitoreo de crédito" : "Continue: my credit monitoring" }
     : step && step.href !== "/acuerdo"
@@ -673,8 +678,8 @@ function Signed({
           </p>
           <p className="mt-3 text-[15px] leading-relaxed text-slate-600">
             {es
-              ? "Son 3 días hábiles: no cuentan sábados, domingos ni días feriados. Si cancelas antes de esa hora no debes nada y no tienes que explicar por qué."
-              : "That is 3 business days: Saturdays, Sundays and holidays do not count. If you cancel before that time you owe nothing and need not say why."}
+              ? "Son 3 días hábiles: no cuentan sábados, domingos ni días feriados. Si cancelas antes de esa hora no le debes nada a Credalti y no tienes que explicar por qué."
+              : "That is 3 business days: Saturdays, Sundays and holidays do not count. If you cancel before that time you owe Credalti nothing and need not say why."}
           </p>
         </section>
       )}
@@ -869,7 +874,7 @@ function Cancelled({ agreement, locale, onStartOver }: { agreement: AgreementSta
       />
       <section className="card overflow-hidden">
         {[
-          es ? "No debes nada." : "You owe nothing.",
+          es ? "No le debes nada a Credalti. Si contrataste monitoreo de crédito, cancélalo por separado con tu proveedor para evitar la renovación." : "You owe Credalti nothing. If you subscribed to credit monitoring, cancel separately with your provider to stop renewal.",
           es ? "No se prepara ni se envía ninguna carta." : "No letter is prepared or sent.",
           es ? "Tu copia del acuerdo y de la cancelación sigue disponible." : "Your copy of the agreement and of the cancellation stays available.",
         ].map((line, index) => (

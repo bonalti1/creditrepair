@@ -32,7 +32,7 @@ export default async function About() {
 
         <section aria-labelledby="story" className="py-14 sm:py-20">
           <Container narrow>
-            <SectionTitle id="story">{a.storyTitle}</SectionTitle>
+            <SectionTitle id="story">{story ? a.storyTitle : locale === "es" ? "Quién revisa tu caso" : "Who reviews your case"}</SectionTitle>
             {story ? (
               <div className="mt-6 flex flex-col gap-6 sm:flex-row">
                 {story.photo && (
@@ -44,10 +44,19 @@ export default async function About() {
                     <p key={p}>{p}</p>
                   ))}
                   <p className="font-semibold text-blue-900">{story.byline[locale]}</p>
+                  {story.video && <>
+                    <video controls playsInline preload="none" className="mt-4 aspect-video w-full rounded-xl bg-blue-900" src={story.video.src}>
+                      <track kind="captions" src={story.video.captions[locale]} srcLang={locale} label={locale === "es" ? "Español" : "English"} default />
+                    </video>
+                    <details className="mt-3">
+                      <summary className="cursor-pointer font-semibold">{locale === "es" ? "Transcripción" : "Video transcript"}</summary>
+                      <p className="mt-2 whitespace-pre-line">{story.video.transcript[locale]}</p>
+                    </details>
+                  </>}
                 </div>
               </div>
             ) : (
-              <p className="mt-5 rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-8 text-center text-[16px] text-slate-500" data-testid="story-pending">
+              <p className="mt-5 rounded-2xl border-l-4 border-amber-400 bg-white px-6 py-6 text-[17px] leading-relaxed text-slate-700" data-testid="story-pending">
                 {a.storyPending}
               </p>
             )}

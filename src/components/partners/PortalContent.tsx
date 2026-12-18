@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ALL_STATES } from "@/lib/compliance/states";
+import { useOpenStates } from "@/lib/compliance/useOpenStates";
 import { useLocale } from "@/lib/i18n";
 import { partnerRules, PARTNER_COPY } from "@/lib/partners/copy";
 import { demoProgram } from "@/lib/partners/data";
@@ -9,7 +11,7 @@ import { buildDemoCommissions, buildDemoPartners, DEMO_PORTAL_PARTNER } from "@/
 import { NO_FEES_LINE } from "@/lib/partners/program";
 import { PORTAL_COPY } from "@/lib/partners/portalCopy";
 import { demoReferrals, writeDemoShareRequest } from "@/lib/partners/portalDemo";
-import { commissionTotals, partnerLink, PARTNER_KIND_LABEL, type PartnerKind, type PartnerReferral } from "@/lib/partners/rules";
+import { commissionTotals, PARTNER_KIND_LABEL, type PartnerKind, type PartnerReferral } from "@/lib/partners/rules";
 import type { PartnerProgress } from "@/lib/partners/sharing";
 import { PARTNER_SHARING_COPY } from "@/lib/partners/sharingCopy";
 import { demoPartnerClients } from "@/lib/partners/sharingDemo";
@@ -222,27 +224,35 @@ export default function PortalContent() {
   const p = PORTAL_COPY[locale];
   const demo = isDemoMode();
   const [view, setView] = useState<PortalView | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "not_approved">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "not_approved" | "error">("loading");
   const [origin, setOrigin] = useState("");
   const [now, setNow] = useState<Date>(() => new Date());
-  const [form, setForm] = useState({ firstName: "", lastName: "", phone: "" });
+  const [form, setForm] = useState({ firstName: "", lastName: "", phone: "", state: "" });
+  const openings = useOpenStates();
+  const eligible = openings.ready && openings.status(form.state) === "open";
   const [consent, setConsent] = useState(false);
   const [send, setSend] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [settingsNote, setSettingsNote] = useState<string | null>(null);
 
+  const loadId = useRef(0);
   const load = useCallback(async () => {
     if (demo) {
       setView(await demoView());
       setState("ready");
       return;
     }
-    const res = await fetch("/api/partners/portal", { cache: "no-store" });
-    if (res.ok) {
-      setView((await res.json()) as PortalView);
+    const id = ++loadId.current;
+    const res = await fetch("/api/partners/portal", { cache: "no-store" }).catch(() => null);
+    const fresh = res?.ok ? await res.json().catch(() => null) as PortalView | null : null;
+    if (id !== loadId.current) return;
+    setView(fresh);
+    if (fresh) {
       setState("ready");
       return;
     }
+    if (res?.status !== 401 && res?.status !== 403) return setState("error");
     const me = (await fetch("/api/partners/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}))) as { applied?: boolean };
+    if (id !== loadId.current) return;
     if (me.applied) setState("not_approved");
     else window.location.assign("/login?next=/socios/portal");
   }, [demo]);
@@ -251,7 +261,21 @@ export default function PortalContent() {
     setOrigin(window.location.origin);
     setNow(new Date());
     void load();
-  }, [load]);
+    if (demo) return;
+    // Re-read consents when returning to the portal, including back/forward navigation.
+    const onVisibility = () => {
+      if (document.hidden) {
+        ++loadId.current;
+        setView(null);
+        setState("loading");
+      } else {
+        setNow(new Date());
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [demo, load]);
 
   // The language the partner reads the portal in is the one their notices go out in.
   const savedLocale = view?.partner.locale;
@@ -264,7 +288,7 @@ export default function PortalContent() {
       .catch(() => undefined);
   }, [demo, savedLocale, locale]);
 
-  const link = view?.partner.referralCode && origin ? partnerLink(origin, view.partner.referralCode) : null;
+
 
   const portalPost = async (body: Record<string, unknown>): Promise<boolean> => {
     const res = await fetch("/api/partners/portal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
@@ -314,7 +338,7 @@ export default function PortalContent() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!consent || send === "sending") return;
+    if (!eligible || !consent || send === "sending") return;
     setSend("sending");
     if (demo) {
       const referral: PartnerReferral = {
@@ -343,7 +367,7 @@ export default function PortalContent() {
         return;
       }
     }
-    setForm({ firstName: "", lastName: "", phone: "" });
+    setForm({ firstName: "", lastName: "", phone: "", state: "" });
     setConsent(false);
     setSend("sent");
     await load();
@@ -372,6 +396,13 @@ export default function PortalContent() {
         </div>
       </header>
 
+      {state === "error" && (
+        <div role="alert" className="card mx-auto mt-8 max-w-xl p-5">
+          <p>{p.unavailable}</p>
+          <button type="button" onClick={() => void load()} className="mt-2 min-h-11 font-semibold text-blue-700">{p.retry}</button>
+        </div>
+      )}
+
       {state === "not_approved" && (
         <div className="mx-auto max-w-xl px-4 pt-8">
           <div className="card p-5 text-[15px] leading-relaxed text-slate-700">{c.notApproved}</div>
@@ -386,6 +417,11 @@ export default function PortalContent() {
               {[view.partner.company, PARTNER_KIND_LABEL[locale][view.partner.kind]].filter(Boolean).join(" · ")}
             </p>
             {demo && <p className="mt-2 text-[13px] text-slate-500">{c.demoNote}</p>}
+            {view.partner.referralCode && (
+              <a href="#kit" className="pressable mt-4 inline-flex min-h-11 items-center gap-2 rounded-full bg-amber-400 px-5 text-[15px] font-semibold text-blue-900">
+                <Icon name="clipboard" size={16} /> {p.quickKit}
+              </a>
+            )}
           </div>
 
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
@@ -401,6 +437,11 @@ export default function PortalContent() {
 
               <section className="card p-5" aria-labelledby="enviar" data-testid="partner-send">
                 <h2 id="enviar" className="text-[18px] font-semibold text-slate-900">{c.sendTitle}</h2>
+                {view.partner.referralCode && (
+                  <p className="my-3 rounded-xl bg-blue-50 p-3 text-[14px] leading-snug text-blue-900">
+                    {p.selfReferral} <a href="#kit" className="font-semibold underline">{p.quickKit}</a>
+                  </p>
+                )}
                 <p className="mt-1 text-[14px] leading-snug text-slate-600">{c.sendHelp}</p>
                 <form onSubmit={submit} className="mt-4 space-y-3.5">
                   <div className="grid grid-cols-2 gap-3">
@@ -417,13 +458,28 @@ export default function PortalContent() {
                     <label className={label} htmlFor="r-phone">{c.phone}</label>
                     <input id="r-phone" className={field} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} inputMode="tel" placeholder="(713) 555-1234" autoComplete="off" required />
                   </div>
+                  <div>
+                    <label className={label} htmlFor="r-state">{locale === "es" ? "Estado donde vive la persona" : "Their state of residence"}</label>
+                    <select id="r-state" className={field} value={form.state} required onChange={(e) => {
+                      setForm({ ...form, state: e.target.value });
+                      setSend("idle");
+                    }}>
+                      <option value="">{locale === "es" ? "Elige el estado" : "Choose their state"}</option>
+                      {ALL_STATES.map((code) => <option key={code} value={code}>{code}</option>)}
+                    </select>
+                    {form.state && openings.ready && !eligible && (
+                      <p role="status" className="mt-2 text-[14px] text-amber-900">
+                        {locale === "es" ? "No recibimos referidos de este estado. No se guardaron los datos." : "We cannot take referrals from this state. No details were saved."}
+                      </p>
+                    )}
+                  </div>
                   <label className="flex cursor-pointer items-start gap-3 text-[14px] leading-snug text-slate-700">
                     <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-blue-700" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
                     <span>{c.consent}</span>
                   </label>
                   <button
                     type="submit"
-                    disabled={!consent || send === "sending"}
+                    disabled={!eligible || !consent || send === "sending"}
                     className="pressable flex h-12 w-full items-center justify-center rounded-full bg-blue-900 text-[16px] font-semibold text-white disabled:bg-slate-200 disabled:text-slate-500"
                   >
                     {send === "sending" ? c.sending : c.submit}
@@ -441,8 +497,8 @@ export default function PortalContent() {
             <div className="min-w-0 space-y-6">
               <TeamPromiseCard locale={locale} />
 
-              {link && view.partner.referralCode && (
-                <PartnerKit locale={locale} link={link} code={view.partner.referralCode} partner={{ name: view.partner.name, kind: view.partner.kind }} commissionsEnabled={fees} />
+              {origin && view.partner.referralCode && (
+                <PartnerKit locale={locale} origin={origin} code={view.partner.referralCode} partner={{ name: view.partner.name, kind: view.partner.kind }} commissionsEnabled={fees} />
               )}
 
               <section className="card p-5" id="avisos" data-testid="partner-notices">

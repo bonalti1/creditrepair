@@ -26,7 +26,7 @@ import { ModeratorMessages, RunOfShow } from "./ScriptView";
 // realtime in the app); the timer ticks every second. Leads show as a first
 // name and an initial, with the start of their message. Nothing here sends
 // anything: the moderator copies the messages into the stream's chat.
-// «Show the offer now» (docs/WEBINARS.md, «The Fix my credit button») is the
+// «Show the offer now» (docs/WEBINARS.md, «The Request my private report review button») is the
 // one switch that changes what viewers see: the class page's button becomes
 // prominent for everyone watching within a few seconds; each on and off is
 // recorded with who and when.
@@ -257,8 +257,8 @@ function OfferPanel({ view, onSwitch }: { view: LiveView; onSwitch: (shown: bool
           </h2>
           <p className="mt-0.5 text-[13.5px] leading-snug text-slate-600" data-testid="live-offer-state">
             {offer.shown
-              ? t("Encendida: en la página de la clase, «Arreglar mi crédito» está resaltado y fijo abajo en los teléfonos de todos los que la ven.", "On: on the class page, “Fix my credit” is highlighted and stays at the bottom of every viewer's phone.")
-              : t("Apagada: el botón «Arreglar mi crédito» está en la página de la clase, discreto. Enciéndela cuando la presentadora invite a empezar.", "Off: the “Fix my credit” button is on the class page, quiet. Turn it on when the host invites people to start.")}
+              ? t("Encendida: en la página de la clase, «Pedir mi revisión privada del reporte» está resaltado y fijo abajo en los teléfonos de todos los que la ven.", "On: on the class page, “Request my private report review” is highlighted and stays at the bottom of every viewer's phone.")
+              : t("Apagada: el botón «Pedir mi revisión privada del reporte» está en la página de la clase, discreto. Enciéndela cuando la presentadora invite a empezar.", "Off: the “Request my private report review” button is on the class page, quiet. Turn it on when the host invites people to start.")}
           </p>
         </div>
         <button

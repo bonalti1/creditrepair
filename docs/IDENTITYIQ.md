@@ -1,9 +1,9 @@
 # IdentityIQ: the monitoring provider
 
-**Decision (2026-11-19):** Credalti uses IdentityIQ (company: IDIQ) for
-credit monitoring. The customer subscribes with IdentityIQ and pays them
-directly; Credalti is paid by IdentityIQ for the referral. We do not bill
-customers, so Stripe is not needed.
+IdentityIQ is the intended monitoring partner. Verify the current written
+terms before offering enrollment or advertising. Clients pay the monitoring
+provider separately from any agreed Credalti service fee. Confirm any
+referral compensation and disclose it before enrollment.
 
 ## What was found, and how sure it is
 
@@ -69,25 +69,17 @@ one, its account manager is the fastest way to get these answers.
 
 **Reading a real report.** IdentityIQ does not publish its report format, and a
 guessed mapping would put wrong items into dispute letters without any error.
-One of these is needed:
+Use `MONITORING_PROVIDER=manual` for the current staff upload workflow.
+Confirm consent and permission to retrieve the report. Request partner
+documentation, authorized sandbox credentials and a synthetic three-bureau
+export before building an adapter. A file parser alone cannot authorize
+automatic downloads. Do not request a client’s password.
 
-1. IDIQ partner API documentation and test credentials, or
-2. one real IdentityIQ 3-bureau report export (the owner's own is fine) to
-   build and test a parser on.
-
-We will not ask customers for their IdentityIQ password or collect it in the
-app unless IDIQ confirms in writing that this is permitted. Some credit repair
-software imports reports that way; it puts the customer's login in our hands
-and may breach IdentityIQ's terms.
-
-**Knowing a subscription is active.** The letter builder requires an active
-subscription. Without a status call from IDIQ, the rule is evidence: a report
-dated within the last 45 days is proof (`monitoring/subscription.ts`), and the
-team records what it checks per client (enrolled through our link, active /
-cancelled / unknown, the day and how; `docs/FULFILLMENT.md`, "Credit
-monitoring"). Monitoring found cancelled with a report due starts the
-reminder early. A status call from IDIQ (question 7) would replace the
-person's check.
+**Monitoring evidence.** A fresh, reconciled staff upload can establish
+access for the letter builder for up to 45 days. Explicit canceled and
+past-due records take priority. An automatic pull also needs a verified
+active account linked to the correct provider. Missing, stale or incomplete
+data require staff review. Follow [GO-LIVE.md](GO-LIVE.md) for legacy cases.
 
 **Commissions.** Recorded by hand or from the partner statement CSV in
 `/equipo/monitoreo`, reconciled per client and month and posted to Accounting
@@ -99,6 +91,6 @@ statement arrives.
 - [ ] Partner agreement signed; link issued
 - [ ] `NEXT_PUBLIC_MONITORING_SIGNUP_URL` and `NEXT_PUBLIC_MONITORING_PRICE` set
 - [ ] Paid-ads permission confirmed in writing
-- [ ] Report access method agreed; adapter implemented and tested on real reports
-- [ ] `MONITORING_PROVIDER=identityiq`
+- [ ] Agree on a permitted report access method and assign reviewers for `MONITORING_PROVIDER=manual`
+- [ ] Before any later change to `MONITORING_PROVIDER=identityiq`, implement and verify both account status and report mapping with the partner. Test complete, missing, stale, canceled and duplicate responses in isolation.
 - [ ] Attorney has reviewed the commission disclosure wording

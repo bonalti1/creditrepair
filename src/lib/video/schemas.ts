@@ -136,6 +136,7 @@ export const videoAssistBodySchema = z
         hook: z.string().max(200),
         script: z.string().max(4000),
         format: z.enum(VIDEO_FORMATS),
+        source: z.enum(["studio", "ads"]).optional(),
       })
       .strict(),
   })

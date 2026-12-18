@@ -138,7 +138,7 @@ describe("buildAttackPlan — rounds and escalation", () => {
     expect(plan.letters.flatMap((l) => l.itemFingerprints).sort()).toEqual(personal.map((i) => i.fingerprint).sort());
   });
 
-  it("round 2 groups items by bureau and category and adds the secondary bureaus", () => {
+  it("round 2 groups items by bureau and category without unrequested disclosures", () => {
     const plan = buildAttackPlan({ roundNumber: 2, items: report.items, flags: attest(negatives), history: {} });
     const primary = plan.letters.filter((l) => l.target.type === "bureau");
     expect(primary.map((l) => `${l.target.key}:${l.templateKey}`).sort()).toEqual([
@@ -147,7 +147,7 @@ describe("buildAttackPlan — rounds and escalation", () => {
       "experian:dispute_611_accounts",
       "transunion:dispute_611_inquiries",
     ]);
-    expect(plan.letters.filter((l) => l.target.type === "secondary_bureau")).toHaveLength(SECONDARY_BUREAUS.length);
+    expect(plan.letters.filter((l) => l.target.type === "secondary_bureau")).toHaveLength(0);
   });
 
   it("does not repeat the secondary-bureau letters after round 2", () => {
@@ -155,11 +155,13 @@ describe("buildAttackPlan — rounds and escalation", () => {
     expect(plan.letters.some((l) => l.target.type === "secondary_bureau")).toBe(false);
   });
 
-  it("climbs the ladder: dispute, then method of verification, then the furnisher", () => {
+  it("requires separate evidence for every escalation and stops after a direct dispute", () => {
     expect(nextStageFor("a", {})).toBe("dispute");
-    expect(nextStageFor("a", { a: "dispute" })).toBe("mov");
-    expect(nextStageFor("a", { a: "mov" })).toBe("furnisher_direct");
-    expect(nextStageFor("a", { a: "furnisher_direct" })).toBe("furnisher_direct");
+    expect(nextStageFor("a", { a: "dispute" })).toBeNull();
+    expect(nextStageFor("a", { a: "dispute" }, { verified: true })).toBe("mov");
+    expect(nextStageFor("a", { a: "mov" })).toBeNull();
+    expect(nextStageFor("a", { a: "mov" }, { directDisputeAuthorized: true })).toBe("furnisher_direct");
+    expect(nextStageFor("a", { a: "furnisher_direct" }, { directDisputeAuthorized: true })).toBeNull();
   });
 
   it("sends a debt-validation letter to a collector and a furnisher dispute to an ordinary creditor", () => {
@@ -170,6 +172,10 @@ describe("buildAttackPlan — rounds and escalation", () => {
       items: report.items,
       flags: attest([collection, card]),
       history: { [collection.fingerprint]: "mov", [card.fingerprint]: "mov" },
+      evidence: new Map([
+        [collection.fingerprint, { directDisputeAuthorized: true, collectorNotice: { receivedAt: "2026-06-29", requestedAt: "2026-07-02" } }],
+        [card.fingerprint, { directDisputeAuthorized: true }],
+      ]),
     });
     const byTarget = Object.fromEntries(plan.letters.map((l) => [l.target.name, l.templateKey]));
     expect(byTarget["Midland Credit Management"]).toBe("debt_validation");
@@ -177,7 +183,7 @@ describe("buildAttackPlan — rounds and escalation", () => {
     expect(plan.letters.every((l) => l.target.type === "furnisher")).toBe(true);
   });
 
-  it("keeps an item with no known furnisher at the bureau instead of dropping it", () => {
+  it("does not send a second method of verification request when the furnisher is unknown", () => {
     const inquiry = report.items.find((i) => i.category === "inquiry")!;
     const plan = buildAttackPlan({
       roundNumber: 4,
@@ -185,9 +191,7 @@ describe("buildAttackPlan — rounds and escalation", () => {
       flags: attest([inquiry]),
       history: { [inquiry.fingerprint]: "mov" },
     });
-    expect(plan.letters).toHaveLength(1);
-    expect(plan.letters[0]!.target.type).toBe("bureau");
-    expect(plan.letters[0]!.templateKey).toBe("mov_request");
+    expect(plan.letters).toEqual([]);
   });
 
   it("no fixed cycle: the estimate with no tracking is 40 days, the upper bound 45 (rounds/timing.ts)", () => {

@@ -1,3 +1,4 @@
+import { nextRoundDueForStaffRound } from "../rounds/timing";
 import type { StaffLetter, StaffRound } from "../staff/types";
 import type { LetterMail, MailEventKind, MailEventRecord, MailStatus } from "./types";
 
@@ -221,30 +222,9 @@ export function withEvent(mail: LetterMail, event: MailEventRecord): LetterMail 
 
 // ── The response window ─────────────────────────────────────────────────
 
-/**
- * When the bureaus' 30-day reinvestigation period starts for a round.
- *
- * The rule: FCRA §611(a)(1)(A) gives a bureau 30 days from the date it
- * RECEIVES the dispute; a furnisher's direct dispute runs the same way (12
- * C.F.R. §1022.43(e)). So the day that counts is the delivery date, when the
- * post office recorded one (certified mail always has one). When it did not,
- * the mailing date stands in: it is earlier than receipt, so the window shown
- * never ends later than the real one — it may end a few days early, never late.
- * For a round, the window ends when the last letter's window ends: the latest
- * start among its letters that reached someone. Letters that came back do not
- * count. Only a certified letter's delivery counts: USPS scans it at the door.
- * For ordinary First-Class Mail, Lob's "Delivered" is an estimate (it is not a
- * USPS scan), so it is shown but does not move the window.
- * Billing still counts from the mailing date (the work was done then).
- */
+/** Shared receipt estimate for the staff view and report imports. */
 export function responseWindowStart(round: Pick<StaffRound, "mailedAt" | "letters">): string | null {
-  if (!round.mailedAt) return null;
-  let start = round.mailedAt;
-  for (const letter of round.letters) {
-    const delivered = letterDeliveredAt(letter);
-    if (delivered && delivered > start && letter.mailStatus !== "returned" && letter.mailStatus !== "undeliverable") start = delivered;
-  }
-  return start;
+  return nextRoundDueForStaffRound(round)?.receivedAt ?? null;
 }
 
 /** The delivery date of one letter, when USPS scanned it (certified letters only). */

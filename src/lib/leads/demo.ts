@@ -1,5 +1,5 @@
 import { BRAND } from "../brand";
-import { LEAD_GREETINGS } from "../integrations/whatsapp";
+import { LEAD_GREETINGS } from "../integrations/whatsappReplies";
 import { composeAutoReply, labelled } from "./autopilot";
 import { liveLink } from "../live/keywords";
 import { keywordReplyText } from "../live/replies";

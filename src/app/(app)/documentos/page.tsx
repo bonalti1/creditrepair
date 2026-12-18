@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { IDENTITY_ACCEPT, IdentityNotice, identityProblem } from "@/components/IdentityNotice";
 import Icon from "@/components/Icon";
 import { useLocale } from "@/lib/i18n";
 import { reasonInEnglish, reuploadRequest } from "@/lib/intake/reupload";
@@ -70,7 +71,7 @@ const COPY = {
     none: "No hay nada que subir de nuevo. Tus documentos están al día.",
     demo: "Demo: la revisión es simulada y no se guarda nada.",
     back: "Más",
-    privacy: "No guardamos los números de tu identificación.",
+    loadError: "No pudimos verificar tus documentos. Recarga la página para intentar de nuevo.",
     personWillLook: "Una persona del equipo lo revisará.",
     error: "No se pudo subir. Intenta de nuevo.",
   },
@@ -88,7 +89,7 @@ const COPY = {
     none: "There is nothing to upload again. Your documents are up to date.",
     demo: "Demo: the check is simulated and nothing is stored.",
     back: "More",
-    privacy: "We do not store your ID numbers.",
+    loadError: "We could not check your documents. Reload the page to try again.",
     personWillLook: "A person on our team will look at it.",
     error: "Could not upload. Please try again.",
   },
@@ -100,6 +101,7 @@ export default function DocumentosPage() {
   const c = COPY[l];
   const live = isSupabaseConfigured();
   const [checks, setChecks] = useState<Check[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState<Kind | null>(null);
   const [result, setResult] = useState<Partial<Record<Kind, "accepted" | "again">>>({});
   const [error, setError] = useState<string | null>(null);
@@ -110,9 +112,13 @@ export default function DocumentosPage() {
       return;
     }
     fetch("/api/intake/document")
-      .then(async (res) => (res.ok ? (((await res.json()) as { checks?: Check[] }).checks ?? []) : []))
+      .then(async (res) => {
+        const body = res.ok ? await res.json() as { checks?: Check[] } : null;
+        if (!Array.isArray(body?.checks)) throw new Error("Document checks unavailable");
+        return body.checks;
+      })
       .then(setChecks)
-      .catch(() => setChecks([]));
+      .catch(() => { setLoadFailed(true); setChecks([]); });
   }, [live]);
 
   if (!checks) return null;
@@ -122,6 +128,11 @@ export default function DocumentosPage() {
     setBusy(kind);
     setError(null);
     try {
+      const problem = await identityProblem(file, l === "es");
+      if (problem) {
+        setError(problem);
+        return;
+      }
       const form = new FormData();
       form.set("kind", kind);
       form.set("file", file);
@@ -153,6 +164,8 @@ export default function DocumentosPage() {
       )}
 
 
+      {loadFailed && <p role="alert" className="px-1 text-red-700">{c.loadError}</p>}
+      {toFix.length > 0 && <IdentityNotice es={l === "es"} live={live} />}
       {toFix.map((check) => {
         const request = reuploadRequest(check);
         const lines = request?.reasons ?? check.reasons.filter((r) => !/^Es /.test(r));
@@ -184,14 +197,13 @@ export default function DocumentosPage() {
                     <li key={tip}>{tip}</li>
                   ))}
                 </ul>
-                <label className="pressable mt-5 flex h-14 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-amber-400 px-6 text-[17px] font-semibold text-blue-900 hover:bg-amber-500" data-testid="reupload-button">
+                <label className="pressable focus-within:ring-2 focus-within:ring-blue-700 mt-5 flex h-14 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-amber-400 px-6 text-[17px] font-semibold text-blue-900 hover:bg-amber-500" data-testid="reupload-button">
                   <Icon name="doc" size={18} />
                   {busy === check.kind ? c.checking : c.upload}
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,application/pdf,.heic,.heif"
-                    capture="environment"
-                    className="hidden"
+                    accept={IDENTITY_ACCEPT}
+                    className="sr-only"
                     disabled={busy !== null}
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -212,7 +224,6 @@ export default function DocumentosPage() {
       )}
       {toFix.length > 0 && <h2 className="px-1 pt-2 font-display text-[22px] font-bold text-blue-700">{c.hub}</h2>}
       <MyDocuments />
-      <p className="px-1 text-[13px] leading-relaxed text-slate-500">{c.privacy}</p>
     </main>
   );
 }

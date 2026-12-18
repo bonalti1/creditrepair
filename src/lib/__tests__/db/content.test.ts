@@ -173,7 +173,7 @@ describe("content: row level security and the database's own rules", () => {
     expect(decryptToken(row!.token_enc, tokenKey(ENV)!)).toBe("EAAB-secret-token");
     expect(decryptToken(row!.token_enc, Buffer.alloc(32, 9))).toBeNull();
     // A changed byte is refused (GCM's tag).
-    const tampered = row!.token_enc.slice(0, -2) + (row!.token_enc.endsWith("A") ? "B" : "A") + row!.token_enc.slice(-1);
+    const tampered = row!.token_enc.slice(0, -2) + (row!.token_enc.at(-2) === "A" ? "B" : "A") + row!.token_enc.slice(-1);
     expect(decryptToken(tampered, tokenKey(ENV)!)).toBeNull();
     expect(encryptToken("x", tokenKey(ENV)!)).not.toBe(encryptToken("x", tokenKey(ENV)!));
     expect((await loadSecrets(h.service, "meta", tokenKey(ENV)!))!.accessToken).toBe("EAAB-secret-token");

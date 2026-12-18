@@ -847,14 +847,14 @@ describe("the journey", () => {
     expect(english.description).toMatch(/Your team starts on Friday, November 20/);
   });
 
-  it("after the window: mailed letters are on their way, then the team prepares the next round", () => {
+  it("after the window: mailed letters are on their way, then the team reviews the report", () => {
     const mailed = { ...base(every("attested"), true, signed()), mailedAt: iso(LATER) };
     const waiting = full(mailed, new Date(LATER.getTime() + 5 * 24 * 3600 * 1000));
     expect(waiting).toMatchObject({ key: "waiting", step: 5, href: "/rounds" });
-    expect(waiting.description).toMatch(/Tu equipo ya las envió.*quedan ~25/);
+    expect(waiting.description).toMatch(/Tu equipo ya las envió.*Faltan unos 30 días/);
     const next = full(mailed, new Date(LATER.getTime() + 41 * 24 * 3600 * 1000));
-    expect(next).toMatchObject({ key: "next-round", step: 6, title: "Tu equipo prepara la siguiente ronda" });
-    expect(next.description).toMatch(/No tienes que hacer nada/);
+    expect(next).toMatchObject({ key: "next-round", step: 6, title: "Tu equipo revisa tu reporte" });
+    expect(next.description).toContain("antes de decidir si hacen falta más cartas");
   });
 
   it("a cancelled agreement stops everything, and a request to end the service is said plainly", () => {

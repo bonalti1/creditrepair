@@ -26,9 +26,10 @@ export async function POST(req: Request) {
     const assigned = await assignWaitingLeads(db, now);
     const autopilot = await runLeadAutopilot(db, now, { appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "" });
     const alerts = await sweepAlerts(db, now);
-    const detail = { assigned, autopilot: { enabled: autopilot.enabled, sent: autopilot.sent, handedOff: autopilot.handedOff.length }, alerts };
-    await beat(db, "leads", now, { ok: true, detail });
-    return NextResponse.json({ ok: true, ...detail });
+    const detail = { assigned, autopilot: { enabled: autopilot.enabled, sent: autopilot.sent, failed: autopilot.failed, handedOff: autopilot.handedOff.length }, alerts };
+    const ok = autopilot.failed === 0;
+    await beat(db, "leads", now, { ok, error: "Lead message delivery failed", detail });
+    return NextResponse.json({ ok, ...detail });
   } catch (error) {
     await reportError(error, { where: "api/cron/leads" });
     await beat(db, "leads", now, { ok: false, error: error instanceof Error ? error.message : "error" }).catch(() => undefined);

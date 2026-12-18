@@ -7,7 +7,7 @@ import { PATH_HEADER } from "@/lib/i18n/detect";
 import { requestLocale } from "@/lib/i18n/server";
 import type { Locale } from "@/lib/i18n/dictionaries";
 import { SITE_COPY } from "@/lib/site/copy";
-import { ONLINE_START, primaryCta, supportPhone, whatsappHref } from "@/lib/site/cta";
+import { ONLINE_START, CHAT_START, supportPhone, whatsappHref } from "@/lib/site/cta";
 import { aiByline } from "@/lib/brand";
 import AskAltiLauncher from "./AskAltiLauncher";
 import type { AskCopy, AskCtas } from "./AskAlti";
@@ -27,9 +27,8 @@ import { Container, PrimaryCta } from "./ui";
 
 /** The chat's two actions, in the page's language: start a review, or WhatsApp with the team. */
 export function askCtas(locale: Locale): AskCtas {
-  const cta = primaryCta(locale);
   return {
-    start: { href: cta.external ? ONLINE_START : cta.href, external: false },
+    start: { href: CHAT_START, external: false },
     whatsapp: whatsappHref(SITE_COPY[locale].live.ask.whatsappText),
     faq: "/preguntas",
   };
@@ -57,7 +56,7 @@ function LanguageSwitch({ locale, path, className = "" }: { locale: Locale; path
       hrefLang={other}
       lang={other}
       aria-label={c.switchLabel}
-      className={`pressable inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-white/10 px-4 text-[14px] font-semibold text-white hover:bg-white/15 ${className}`}
+      className={`pressable inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-white/10 px-2.5 text-[14px] min-[365px]:px-4 font-semibold text-white hover:bg-white/15 ${className}`}
     >
       <Icon name="globe" size={16} />
       {c.switchTo}
@@ -69,7 +68,7 @@ function SiteHeader({ locale, path }: { locale: Locale; path: string }) {
   const c = SITE_COPY[locale].common;
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-blue-900/95 text-white backdrop-blur supports-[backdrop-filter]:bg-blue-900/85">
-      <Container className="flex h-16 items-center justify-between gap-3 sm:h-[72px]">
+      <Container className="flex h-16 items-center justify-between gap-1.5 min-[365px]:gap-3 sm:h-[72px]">
         <Link href="/" aria-label={`${"Credalti"} — ${locale === "es" ? "Inicio" : "Home"}`} className="shrink-0 rounded-md">
           <Logo size={28} tone="dark" priority />
         </Link>
@@ -108,7 +107,7 @@ function SiteHeader({ locale, path }: { locale: Locale; path: string }) {
                 <span className="absolute inset-x-0 top-[5px] h-0.5 rounded bg-current group-open:opacity-0" />
                 <span className="absolute inset-x-0 top-2.5 h-0.5 rounded bg-current transition group-open:top-[5px] group-open:-rotate-45" />
               </span>
-              {c.menu}
+              <span className="max-[365px]:sr-only">{c.menu}</span>
             </summary>
             <div className="absolute right-0 top-[calc(100%+10px)] w-[min(88vw,340px)] rounded-3xl bg-white p-3 text-slate-900 shadow-2xl ring-1 ring-black/5">
               <ul>

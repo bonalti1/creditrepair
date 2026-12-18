@@ -1,5 +1,6 @@
 import { DEMO_SAVED_ANSWERS, type SavedAnswer } from "../staff/answers";
-import { checkStaffReply, type ReplyProblem } from "../staff/conversation";
+import { checkLeadReply } from "./followUp";
+import type { ReplyProblem } from "../staff/conversation";
 import { can, type Viewer } from "../staff/permissions";
 import type { StaffLocale } from "../staff/i18n/locale";
 import { isDemoMode } from "../supabase/config";
@@ -44,7 +45,7 @@ export interface LeadData {
   note(id: string, text: string): Promise<LeadActionOutcome>;
   move(id: string, to: PersonStage): Promise<LeadActionOutcome>;
   assign(id: string, to: string | null): Promise<LeadActionOutcome>;
-  invited(id: string): Promise<void>;
+  invited(id: string, state: string): Promise<LeadActionOutcome>;
   suggest(id: string): Promise<LeadDraftOutcome & { demoDraft?: boolean }>;
   autopilot(): Promise<AutopilotView>;
   saveAutopilot(patch: Partial<LeadAutopilotSettings>): Promise<LeadActionOutcome>;
@@ -101,6 +102,10 @@ function readDemo(): DemoLeadActions {
   } catch {
     return structuredClone(EMPTY);
   }
+}
+
+export function demoLeadAutomationEnabled(): boolean {
+  return readDemo().autopilot?.enabled === true;
 }
 
 function writeDemo(actions: DemoLeadActions): void {
@@ -188,7 +193,7 @@ export function createDemoLeadData(viewer: Viewer | null, locale: StaffLocale): 
       const { lead } = g.entry;
       if (lead.optedOutAt) return { ok: false, message: w.optedOut };
       if (whatsappWindow(lead.lastInboundAt, now()).state === "closed") return { ok: false, message: w.windowClosed };
-      const problems = checkStaffReply(text, locale);
+      const problems = checkLeadReply(text, locale);
       if (problems.length > 0) return { ok: false, message: problems.map((p) => p.why).join(" "), problems };
       save((a) => {
         a.replies[id] = [...(a.replies[id] ?? []), { id: `r-${Date.now()}`, at: now().toISOString(), role: "assistant", source: "human", authorName: author(), text: text.trim() }];
@@ -200,6 +205,7 @@ export function createDemoLeadData(viewer: Viewer | null, locale: StaffLocale): 
       if ("ok" in g) return g;
       const { lead } = g.entry;
       if (lead.optedOutAt) return { ok: false, message: w.optedOut };
+      if (!lead.whatsappConsentAt) return { ok: false, message: locale === "es" ? "Falta autorización para WhatsApp." : "No WhatsApp permission is on file." };
       if (whatsappWindow(lead.lastInboundAt, now()).state === "open") return { ok: false, message: w.windowOpen };
       const text = renderLeadTemplate(LEAD_FOLLOWUP_TEMPLATE, leadLanguage(lead), [lead.name?.split(" ")[0] ?? "", author()]);
       save((a) => {
@@ -239,6 +245,7 @@ export function createDemoLeadData(viewer: Viewer | null, locale: StaffLocale): 
       save((a) => {
         a.invited[id] ??= now().toISOString();
       });
+      return { ok: true };
     },
     async suggest(id) {
       try {
@@ -302,9 +309,7 @@ export function createDatabaseLeadData(locale: StaffLocale): LeadData {
     note: (id, text) => act({ action: "note", id, text }),
     move: (id, to) => act({ action: "stage", id, to }),
     assign: (id, to) => act({ action: "assign", id, to }),
-    async invited(id) {
-      await call("/api/staff/leads", { action: "invited", id, locale });
-    },
+    invited: (id, state) => act({ action: "invited", id, state, confirmed: true }),
     async suggest(id) {
       const answer = await call("/api/staff/leads", { action: "suggest", id, locale });
       return answer.data as unknown as LeadDraftOutcome;

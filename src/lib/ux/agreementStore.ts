@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { makeSignedPacket } from "../agreement/packet";
+import { useDiyOffered } from "@/components/service/DiyOfferProvider";
+import { offerableOption } from "../service/diyLaunch";
+import { isDemoMode } from "../supabase/config";
 import { cancellationDeadline } from "../agreement/businessDays";
 import { agreementVersionFor, disclosureHash, documentHash, type AgreementLocale } from "../agreement/documents";
 import { canCancelWithoutPenalty } from "../agreement/gate";
@@ -60,7 +64,9 @@ function readDemoState(): string | null {
   }
 }
 
-export function useAgreement() {
+export function useAgreement(copy = false) {
+  const offered = useDiyOffered();
+  const [unavailable, setUnavailable] = useState(false);
   const [agreement, setAgreement] = useState<AgreementState | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
@@ -82,13 +88,13 @@ export function useAgreement() {
 
   const store = useCallback((next: AgreementState | null) => {
     setAgreement(next);
-    writeStoredAgreement(next);
+    if (isDemoMode() && !synced.current) writeStoredAgreement(next);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    const local = readStoredAgreement();
-    fetch("/api/agreement")
+    const local = isDemoMode() ? readStoredAgreement() : null;
+    fetch(copy ? "/api/agreement?copy=1" : "/api/agreement", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: ServerStatus | null) => {
         if (cancelled) return;
@@ -104,19 +110,22 @@ export function useAgreement() {
           setOption(optionRef.current);
           const record = normalizeAgreement(data.agreement);
           // A switch not yet acknowledged: the signed agreement (other option) is the previous one; the new flow starts.
-          if (data.switchPending && record?.signedAt && !record.cancelledAt) {
+          if (!copy && data.switchPending && record?.signedAt && !record.cancelledAt) {
             setPrevious(record);
             store(null);
           } else {
             store(record);
           }
+        } else if (!isDemoMode()) {
+          setUnavailable(true);
+          setMode("blocked");
         } else {
           const stored = readStoredOption();
-          optionRef.current = stored.chosen ?? stored.signed ?? "full_service";
+          optionRef.current = offerableOption(stored.chosen ?? stored.signed ?? "full_service", offered, stored.signed);
           setOption(optionRef.current);
           planRef.current = demoOfferedPlan(optionRef.current);
           setPlan(planRef.current);
-          if (local?.signedAt && !local.cancelledAt && optionOfTerms(local.terms) !== optionRef.current) {
+          if (!copy && local?.signedAt && !local.cancelledAt && optionOfTerms(local.terms) !== optionRef.current) {
             setPrevious(local);
             setAgreement(null);
           } else {
@@ -130,8 +139,13 @@ export function useAgreement() {
       })
       .catch(() => {
         if (cancelled) return;
+        if (!isDemoMode()) {
+          setUnavailable(true);
+          setMode("blocked");
+          return;
+        }
         const stored = readStoredOption();
-        optionRef.current = stored.chosen ?? stored.signed ?? "full_service";
+        optionRef.current = offerableOption(stored.chosen ?? stored.signed ?? "full_service", offered, stored.signed);
         setOption(optionRef.current);
         planRef.current = demoOfferedPlan(optionRef.current);
         setPlan(planRef.current);
@@ -143,7 +157,7 @@ export function useAgreement() {
     return () => {
       cancelled = true;
     };
-  }, [store]);
+  }, [store, copy, offered]);
 
   /** Take the server's answer: the record it returns, or the reason it refused. */
   const fromServer = useCallback(
@@ -177,6 +191,7 @@ export function useAgreement() {
           return { ok: false, code: "network" };
         }
       }
+      if (!isDemoMode()) return { ok: false, code: "network" };
       store({ ...EMPTY_AGREEMENT, disclosureAcknowledgedAt: new Date().toISOString(), version: AGREEMENT_VERSION, locale });
       return { ok: true };
     },
@@ -205,6 +220,7 @@ export function useAgreement() {
         }
       }
       // Demo: the same record the server would write, kept on this device only.
+      if (!isDemoMode()) return { ok: false, code: "network" };
       const current = readStoredAgreement();
       if (!current?.disclosureAcknowledgedAt || current.cancelledAt) return { ok: false, code: "disclosure_not_acknowledged" };
       const now = new Date();
@@ -216,7 +232,7 @@ export function useAgreement() {
         locale,
         signerName: fullName.replace(/\s+/g, " ").trim(),
         documentHash: hash,
-        terms,
+        terms: { ...terms, signedPacket: makeSignedPacket(terms, locale, current.locale ?? locale, cancellationDeadline(now)) },
       });
       // The demo: the option is now the one signed; a switch replaces the previous agreement on this device.
       writeStoredOption({ chosen: optionRef.current, signed: optionRef.current });
@@ -239,6 +255,7 @@ export function useAgreement() {
           return { ok: false, code: "network" };
         }
       }
+      if (!isDemoMode()) return { ok: false, code: "network" };
       const current = readStoredAgreement();
       if (!current?.signedAt) return { ok: false, code: "not_signed" };
       if (current.cancelledAt) return { ok: true };
@@ -257,7 +274,7 @@ export function useAgreement() {
   /** Demo only: forget the record on this device, to show the flow again. */
   const resetDemo = useCallback(() => {
     if (!synced.current) store(null);
-  }, [store]);
+  }, [store, copy]);
 
-  return { agreement, hydrated, signedIn, profileName, mode, plan, stateDocuments, acknowledge, sign, cancel, resetDemo, option, previous };
+  return { agreement, unavailable, hydrated, signedIn, profileName, mode, plan, stateDocuments, acknowledge, sign, cancel, resetDemo, option, previous };
 }

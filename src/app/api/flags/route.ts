@@ -7,8 +7,8 @@ import { checksForItem, dataChecks } from "@/lib/domain/checks";
 import { loadClientReport } from "@/lib/clientCase/server";
 
 // Persistence for the review store. Runs as the signed-in user through the
-// cookie-bound client, so RLS enforces ownership. The client keeps localStorage
-// as an offline cache and write-through mirrors changes here.
+// cookie-bound client, so RLS enforces ownership. Clients wait for acknowledgement before
+// advancing to the next review item.
 
 export async function GET() {
   const supabase = await getServerSupabase();
@@ -23,13 +23,15 @@ export async function GET() {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const itemIds = [...new Set((data ?? []).map((row) => row.item_id as string))];
   const { data: items, error: itemsError } =
-    itemIds.length > 0 ? await supabase.from("report_items").select("id, fingerprint").in("id", itemIds) : { data: [], error: null };
+    itemIds.length > 0 ? await supabase.from("report_items").select("id, fingerprint, deleted_detected_at").in("id", itemIds) : { data: [], error: null };
   if (itemsError) return NextResponse.json({ error: itemsError.message }, { status: 500 });
-  const fingerprintOf = new Map((items ?? []).map((item) => [item.id as string, item.fingerprint as string]));
+  const itemOf = new Map((items ?? []).map((item) => [item.id as string, item]));
 
   const flags: Record<string, { state: string; reason?: string; reasonCode?: string; attestedAt?: string; checkIds?: string[] }> = {};
   for (const row of data ?? []) {
-    const fingerprint = fingerprintOf.get(row.item_id as string);
+    const item = itemOf.get(row.item_id as string);
+    if (item?.deleted_detected_at && row.state === "attested" && !(Date.parse(row.attested_at) > Date.parse(item.deleted_detected_at))) continue;
+    const fingerprint = item?.fingerprint as string | undefined;
     if (!fingerprint) continue;
     flags[fingerprint] = {
       state: row.state,
@@ -64,7 +66,8 @@ export async function PUT(req: Request) {
   if (!item) return NextResponse.json({ error: "Unknown item" }, { status: 404 });
 
   if (state === null) {
-    await supabase.from("item_flags").delete().eq("user_id", user.id).eq("item_id", item.id);
+    const { error } = await supabase.from("item_flags").delete().eq("user_id", user.id).eq("item_id", item.id);
+    if (error) return NextResponse.json({ error: "Could not update review" }, { status: 500 });
     return NextResponse.json({ ok: true });
   }
 

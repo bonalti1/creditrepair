@@ -82,7 +82,7 @@ export default function LeadAuditPanel({
     await load();
   };
 
-  const newest = audits[0] ?? null;
+  const newest = audits.find((audit) => audit.locale === locale) ?? null;
   return (
     <div className={framed ? "rounded-[12px] border hairline px-3.5 py-3" : ""} data-testid="lead-audit-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -171,10 +171,17 @@ function SendDialog({ target, audit, teammate, demo, personLabel, onClose, onSen
     opted_out: t("Pidió que no le escribamos (BAJA/STOP).", "They asked us to stop writing (STOP)."),
     not_configured: t("El correo no está configurado en el servidor (EMAIL_API_KEY, EMAIL_FROM, UNSUBSCRIBE_SECRET, NEXT_PUBLIC_COMPANY_ADDRESS).", "Email isn't set up on the server (EMAIL_API_KEY, EMAIL_FROM, UNSUBSCRIBE_SECRET, NEXT_PUBLIC_COMPANY_ADDRESS)."),
   };
-  const FAIL: Record<string, string> = { ...EMAIL_WHY, words: t("El mensaje no pasó las reglas de lo que decimos.", "The message didn't pass our wording rules."), offline: t("No pudimos conectar.", "We couldn't connect.") };
+  const WHATSAPP_WHY: Record<AuditSendOptions["whatsapp"], string> = {
+    ready: "",
+    no_phone: t("No hay teléfono registrado.", "No phone number is on file."),
+    no_consent: t("No consta autorización para WhatsApp.", "No WhatsApp permission is on file."),
+    opted_out: EMAIL_WHY.opted_out,
+  };
+  const FAIL: Record<string, string> = { ...EMAIL_WHY, ...WHATSAPP_WHY, no_consent: t("No consta autorización para ese canal.", "No permission is on file for that channel."), words: t("El mensaje no pasó las reglas de lo que decimos.", "The message didn't pass our wording rules."), offline: t("No pudimos conectar.", "We couldn't connect.") };
 
   const send = async (channel: AuditSendChannel) => {
     setBusy(channel);
+    setResult(null);
     setCopied(null);
     const answer = await sendAuditTo(target, audit, channel, teammate, options === "loading" ? null : options);
     setBusy(null);
@@ -202,12 +209,14 @@ function SendDialog({ target, audit, teammate, demo, personLabel, onClose, onSen
       )}
       <p className="text-[13.5px] leading-snug text-slate-600">
         {t(
-          `Auditoría en ${audit.locale === "es" ? "español" : "inglés"}. Cada envío crea un enlace privado nuevo que vence en 14 días; el anterior deja de funcionar.`,
-          `Audit in ${audit.locale === "es" ? "Spanish" : "English"}. Each send makes a new private link that expires in 14 days; the earlier one stops working.`,
+          `Auditoría en ${audit.locale === "es" ? "español" : "inglés"}. Cada envío o copia crea un enlace privado que vence en 14 días. El anterior deja de funcionar.`,
+          `Audit in ${audit.locale === "es" ? "Spanish" : "English"}. Sending or preparing a message creates a new private link that expires in 14 days. The previous link stops working.`,
         )}
       </p>
       {options === "loading" ? (
         <p className="mt-3 text-[14px] text-slate-500">{t("Revisando los canales…", "Checking the channels…")}</p>
+      ) : !o ? (
+        <p role="alert" className="mt-3 text-sm text-red-700">{t("No pudimos verificar los permisos. Cierra y vuelve a abrir para intentarlo de nuevo.", "Permissions could not be verified. Close and reopen to retry.")}</p>
       ) : (
         <div className="mt-3 space-y-3">
           <div className="card px-4 py-3">
@@ -233,9 +242,9 @@ function SendDialog({ target, audit, teammate, demo, personLabel, onClose, onSen
               WhatsApp
             </p>
             <p className="mt-1 text-[13px] leading-snug text-slate-600">
-              {o?.whatsapp === "opted_out"
-                ? t("Pidió que no le escribamos (BAJA/STOP).", "They asked us to stop writing (STOP).")
-                : t("Copias el mensaje con el enlace y lo mandas tú desde WhatsApp. La app no envía nada por WhatsApp ni por mensaje de texto.", "You copy the message with the link and send it yourself from WhatsApp. The app sends nothing by WhatsApp or text message.")}
+              {o.whatsapp !== "ready"
+                ? WHATSAPP_WHY[o.whatsapp]
+                : t("Verifica el destinatario. Comparte solo el enlace privado. Preparar el mensaje no confirma el envío.", "Verify the recipient. Share only the private link. Preparing a message does not confirm sending.")}
             </p>
             <button type="button" className={`${ROW_BUTTON} mt-2`} disabled={busy !== null || o?.whatsapp !== "ready"} onClick={() => void send("whatsapp")} data-testid="audit-send-whatsapp">
               {t("Copiar mensaje de WhatsApp", "Copy WhatsApp message")}
@@ -267,7 +276,7 @@ function SendDialog({ target, audit, teammate, demo, personLabel, onClose, onSen
           )}
           <textarea readOnly value={result.body} rows={result.channel === "email" ? 10 : 6} className="mt-2 w-full rounded-[10px] border border-slate-300 bg-slate-50 p-2 text-[13px] leading-snug" aria-label={t("El mensaje exacto", "The exact message")} onFocus={(e) => e.currentTarget.select()} data-testid="audit-preview-body" />
           <div className="mt-2 flex flex-wrap gap-2">
-            {result.waHref && (
+            {result.waHref && !demo && (
               <a href={result.waHref} target="_blank" rel="noopener noreferrer" className={GOLD_ROW_BUTTON} data-testid="audit-open-whatsapp">
                 {t("Abrir WhatsApp", "Open WhatsApp")}
               </a>
@@ -275,9 +284,13 @@ function SendDialog({ target, audit, teammate, demo, personLabel, onClose, onSen
             <button
               type="button"
               className={QUIET_BUTTON}
-              onClick={() => {
-                void navigator.clipboard?.writeText(result.link).catch(() => undefined);
-                setCopied(result.link);
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(result.link);
+                  setCopied(result.link);
+                } catch {
+                  setCopied(null);
+                }
               }}
               data-testid="audit-copy-link"
             >

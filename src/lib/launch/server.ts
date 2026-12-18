@@ -39,6 +39,7 @@ async function newest(db: SupabaseClient, table: string, column: string, eq: Arr
   try {
     let query = db.from(table).select(column);
     for (const [c, v] of eq) query = query.eq(c, v);
+    if (table === "webhook_receipts") query = query.neq("outcome", "rejected");
     const { data, error } = await query.order(column, { ascending: false }).limit(1);
     if (error) return null;
     return iso(((data as unknown as Row[] | null) ?? [])[0]?.[column]);
@@ -55,7 +56,9 @@ export async function loadDbFacts(db: SupabaseClient): Promise<DbFacts> {
   const checks = await Promise.all(
     Object.entries(MIGRATION_SENTINELS).map(async ([migration, sentinel]) => ({
       migration,
-      applied: sentinel === null ? null : await ok(db.from(sentinel.table).select(sentinel.column ?? "*", { head: true, count: "exact" }).limit(1)),
+      applied: sentinel === null ? null : "rpc" in sentinel
+        ? await db.rpc(sentinel.rpc, sentinel.args).then(({ data, error }) => !error && (sentinel.rpc !== "identity_upload_reviews_ready" || data === true))
+        : await ok(db.from(sentinel.table).select(sentinel.column ?? "*", { head: true, count: "exact" }).limit(1)),
     })),
   );
   const applied = checks.filter((c) => c.applied === true).map((c) => c.migration).sort();

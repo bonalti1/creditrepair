@@ -28,7 +28,8 @@ export interface Cta {
 }
 
 export function whatsappHref(text: string, number: string | null = WHATSAPP): string | null {
-  return number ? `https://wa.me/${number}?text=${encodeURIComponent(text)}` : null;
+  const digits = number?.trim().replace(/^\+/, "");
+  return digits && /^[1-9]\d{7,14}$/.test(digits) ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}` : null;
 }
 
 export function primaryCta(locale: Locale, number: string | null = WHATSAPP): Cta {
