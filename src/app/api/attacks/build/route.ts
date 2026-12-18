@@ -45,7 +45,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Could not check the case history" }, { status: 500 });
   }
   const ids = letters.data.map((l) => l.id);
-  const links = ids.length ? await db.from("letter_items").select("letter_id, item_id, escalation_stage, outcome, outcome_at").in("letter_id", ids) : { data: [], error: null };
+  const links = ids.length ? await db.from("letter_items").select("letter_id, item_id, escalation_stage, outcome, outcome_at, outcome_intake_id, outcome_reviewed_by, outcome_replied_on").in("letter_id", ids) : { data: [], error: null };
   if (links.error) return NextResponse.json({ error: "Could not check letter outcomes" }, { status: 500 });
   const next = planNextRound({
     itemRows: items.data, flagRows: flags.data, roundRows: rounds.data, letterRows: letters.data, letterItemRows: links.data,

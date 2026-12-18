@@ -83,6 +83,17 @@ export function attachDemoFulfillment(clients: StaffClient[], now: Date): StaffC
     if (client.documents.length > 0 && !client.documentUploadedAt) {
       const when = demo.reviews[id]?.find((r) => !r.fileId)?.documentUploadedAt ?? client.agreementSignedAt ?? client.createdAt;
       client.documentUploadedAt = Object.fromEntries(client.documents.map((k) => [k, when]));
+      // Simulated checks never clear live letters. Give the invented cases
+      // their own dated staff decisions, except the one waiting for review.
+      for (const kind of ["government_id", "proof_of_address"] as const) {
+        const check = client.intake?.filter((r) => r.kind === kind).sort((a, b) => b.at.localeCompare(a.at))[0];
+        if (check) check.documentUploadedAt = when;
+        if (!client.documents.includes(kind) || check?.status === "needs_person" || client.documentReviews?.some((r) => r.kind === kind)) continue;
+        (client.documentReviews ??= []).push({
+          id: `demo-${id}-${kind}`, kind, fileId: null, documentUploadedAt: when, decision: "accepted",
+          reasonCode: null, note: "", askAgain: false, by: "Demo", at: when,
+        });
+      }
     }
   }
   return clients;

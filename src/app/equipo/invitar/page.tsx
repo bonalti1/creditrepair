@@ -10,7 +10,8 @@ import {
   salesRules,
   type GoalKey,
 } from "@/lib/sales/invite";
-import { formatPhone } from "@/lib/staff/format";
+import Link from "next/link";
+import { householdInviteMessage } from "@/lib/household/household";
 import { partnerCodeOf } from "@/lib/leads/source";
 import { deniedReason } from "@/lib/staff/permissions";
 import { useStaff } from "@/lib/staff/useStaff";
@@ -35,7 +36,7 @@ import { monitoringNote, optionPricesFrom, type OptionPrice } from "@/lib/site/p
 // decisions, pressure, payment by phone). The lists live in sales/invite.ts.
 //
 // Opened from a client's page (/equipo/invitar?cliente=<id>) the name, state
-// and WhatsApp number arrive filled in. Only the id travels in the address;
+// and goal arrive filled in. Only the id travels in the address;
 // the details are looked up here, so no personal data sits in a URL. The look
 // up goes through the viewer's permissions: only a client they may see fills in.
 
@@ -53,14 +54,17 @@ export default function Invitar() {
   const [me, setMe] = useState("");
   const [name, setName] = useState("");
   const [goal, setGoal] = useState<GoalKey>("general");
-  const [state, setState] = useState("TX");
-  const [phone, setPhone] = useState("");
+  const [state, setState] = useState("");
+  const [permission, setPermission] = useState(false);
+  const [eligibility, setEligibility] = useState<"checking" | "ok" | "blocked">("checking");
+  const [confirmation, setConfirmation] = useState<"idle" | "saving" | "saved" | "error">("idle");
   // The client's language: the app opens in it and the message is written in it. English unless you talked in Spanish.
   const [lang, setLang] = useState<"en" | "es">("en");
   const [origin, setOrigin] = useState("");
   const [copied, setCopied] = useState<"link" | "message" | null>(null);
+  const [owner, setOwner] = useState<string | null>(null);
+  const [relative, setRelative] = useState<string | null>(null);
   const [partner, setPartner] = useState<string | null>(null);
-  const [clientId, setClientId] = useState<string | null>(null);
   const [leadId, setLeadId] = useState<string | null>(null);
   // The person the page was opened for: a household member can be added for them.
   const [record, setRecord] = useState<StaffClient | null>(null);
@@ -102,63 +106,89 @@ export default function Invitar() {
   useEffect(() => {
     if (!loaded) return;
     if (viewer) setMe(viewer.name.split(" ")[0] ?? "");
-    // From the lead inbox (/equipo/leads): «Prepare invitation» fills in what the lead gave, and sending it sets the lead's "Invited".
-    const leadId = new URLSearchParams(window.location.search).get("lead");
-    if (leadId) {
-      setLeadId(leadId);
-      void getLeadData(viewer, locale)
-        .thread(leadId)
-        .then((thread) => {
-          const lead = thread?.lead;
-          if (!lead) return;
-          if (lead.name) setName(lead.name.split(" ")[0] ?? "");
-          if (lead.state && (ALL_STATES as readonly string[]).includes(lead.state)) setState(lead.state);
-          setPhone(formatPhone(lead.phone));
-          if (GOALS.some((g) => g.key === lead.goal)) setGoal(lead.goal as GoalKey);
-          setLang(leadLanguage(lead));
-          if (lead.firstTouch.partnerCode) setPartner(lead.firstTouch.partnerCode);
-        });
+    // Resolve exactly one recipient. A linked lead always wins over a
+    // separate cliente parameter, preventing a mismatched record and link.
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const fromLead = params.get("lead");
+    const clientId = params.get("cliente");
+    if (!fromLead && !clientId) {
+      setEligibility("ok");
+      return;
     }
-    const clientId = new URLSearchParams(window.location.search).get("cliente");
-    if (!clientId) return;
-    void data
-      .getClient(clientId)
-      .then((client) => {
-        if (!client) return;
+    setEligibility("checking");
+    void (async () => {
+      let id = fromLead;
+      const client = !fromLead && clientId ? await data.getClient(clientId) : null;
+      if (cancelled) return;
+      // Signed clients can still add a household member from their record.
+      if (client) setRecord(client);
+      if (!data.demo) {
+        const response = await fetch("/api/staff/prospects", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "check", ...(fromLead ? { leadId: fromLead } : { id: clientId }) }),
+        });
+        if (!response.ok) throw new Error("Invitation not available");
+        const status = await response.json() as { leadId?: string; invitedAt?: string | null };
+        if (!status.leadId || cancelled) throw new Error("Missing lead");
+        id = status.leadId;
+        if (status.invitedAt) setConfirmation("saved");
+      }
+      if (cancelled) return;
+      if (id) setLeadId(id);
+      if (fromLead) {
+        const thread = await getLeadData(viewer, locale).thread(fromLead);
+        const lead = thread?.lead;
+        if (cancelled) return;
+        if (!lead || lead.optedOutAt || lead.signedAt) throw new Error("Invitation not available");
+        if (lead.invitedAt) setConfirmation("saved");
+        setOwner(lead.salesperson);
+        if (lead.name) setName(lead.name.split(" ")[0] ?? "");
+        if (lead.state && (ALL_STATES as readonly string[]).includes(lead.state)) setState(lead.state);
+        if (GOALS.some((g) => g.key === lead.goal)) setGoal(lead.goal as GoalKey);
+        setLang(leadLanguage(lead));
+        if (lead.firstTouch.partnerCode) setPartner(lead.firstTouch.partnerCode);
+      } else if (clientId) {
+        if (!client) throw new Error("Client unavailable");
         setName(client.firstName);
+        setOwner(client.salesperson);
+        const language = params.get("lang");
+        setLang(language === "es" || language === "en" ? language : client.locale === "es" ? "es" : "en");
+        if (params.get("familiar") === "1" && client.household?.partnerName) {
+          setRelative(client.household.partnerName.split(" ")[0] ?? null);
+        }
         if ((ALL_STATES as readonly string[]).includes(client.state)) setState(client.state);
-        setPhone(formatPhone(client.phone));
-        // A lead from HighLevel or a partner arrives with a goal, and a partner's code the link carries on.
         if (GOALS.some((g) => g.key === client.goal)) setGoal(client.goal as GoalKey);
         setPartner(partnerCodeOf(client.leadSource));
-        setClientId(client.id);
-        setRecord(client);
-      });
+      }
+      if (!cancelled) setEligibility("ok");
+    })().catch(() => { if (!cancelled) setEligibility("blocked"); });
+    return () => { cancelled = true; };
   }, [loaded, viewer, data, locale]);
 
   // With a database, the link credits the member by their handle (staff_members.handle): it becomes the
   // client's profiles.referred_by, which is what lets a salesperson see the people they brought in (migration 0012).
-  const handle = !data.demo && viewer ? viewer.handle : undefined;
+  const handle = members.some((m) => m.active && !m.pending && m.role !== "specialist" && m.handle === owner)
+    ? owner : !data.demo && viewer ? viewer.handle : undefined;
   const url = useMemo(
     () => origin + buildInvitePath({ name, goal, state, refName: me, ref: handle, partner, lang, option }),
     [origin, name, goal, state, me, handle, partner, lang, option],
   );
-  // Sending or copying the message for a prospect records when the invitation went out (HighLevel's "Invitado").
-  const markInvited = () => {
-    if (leadId) void getLeadData(viewer, locale).invited(leadId);
-    if (!clientId || data.demo) return;
-    void fetch("/api/staff/prospects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "invited", id: clientId }) }).catch(() => undefined);
+  const markInvited = async () => {
+    if (!leadId || !ready || confirmation === "saving") return;
+    setConfirmation("saving");
+    const result = await getLeadData(viewer, locale).invited(leadId, state).catch(() => null);
+    setConfirmation(result?.ok ? "saved" : "error");
   };
-  const message = useMemo(() => inviteMessage({ name, option }, url, lang), [name, option, url, lang]);
-  const open = openStates.status(state) === "open";
-  const ready = me.trim().length >= 2 && name.trim().length >= 2;
-  const digits = phone.replace(/\D/g, "");
-  const waNumber = digits.length === 10 ? `1${digits}` : digits;
+  const message = useMemo(() => relative
+    ? householdInviteMessage(name, relative, url, lang)
+    : inviteMessage({ name, option }, url, lang), [name, option, url, lang, relative]);
+  const open = openStates.ready && openStates.status(state) === "open";
+  const ready = eligibility === "ok" && open && permission && me.trim().length >= 2 && name.trim().length >= 2;
 
   const copy = async (what: "link" | "message") => {
     try {
       await navigator.clipboard.writeText(what === "link" ? url : message);
-      markInvited();
       setCopied(what);
       setTimeout(() => setCopied(null), 1800);
     } catch {
@@ -220,13 +250,14 @@ export default function Invitar() {
         <div>
           <label className={label} htmlFor="state">{t("Estado donde vive", "State they live in")}</label>
           <select id="state" className={field} value={state} onChange={(e) => setState(e.target.value)}>
+            <option value="">{t("Elige el estado", "Choose a state")}</option>
             {STATES.map((s) => (
               <option key={s} value={s}>{s === "TX" ? "Texas (TX)" : s}</option>
             ))}
           </select>
-          {!open && (
+          {state && openStates.ready && !open && (
             <p className="mt-2 rounded-2xl bg-amber-50 px-4 py-3 text-[14px] leading-snug text-amber-700">
-              {t(`Todavía no abrimos en ${state}. El enlace lo llevará a la lista de espera, no a la app.`, `We're not open in ${state} yet. The link takes them to the waitlist, not the app.`)}
+              {t(`Todavía no aceptamos invitaciones en ${state}.`, `We cannot invite people in ${state} yet.`)}
             </p>
           )}
         </div>
@@ -270,16 +301,21 @@ export default function Invitar() {
         </fieldset>
         )}
         <div>
-          <label className={label} htmlFor="phone">{t("WhatsApp del cliente (opcional)", "Client's WhatsApp (optional)")}</label>
-          <input
-            id="phone"
-            className={field}
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="(713) 555-1234"
-            inputMode="tel"
-          />
-          <p className="mt-1.5 text-[13px] text-slate-500">{t("Solo abre el chat; no se guarda ni va en el enlace.", "It only opens the chat; it isn't saved or put in the link.")}</p>
+          <label className="flex items-start gap-3 text-[15px] text-slate-700">
+            <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={permission}
+              onChange={(e) => setPermission(e.target.checked)} disabled={eligibility !== "ok" || !open} />
+            <span>{t("Confirmé su permiso para enviar esta invitación por el medio elegido.", "I confirmed permission to send this invitation through the selected channel.")}</span>
+          </label>
+          <p className="mt-2 text-[13px] text-slate-600">{t(
+            "Usa la bandeja de Credalti para WhatsApp. Pasadas 24 horas solo se permiten plantillas aprobadas.",
+            "Use the Credalti inbox for WhatsApp. After 24 hours only approved templates are allowed.",
+          )}</p>
+          {eligibility === "blocked" && (
+            <p role="alert" className="mt-2 text-sm text-red-700">{t(
+              "No se pudo verificar la invitación. Revisa el prospecto, su estado y sus preferencias antes de continuar.",
+              "Could not verify this invitation. Check the lead, state and contact preferences before continuing.",
+            )}</p>
+          )}
           {partner && (
             <p className="mt-2 rounded-2xl bg-blue-50 px-4 py-3 text-[14px] leading-snug text-blue-700" data-testid="invite-partner">
               {t(
@@ -299,32 +335,14 @@ export default function Invitar() {
               message.split(url).flatMap((part, i) =>
                 i === 0 ? [part] : [<span key={i} className="break-all">{url}</span>, part],
               )
-            : t("Escribe tu nombre y el del cliente para ver el mensaje.", "Enter your name and the client's to see the message.")}
+            : t("Confirma los nombres, el estado y el permiso para ver el mensaje.", "Confirm both names, the state and permission to preview the message.")}
         </p>
       </section>
 
       <div className="mt-4 space-y-3">
-        {waNumber.length >= 11 ? (
-          <a
-            href={ready ? `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}` : undefined}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-disabled={!ready}
-            onClick={markInvited}
-            className={`${ready ? PRIMARY_BUTTON : `${PRIMARY_BUTTON.replace("bg-amber-400", "bg-slate-200").replace("text-blue-900", "text-slate-500")} pointer-events-none`} w-full`}
-          >
-            {t("Enviar por WhatsApp", "Send on WhatsApp")}
-          </a>
-        ) : (
-          <button
-            type="button"
-            disabled={!ready}
-            onClick={() => copy("message")}
-            className={`${PRIMARY_BUTTON} w-full`}
-          >
-            {copied === "message" ? t("Mensaje copiado", "Message copied") : t("Copiar mensaje", "Copy message")}
-          </button>
-        )}
+        <button type="button" disabled={!ready} onClick={() => copy("message")} className={`${PRIMARY_BUTTON} w-full`}>
+          {copied === "message" ? t("Mensaje copiado", "Message copied") : t("Copiar mensaje", "Copy message")}
+        </button>
         <button
           type="button"
           disabled={!ready}
@@ -333,6 +351,24 @@ export default function Invitar() {
         >
           {copied === "link" ? t("Enlace copiado", "Link copied") : t("Copiar solo el enlace", "Copy just the link")}
         </button>
+        {leadId && <Link href={`/equipo/leads?lead=${encodeURIComponent(leadId)}`} className={`${SECONDARY_BUTTON} w-full`}>
+          {t("Abrir conversación en Credalti", "Open conversation in Credalti")}
+        </Link>}
+        {leadId && confirmation !== "saved" && (
+          <div className="rounded-2xl bg-blue-50 p-4 text-sm text-blue-950">
+            <p>{t("Copiar no envía la invitación. Confirma solo después de enviarla.", "Copying does not send this invitation. Confirm only after you send it.")}</p>
+            <button type="button" className={`${SECONDARY_BUTTON} mt-3 w-full`} disabled={!ready || confirmation === "saving"} onClick={() => void markInvited()}>
+              {confirmation === "saving" ? t("Guardando…", "Saving…") : t("Confirmo que ya la envié", "I confirm I sent it")}
+            </button>
+          </div>
+        )}
+        {confirmation === "saved" && <p role="status" className="text-sm text-green-800">{data.demo
+          ? t("Simulación guardada en este navegador.", "Simulation saved in this browser.")
+          : t("La invitación ya está registrada.", "This invitation is recorded.")}</p>}
+        {confirmation === "error" && <p role="alert" className="text-sm text-red-700">{t(
+          "No se pudo verificar el registro. Revisa el prospecto antes de volver a confirmar. No la envíes de nuevo.",
+          "Could not verify the record. Review the lead before confirming again. Do not resend.",
+        )}</p>}
       </div>
 
       {record && viewer && can("clients.add") && (

@@ -280,6 +280,7 @@ export interface RoundOutcome {
   clientId: string;
   roundNumber: number;
   sent: boolean;
+  awaitingMail?: boolean;
   letters?: number;
   reason?: string;
   code?: string;
@@ -356,7 +357,7 @@ export async function sendStaffRounds(
       // "Letters mailed" goes through the autopilot's outbound log (opt-out, quiet hours, the daily cap).
       deps: { ...options.deps, sendWhatsApp: options.deps?.sendWhatsApp ?? queueingWhatsApp(db, ref.clientId) },
     });
-    if (result.ok) outcomes.push({ ...ref, sent: true, letters: result.letters.length });
+    if (result.ok) outcomes.push({ ...ref, sent: !result.awaitingMail, ...(result.awaitingMail ? { awaitingMail: true } : {}), letters: result.letters.length });
     else held(result.error, result.code ?? `http_${result.status}`);
   }
   return { outcomes };

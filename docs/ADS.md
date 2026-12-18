@@ -22,7 +22,7 @@ Code: `src/lib/ads/` (types, `meta.ts` the Marketing API client and parsers,
 `copyModel.ts`, `books.ts`, `capture.ts`, `demo.ts`, `server.ts`, `data.ts`,
 `text.ts`), `src/components/staff/ads/`, the page, `/api/staff/ads`,
 `/api/cron/ads`, `src/components/AttributionCapture.tsx`. Database:
-`supabase/migrations/0037_ads.sql`. Tests: `src/lib/__tests__/ads.test.ts`
+`supabase/migrations/0037_ads.sql` and `0060_ads_acquisition.sql`. Tests: `src/lib/__tests__/ads.test.ts`
 (the rules, attribution, Meta's answers from fixture JSON in
 `src/lib/__tests__/fixtures/meta-ads/`, the window, the report, the copy and
 its checklist, the tags, the books, permissions) and
@@ -50,8 +50,11 @@ Every number says whose it is, on the screen and here:
 | Spend, impressions, link clicks, CTR | **Meta** | Insights, `level=ad`, `time_increment=1`: `spend` (currency units → cents), `impressions`, `inline_link_clicks` (`clicks` when absent). CTR = link clicks ÷ impressions. |
 | Results, cost per result | **Meta** | The action in Meta's `actions` that is the ad set's goal, as Ads Manager's Results column counts it: `CONVERSATIONS` → messaging conversations started; `LEAD_GENERATION` → `lead`; website conversions → the pixel event (`fb_pixel_lead`…); `LINK_CLICKS` → link clicks; `LANDING_PAGE_VIEWS` → page views. A goal we cannot map: the first lead-type action, else "—". |
 | Leads, cost per lead | **Credalti, verified** | Rows in the lead inbox (`leads`, migration 0034) credited to the ad by their first touch (below), counted on the day they arrived. |
-| Signed clients, cost per signed client | **Credalti, verified** | Of those leads, the ones whose service agreement is signed (`leads.signed_at`, set by the database from `service_agreements`). |
-| "N with no known ad" | **Credalti** | Leads from Meta (a Facebook click id, or `utm_source` Facebook/Instagram) whose ad, ad set and campaign are unknown. They count in the totals, not under any ad. |
+| Signed clients, cost per signed client | **Credalti** | The first retained agreement must be for Complete. Cancellations within the cancellation period and later upgrades from DIY are excluded. |
+| Verified payers, cost per payer | **Credalti** | Count customers with positive net payments on that same agreement. Divide spend by paying clients acquired on these dates. |
+| First payments | **Credalti** | Count first payments that remain positive and happened on these dates, including customers acquired earlier. |
+| Net collected | **Credalti** | Payments to date on those new customers’ agreements, after credits, completed refunds and lost or accepted disputes. This excludes test transactions. Service and advertising costs are separate. |
+| Unverified Meta contacts | **Credalti** | Click IDs and platform names alone cannot establish paid acquisition. These leads appear separately and do not reduce cost per payer. |
 
 **Days are the ad account's** (its `timezone_name`, Texas when Meta does not
 say), the days Ads Manager shows and Meta cuts insights by. A lead is counted
@@ -67,7 +70,13 @@ A number with nothing behind it reads "—" (never "$0.00" for an unknown).
 ### How a lead is credited to an ad (first touch)
 
 `src/lib/ads/attribution.ts`. First touch wins: the first ad that brought
-the person, never a later one.
+the person. Migration 0060 selects the earliest lead for each linked customer
+before applying the selected dates. The query runs under the administrator’s
+permissions. Changing dates cannot move a customer to another ad.
+
+Known IDs can identify the campaign directly. Names require a paid Meta
+source and a unique match. Conflicting sources and organic social, email,
+partner and referral links are excluded.
 
 1. The ad's id in the first touch → **that ad**. It gets there three ways:
    - **A tagged link to the website.** The ad's URL parameters carry
@@ -112,15 +121,13 @@ Click-to-WhatsApp ads need nothing: Meta sends the referral itself.
 `src/lib/ads/verdict.ts`, shown in «How each ad is judged» with the same
 numbers (`AD_RULES`). In order, the first that applies:
 
-1. No spend in the dates → **Needs data**.
-2. Spent **$150** or more with no result and no lead → **Turn off** (even during the test).
-3. Fewer than **7 days** with spend → **Testing** ("day 3 of 7").
-4. **2** or more distinct signed clients with verified payments at **$300** or less per payer → **Winner**. Payment evidence is current for the leads acquired in the selected window. Pending, test, fully credited, refunded and disputed payments are excluded unless a dispute was won. This measures acquisition cost only. Check service costs and net collections before raising spend.
-5. Over **$45** per result, after spending **$50** → **Turn off**.
-6. Fewer than **10** results → **Testing** ("6 of 10 results").
-7. No signed clients → **Needs data**. Check the first touch and sales follow-up.
-8. **$45** per result or less → **Looking good**.
-9. Anything else → **Turn off**.
+1. Recommendations pause when the account is disconnected, the last sync failed, the data is older than 24 hours or the currency is unsupported. No spend also means **Needs data**.
+2. Spending **$150** with no result and no lead triggers **Turn off** even during testing.
+3. Test for **7 days with spend**. Open disputes and pending refunds require review before a payment verdict.
+4. A **Winner** has at least **2** distinct verified payers, costs **$300** or less per payer and has already collected enough to cover ad spend. This does not establish profit. Compare service costs separately.
+5. Allow recent signers **30 days after the cancellation deadline** before a cost-based stop. This waiting period is a reporting assumption and never changes billing eligibility.
+6. With payments, a cost above **$300** per payer triggers **Turn off** after the wait. A single payer within the cap qualifies for **Looking good** only when collections cover spend. Missing receipts or a cash gap mean **Needs data**.
+7. Without a payer, a result above **$45** after spending **$50** triggers **Turn off**. Otherwise fewer than **10** results means **Testing**. Check attribution and sales follow-up if there are still no payments.
 
 A "result" is Meta's own result when the ad set's goal is leads or chats. For
 clicks and page views (which are not people reaching out), and when Meta
@@ -128,8 +135,7 @@ counted none while Credalti has leads, Credalti's verified leads are used.
 The drawer says which ("measured on Meta's results" / "on Credalti's leads").
 
 **Needs a person**: an ad marked **Turn off** that is still on in Meta (the
-ad, its ad set and its campaign `ACTIVE`) and spent on the last day of data or
-the day before. It shows in red on top of Results, on the Overview's Ads card
+ad, its ad set and its campaign `ACTIVE`) and spent today or yesterday in the account’s time zone. A historical window cannot raise a current spend alert. It shows in red on top of Results, on the Overview's Ads card
 and as the red circle of section 2 «Marketing» (`navBadges.ts`, its own
 source, added to Content's number, from `BadgeProbe` on any page, the last 7
 days).
@@ -152,7 +158,7 @@ identifies inaccuracies and the team prepares and mails the letters.
 similar identifier in the angle or example prevents the model call.
 Templates never quote staff instructions. The editor identifies the source
 and explains fallback drafts. A model draft that breaks a blocking rule
-gets one rewrite. Unresolved issues prevent handoff.
+gets one rewrite. If it fails twice, the editor replaces it with a labeled template. Unresolved issues prevent handoff.
 
 Every line, in each language, goes through `checkText` (the content check:
 `checkMarketingCopy` and `checkClaimGuardrails`, nothing "free", no outcome
@@ -179,8 +185,11 @@ authorizes spending.
   primary text and description under the same approval. The `meta-ad-complete`
   marker keeps audience checks and caption disclosures in force during
   editing and approval. An administrator reviews the final material.
-- **Video Studio** opens the saved brief by ID. Its hook and script appear
-  in the selected language. The server checks the title, script, destination
+  The organic scheduler rejects paid ads even when posting is enabled.
+- **Video Studio** opens the saved brief by ID. Its hook, script, caption and button appear
+  in the selected language. The ad origin stays with the video through
+  edits. Ad checks also apply to captions, overlays and shots. Handoff
+  requires a marked ad in Content, where another review takes place. The server checks the title, script, destination
   and copy before saving, and stores only selected languages. A person
   chooses whether to start production.
 
@@ -226,12 +235,12 @@ Google" / "Advertising: TikTok", as today.
 `runAdsSync` (`server.ts`), from `POST /api/cron/ads` (shared secret, `docs/n8n.md` Workflow 8,
 every 3 hours) or «Sync now» (an administrator; at most 6 an hour):
 
-1. Reads the ad account (name, currency, time zone, status).
+1. Reads the configured account and verifies its ID and USD currency.
 2. Reads every campaign, ad set and ad (with its creative), all pages (only
    Meta's own `paging.next` links are followed).
 3. Reads the insights per ad per day for the last **7** days (Meta revises
    recent days, and conversions arrive up to a week late), **90** on the
-   first sync, and upserts them (`ads_insights_daily`, one row per ad per
+   first sync and extra days after an interruption, and upserts them (`ads_insights_daily`, one row per ad per
    day: running twice never doubles anything).
 4. Records the run (`ads_sync_runs`, append-only) and a heartbeat
    (`cron_heartbeats`, job `ads`). A failed read is recorded with Meta's

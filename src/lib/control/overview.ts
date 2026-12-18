@@ -1,3 +1,4 @@
+import { fulfillmentTasks } from "./today";
 import type { QueueItem } from "../autopilot/queue";
 import { adSnapshot } from "./acquisition";
 import { effectiveStage, isClosed, needsHumanReply } from "../leads/inbox";
@@ -52,6 +53,8 @@ export interface DeptCard {
 
 /** What the server adds that the clients list does not carry (or the demo's stand-in). Null fields: not readable. */
 export interface ControlExtras {
+  operations?: import("./operations").Operations | null;
+  webinars?: import("./operations").EventWork | null;
   partnerNotesWaiting: number | null;
   reviewRequests30d: number | null;
   complaints7d: number | null;
@@ -76,6 +79,7 @@ export interface ControlExtras {
 export type HealthKey = "whatsapp_inbound" | "highlevel_lead" | "lob_event" | "autopilot_message" | "cron_leads" | "staff_digest";
 
 export interface HealthSignal {
+  failed?: boolean;
   key: HealthKey;
   /** When it last happened; null: never seen. */
   lastAt: string | null;
@@ -121,6 +125,7 @@ const T = {
       documents: "Waiting on documents",
       review: "Report and review",
       ready: "Rounds ready to mail",
+      posting: "Submitted, awaiting proof of posting",
       bureaus: "Mailed, waiting on the bureaus",
       results: "New report in",
       aftercare: "Finished, in after-care",
@@ -204,7 +209,7 @@ const T = {
       highlevel_lead: "Last lead from HighLevel",
       lob_event: "Last mail update from Lob",
       autopilot_message: "Last automatic message to a client",
-      cron_leads: "Leads job (autopilot and alerts) last ran",
+      cron_leads: "Leads job (autopilot and alerts) last succeeded",
       staff_digest: "Last morning summary sent",
       never: "Never yet",
       late: (h: number) => `Expected at least every ${h} h`,
@@ -229,6 +234,7 @@ const T = {
       documents: "Faltan documentos",
       review: "Reporte y revisión",
       ready: "Rondas listas para enviar",
+      posting: "En trámite, falta confirmar el envío",
       bureaus: "Enviadas, esperan a los burós",
       results: "Llegó un reporte nuevo",
       aftercare: "Terminaron, en seguimiento",
@@ -312,7 +318,7 @@ const T = {
       highlevel_lead: "Último prospecto de HighLevel",
       lob_event: "Última noticia del correo (Lob)",
       autopilot_message: "Último mensaje automático a un cliente",
-      cron_leads: "Última vez que corrió el trabajo de prospectos",
+      cron_leads: "Última ejecución correcta de prospectos",
       staff_digest: "Último resumen de la mañana enviado",
       never: "Nunca todavía",
       late: (h: number) => `Debería pasar al menos cada ${h} h`,
@@ -340,6 +346,7 @@ const CLIENT_GROUPS: Array<[keyof (typeof T)["en"]["clients"], readonly Stage[]]
   ["documents", ["documents_pending"]],
   ["review", ["report_pending", "client_review_pending"]],
   ["ready", ["ready_to_send", "next_round_ready"]],
+  ["posting", ["mail_pending"]],
   ["bureaus", ["waiting_on_bureaus"]],
   ["results", ["results_in"]],
   ["paused", ["paused"]],
@@ -388,6 +395,7 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
   const byStage = new Map<Stage, number>();
   for (const client of working) byStage.set(clientStage(client, now), (byStage.get(clientStage(client, now)) ?? 0) + 1);
   const aftercare = working.filter((c) => c.graduation).length;
+  const additional = input.can("case.view") ? fulfillmentTasks({ clients: input.clients, queue: input.queue, now, locale: input.locale, canAssign: input.can("clients.assign") }).length : 0;
   const fulfilment = input.queue.filter((q) => q.exception.kind !== "agreement_unsigned");
   cards.push({
     key: "clients",
@@ -399,7 +407,7 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
             ...CLIENT_GROUPS.map(([key, stages]) => ({ key, label: t.clients[key], value: num(stages.reduce((n, s) => n + (byStage.get(s) ?? 0), 0)) })),
             { key: "aftercare", label: t.clients.aftercare, value: num(aftercare) },
           ],
-    needsYou: { count: fulfilment.length, href: "/equipo", label: t.needsYou },
+    needsYou: { count: fulfilment.length + additional, href: "/equipo/control?vista=hoy&grupo=casos", label: t.needsYou },
   });
 
   // Money: never for sales. The owner (accounting) also sees this month in the books.
@@ -423,8 +431,8 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
                   : t.money.count(m.collectedCount),
               },
               { key: "failed", label: t.money.failed, value: num(m.failedCount), hint: m.failedCount > 0 ? dollars(m.failedCents) : undefined },
-              { key: "pending", label: t.money.pending, value: dollars(m.scheduledCents), hint: t.money.count(m.scheduledCount) },
             ]),
+        ...(m && (m.anyCharge || m.scheduledCount > 0) ? [{ key: "pending", label: t.money.pending, value: dollars(m.scheduledCents), hint: t.money.count(m.scheduledCount) }] : []),
         ...(!books
           ? []
           : !books.hasData
@@ -440,7 +448,7 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
                 { key: "profit", label: t.money.profit, value: formatCents(books.netProfitCents), hint: t.money.profitHint },
               ]),
       ],
-      needsYou: { count: moneyNeeds, href: "/equipo/clientes?aviso=payment_past_due", label: t.needsYou },
+      needsYou: { count: moneyNeeds, href: "/equipo/clientes?aviso=pagos", label: t.needsYou },
       ...(input.can("accounting") ? { link: { href: "/equipo/contabilidad", label: t.money.openBooks } } : {}),
     });
   }
@@ -610,14 +618,14 @@ export function overviewCards(input: OverviewInput): DeptCard[] {
   // Tech health: what is checkable now.
   if (input.can("business.view")) {
     const signals = extras?.health ?? null;
-    const late = (s: HealthSignal) => s.lastAt !== null && s.expectHours !== null && now.getTime() - Date.parse(s.lastAt) > s.expectHours * 60 * 60 * 1000;
+    const late = (s: HealthSignal) => !!s.failed || s.expectHours !== null && (!s.lastAt || now.getTime() - Date.parse(s.lastAt) > s.expectHours * 60 * 60 * 1000);
     cards.push({
       key: "health",
       title: t.cards.health,
       metrics: signals
         ? signals.map((s) =>
             s.lastAt
-              ? { key: s.key, label: t.health[s.key], value: ago(s.lastAt, now, input.locale), hint: late(s) ? t.health.late(s.expectHours!) : undefined }
+              ? { key: s.key, label: t.health[s.key], value: ago(s.lastAt, now, input.locale), hint: s.failed ? (input.locale === "en" ? "Last run failed" : "Falló la última ejecución") : late(s) ? t.health.late(s.expectHours!) : undefined }
               : noData(s.key, t.health[s.key], t.health.never),
           )
         : [noData("health", t.cards.health, unavailable ?? t.unavailableDemo)],

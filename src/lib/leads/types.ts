@@ -52,6 +52,8 @@ export interface Lead {
   /** The stage a person chose. */
   stage: PersonStage;
   stageAt: string | null;
+  /** Fresh form on an older thread. Never opens the WhatsApp window. */
+  reenteredAt?: string | null;
   invitedAt: string | null;
   signedAt: string | null;
   clientUserId: string | null;

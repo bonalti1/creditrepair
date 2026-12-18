@@ -11,6 +11,7 @@ import { PAGE_COPY } from "@/lib/webinars/pageCopy";
 import { BRAND } from "@/lib/brand";
 import { requestLocale } from "@/lib/i18n/server";
 import { siteUrl } from "@/lib/site/routes";
+import { isDemoMode } from "@/lib/supabase/config";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { demoWebinars } from "@/lib/webinars/demo";
 import { PLATFORM_NAMES, WEBINAR_PUBLIC_COPY } from "@/lib/webinars/publicCopy";
@@ -36,6 +37,7 @@ export const dynamic = "force-dynamic";
 
 async function findWebinar(slug: string): Promise<{ webinar: Webinar | null; demo: boolean }> {
   const db = getAdminClient();
+  if (!db && !isDemoMode()) return { webinar: null, demo: false };
   if (!db) return { webinar: demoWebinars(new Date()).find((w) => w.slug === slug && w.status !== "draft") ?? null, demo: true };
   try {
     return { webinar: await loadPublicWebinar(db, slug), demo: false };

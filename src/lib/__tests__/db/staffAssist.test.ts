@@ -174,7 +174,7 @@ describe("member preferences and the morning summary", () => {
     expect(sent[0]).toMatchObject({ handle: "marta", channel: "whatsapp" });
     // In the language Marta chose for her console (migration 0025); a member who chose none gets English.
     expect(sent[0]!.text).toMatch(/^Buenos días, Marta\. Hoy: /);
-    expect(sent[0]!.text).toContain("https://app.test/equipo?siguiente=1");
+    expect(sent[0]!.text).toContain("https://app.test/equipo/control?vista=hoy");
     expect(sent[0]!.text).not.toContain("Luis");
     // Again the same morning: nothing.
     expect(await runStaffDigests(h.service, new Date("2026-12-07T16:00:00.000Z"), { channels, deliver })).toMatchObject({ sent: 0 });

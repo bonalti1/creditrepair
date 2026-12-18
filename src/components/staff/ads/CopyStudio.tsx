@@ -191,6 +191,7 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
 
   const sourceNote = (r: AdCopyResult) => {
     if (r.source === "model") return t("Lo escribió Alti (IA). Léelo y edítalo antes de enviarlo.", "Written by Alti (AI). Read and edit it before sending.");
+    if (r.note === "blocked_output") return t("La IA incumplió las reglas del anuncio. Revisa esta plantilla antes de continuar.", "The AI draft failed the ad checks. Review this replacement template before continuing.");
     if (r.note === "private_input") return t("Usamos una plantilla porque detectamos posibles datos personales. No se enviaron a la IA.", "This template replaces a request that may contain personal details. They were kept out of the AI request.");
     if (!ads.live) return t("La demo usa plantillas y guarda los borradores solo en este navegador.", "The demo uses templates and saves drafts in this browser only.");
     if (r.note === "not_configured") return t("Se usó una plantilla porque la IA no está configurada. Revísala antes de continuar.", "AI is not configured. Review this template before continuing.");
@@ -331,7 +332,7 @@ export default function CopyStudio({ ads, examples, initialExample, briefs }: { 
             <p className="mt-4 rounded-xl bg-blue-50 p-3 text-[13px] leading-relaxed text-blue-900">
               {t(
                 "Contenido agrupa el título, texto y descripción para revisión. También incluye el primer gancho, guion, texto en pantalla y botón. Video Studio recibe el primer gancho y el guion. Un administrador debe aprobar el material final. Ninguna opción publica ni activa anuncios.",
-                "Content combines the headline, primary text and description for review. It also gets the first hook, script, on-screen text and button. Video Studio opens the first hook and script. An administrator must approve the final material. Both actions keep the ad unpublished.",
+                "Content combines the headline, primary text and description for review. It also gets the first hook, script, on-screen text and button. Video Studio opens the first hook, script, caption and button. An administrator must approve the final material. Both actions keep the ad unpublished.",
               )}
             </p>
             <div className="mt-5 flex flex-wrap items-start gap-2 border-t border-slate-100 pt-4">

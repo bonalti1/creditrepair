@@ -84,7 +84,7 @@ export async function POST(req: Request) {
         const state = await loadAftercare(reader, user.id);
         if (state.graduation) return NextResponse.json({ ok: true, graduation: state.graduation, unchanged: true });
         const facts = await loadClientCaseFacts(reader, user.id);
-        const status = graduationStatus({ facts, markedStillReported: input.markedStillReported ?? 0, graduation: null, now: new Date() });
+        const status = graduationStatus({ facts, markedStillReported: facts.review.confirmed, graduation: null, now: new Date() });
         if (status.kind === "not_available") {
           return NextResponse.json({ error: "Finishing is available once your team can work on your case.", code: "not_available" }, { status: 409 });
         }

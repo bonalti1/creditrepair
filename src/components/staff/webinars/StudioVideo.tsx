@@ -69,11 +69,16 @@ export default function StudioVideo({ webinarId, demo, hands, recordingWanted, l
       data = res ? ((await res.json().catch(() => null)) as Setup | null) : null;
     }
     setSetup(data);
-    if (!data || !data.configured) return;
+    if (!data || typeof data.configured !== "boolean") {
+      setNote(t("No se pudo verificar el acceso al video. Intenta otra vez.", "Could not verify video access. Please retry."));
+      return;
+    }
+    if (!data.configured) return;
     if (!data.url || !data.token) {
       setNote(t("Daily no dio acceso. Revisa la clave DAILY_API_KEY e intenta otra vez.", "Daily didn't give a pass. Check the DAILY_API_KEY and try again."));
       return;
     }
+    if (video.status === "error" || video.status === "left") await video.leave();
     await video.join({ url: data.url, token: data.token }, { camera: true, mic: true });
   };
 
@@ -141,7 +146,7 @@ export default function StudioVideo({ webinarId, demo, hands, recordingWanted, l
       </div>
 
       {setup && !setup.configured && (
-        <p className="mt-2 rounded-xl bg-white/5 px-3 py-2 text-[13px] text-slate-300">{t("El video no está configurado (falta DAILY_API_KEY). La clase funciona sin video: chat, preguntas y pasos.", "The video isn't set up (DAILY_API_KEY is missing). The class still works without it: chat, questions and steps.")}</p>
+        <p className="mt-2 rounded-xl bg-white/5 px-3 py-2 text-[13px] text-slate-300">{t("El video no está configurado (falta DAILY_API_KEY). Configúralo antes de empezar la clase.", "The video isn't set up (DAILY_API_KEY is missing). Configure it before starting the class.")}</p>
       )}
       {(note || video.error) && <p className="mt-2 rounded-xl bg-red-500/15 px-3 py-2 text-[13px] text-red-200" role="alert">{note ?? video.error}</p>}
 

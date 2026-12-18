@@ -174,7 +174,7 @@ export async function POST(req: Request) {
       if (input.handle) {
         const { state } = await loadTeam(db);
         const target = state.members.find((m) => m.handle === input.handle);
-        if (!target || !target.active || target.role === "specialist") {
+        if (!target || !target.active || target.pending || target.role === "specialist") {
           return NextResponse.json({ error: "Not allowed", message: "Elige a alguien activo de ventas o de administración." }, { status: 409 });
         }
       }

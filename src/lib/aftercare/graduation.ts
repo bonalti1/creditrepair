@@ -55,13 +55,22 @@ export function graduationStatus(input: GraduationInput): GraduationStatus {
   const { facts, now } = input;
   const gate = workMayStart(facts.agreement, now);
   if (!gate.allowed) return { kind: "not_available" };
-  if (!facts.review.finishedAt) return { kind: "can_choose" };
-  if (facts.review.confirmed === 0) return { kind: "ready", reason: "disputes_done" };
+  // The client can always elect to finish. Only a reconciled report and
+  // completed review can establish that there are no outstanding disputes.
+  const report = time(facts.latestReconciledReportAt);
+  if (!Number.isFinite(report) || report > now.getTime() || facts.openRound ||
+      facts.review.confirmed !== 0 || input.markedStillReported !== 0 ||
+      facts.review.reviewed < facts.review.total) return { kind: "can_choose" };
   const mailed = latestMailedRound(facts);
-  if (!mailed) return { kind: "can_choose" };
-  const windowOver = now.getTime() >= time(nextRoundDueForCaseRound(mailed)?.windowEndsAt);
-  if (windowOver && input.markedStillReported === 0) return { kind: "ready", reason: "disputes_done" };
-  return { kind: "can_choose" };
+  if (!mailed && (!facts.review.finishedAt || facts.review.total === 0)) return { kind: "can_choose" };
+  if (mailed) {
+    const due = time(nextRoundDueForCaseRound(mailed)?.dueAt);
+    if (!Number.isFinite(due) || report < due || !mailed.letters.length ||
+        mailed.letters.some((letter) => ["returned", "undeliverable", "not_sent"].includes(letter.status))) {
+      return { kind: "can_choose" };
+    }
+  }
+  return { kind: "ready", reason: "disputes_done" };
 }
 
 /** What was done, as facts on record. Never what a bureau decided because of it. */

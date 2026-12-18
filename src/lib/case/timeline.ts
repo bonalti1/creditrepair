@@ -84,6 +84,9 @@ export interface CaseFacts {
   documents: CaseDocumentFact[];
   /** Every report import, any order. Empty while the team has not imported one. */
   reportImports: string[];
+  /** Live proof for completion, separate from the visible import history. */
+  latestReconciledReportAt?: string | null;
+  openRound?: boolean;
   review: {
     /** Items on the current report. */
     total: number;

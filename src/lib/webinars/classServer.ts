@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { allPages } from "../live/paging";
 import { replyLanguage } from "../coach/language";
 import { checkClaimGuardrails } from "../compliance/guardrails";
 import type { AskReply } from "../site/askAlti";
@@ -81,14 +82,26 @@ export async function readRevision(db: Db, webinarId: string): Promise<number> {
 }
 
 async function readAll(db: Db, webinarId: string, opts: { includePrivate: boolean }) {
-  let q = db.from("webinar_class_messages").select("*").eq("webinar_id", webinarId).order("created_at", { ascending: true }).limit(5000);
-  if (!opts.includePrivate) q = q.neq("channel", "private").eq("status", "posted");
+  // Retain older questions, drafts and private handoffs even when a busy
+  // chat has already passed the REST page limit. No private row is loaded
+  // into the shared viewer snapshot.
   const [state, messages, hands] = await Promise.all([
     must(db.from("webinar_class_state").select("*").eq("webinar_id", webinarId).maybeSingle(), "webinar_class_state"),
-    must(q, "webinar_class_messages"),
-    must(db.from("webinar_class_hands").select("*").eq("webinar_id", webinarId), "webinar_class_hands"),
+    allPages("id", async (after, limit) => {
+      let q = db.from("webinar_class_messages").select("*").eq("webinar_id", webinarId);
+      if (!opts.includePrivate) q = q.neq("channel", "private").eq("status", "posted");
+      if (after) q = q.gt("id", after);
+      return await must(q.order("id").limit(limit), "webinar_class_messages") ?? [];
+    }),
+    allPages("entry_id", async (after, limit) => {
+      let q = db.from("webinar_class_hands").select("*").eq("webinar_id", webinarId).neq("state", "down");
+      if (after) q = q.gt("entry_id", after);
+      return await must(q.order("entry_id").limit(limit), "webinar_class_hands") ?? [];
+    }),
   ]);
-  return { state: stateFromRow(state as Row | null), messages: ((messages as Row[] | null) ?? []).map(messageFromRow), hands: ((hands as Row[] | null) ?? []).map(handFromRow) };
+  return { state: stateFromRow(state as Row | null),
+    messages: messages.map(messageFromRow).sort((a,b) => a.createdAt.localeCompare(b.createdAt)),
+    hands: hands.map(handFromRow).sort((a,b) => a.raisedAt.localeCompare(b.raisedAt)) };
 }
 
 export async function loadViewerSnapshot(db: Db, webinarId: string): Promise<ViewerSnapshot> {
@@ -135,8 +148,8 @@ export function viewersNow(webinarId: string, now = Date.now()): number {
 }
 
 export async function loadPrivateThread(db: Db, webinarId: string, entryId: string): Promise<PrivateLine[]> {
-  const rows = await must(db.from("webinar_class_messages").select("*").eq("webinar_id", webinarId).eq("channel", "private").eq("entry_id", entryId).order("created_at", { ascending: true }).limit(200), "webinar_class_messages");
-  return privateThread(((rows as Row[] | null) ?? []).map(messageFromRow), entryId);
+  const rows = await must(db.from("webinar_class_messages").select("*").eq("webinar_id", webinarId).eq("channel", "private").eq("entry_id", entryId).order("created_at", { ascending: false }).limit(200), "webinar_class_messages");
+  return privateThread(((rows as Row[] | null) ?? []).reverse().map(messageFromRow), entryId);
 }
 
 export async function readAutopilot(db: Db): Promise<StaffClassView["autopilot"]> {
@@ -402,10 +415,10 @@ export async function staffAction(db: Db, webinar: Pick<Webinar, "id">, actor: {
       await setState(db, webinar.id, { next_step_shown: a.show }, by);
       return { ok: true };
     case "start": {
-      // Recording follows the class's switch (on by default). The video room starts it from step F on;
+      // Recording follows the class's switch (off by default). The video room starts it from step F on;
       // until then "recording" is what every screen announces, so nobody is recorded without the notice.
       const w = await must(db.from("webinars").select("record_class").eq("id", webinar.id).maybeSingle(), "webinars");
-      await setState(db, webinar.id, { started_at: now.toISOString(), ended_at: null, step: 1, recording: (w as Row | null)?.record_class !== false }, by);
+      await setState(db, webinar.id, { started_at: now.toISOString(), ended_at: null, step: 1, recording: (w as Row | null)?.record_class === true }, by);
       return { ok: true };
     }
     case "end":

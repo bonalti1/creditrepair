@@ -90,7 +90,7 @@ export default function WebinarRegistration({ slug, locale, demo, liveRoom = fal
   const card = "flex w-full flex-col gap-3.5 rounded-[28px] bg-white p-6 text-[#12213A] shadow-[0_30px_80px_-40px_rgba(18,33,58,0.35)] sm:p-8 lg:w-[480px] lg:shrink-0";
 
   if (done) {
-    const via = [done.whatsapp ? p.viaWhatsApp : "", done.text ? p.viaText : ""].filter(Boolean).join(p.and) || null;
+    const via = demo || done.already ? null : [done.whatsapp ? p.viaWhatsApp : "", done.text ? p.viaText : ""].filter(Boolean).join(p.and) || null;
     const google = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(calendar.title)}&dates=${gTime(calendar.startsAt)}/${gTime(calendar.endsAt)}&details=${encodeURIComponent(calendar.link)}`;
     const BTN = "flex min-h-12 flex-1 items-center justify-center rounded-full border border-[#DFE5EE] bg-[#F5F6F8] px-3 py-3 text-center text-[15px] font-semibold text-[#12213A] no-underline";
     return (

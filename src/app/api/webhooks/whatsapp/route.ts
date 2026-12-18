@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { optReply, parseOptKeyword } from "@/lib/autopilot/optout";
-import { isOptedOut, recordOptChange } from "@/lib/autopilot/store";
+import { recordOptChange } from "@/lib/autopilot/store";
 import { loadAutopilotSettings } from "@/lib/leads/inboxServer";
 import { checkLeadReply } from "@/lib/leads/followUp";
 import { containsPersonalData, isGreeting } from "@/lib/site/askAlti";
@@ -144,7 +144,8 @@ export async function POST(req: Request) {
     if (!/^\+[1-9]\d{7,14}$/.test(phone)) continue;
     const now = new Date();
     const sentAt = Number(msg.timestamp) * 1000;
-    const inboundAt = msg.timestamp && /^\d{9,11}$/.test(msg.timestamp) && sentAt <= now.getTime() ? new Date(sentAt) : now;
+    const timestampValid = Boolean(msg.timestamp && /^\d{9,11}$/.test(msg.timestamp) && sentAt <= now.getTime());
+    const inboundAt = timestampValid ? new Date(sentAt) : now;
     const stale = now.getTime() - inboundAt.getTime() >= LEAD_GREETING_WINDOW_MS;
     const opt = parseOptKeyword(question);
     const { data: profile, error: profileError } = await db.from("profiles").select("id, locale").eq("phone_e164", phone).maybeSingle();
@@ -171,8 +172,9 @@ export async function POST(req: Request) {
       }
       // Persist consent before acknowledging this delivery. A failed consent
       // write must remain retryable, and an old START cannot undo a newer STOP.
-      if (opt && (!stale || opt.kind === "opt_out")) {
-        await recordOptChange(db, { userId, phone, kind: opt.kind, channel: "whatsapp", keyword: opt.keyword });
+      if (opt && (opt.kind === "opt_out" || (timestampValid && !stale))) {
+        await recordOptChange(db, { userId, phone, kind: opt.kind, channel: "whatsapp", keyword: opt.keyword,
+          inboundRef: `meta:${msg.id}`, occurredAt: inboundAt.toISOString() });
       }
       // The database's unique provider id survives restarts and parallel deliveries.
       const fresh = await storeMessage(db, {
@@ -195,6 +197,9 @@ export async function POST(req: Request) {
     if (stale) continue;
     if (opt) {
       try {
+        // Never confirm an out-of-order START that did not take effect.
+        if (opt.kind === "opt_in" && !timestampValid) continue;
+        if ((await optedOut(db, phone, "whatsapp")) !== (opt.kind === "opt_out")) continue;
         const locale = ["BAJA", "PARAR", "ALTO", "NO MAS", "NO MAS MENSAJES", "CANCELAR", "ALTA", "SUSCRIBIR"].includes(opt.keyword) ? "es" : "en";
         if ((await sendWhatsAppText(phone.slice(1), optReply(opt.kind, locale), "whatsapp:opt-keyword")).sent) handled += 1;
       } catch (error) {
@@ -202,7 +207,12 @@ export async function POST(req: Request) {
       }
       continue;
     }
-    if (await optedOut(db, phone, "whatsapp") || (userId && await isOptedOut(db, userId))) continue;
+    try {
+      if (await optedOut(db, phone, "whatsapp")) continue;
+    } catch (error) {
+      await reportError(error, { where: "api/webhooks/whatsapp:consent", userId });
+      return unavailable();
+    }
     if (!checkRateLimit(`whatsapp:${phone}`, SENDER_LIMIT, SENDER_WINDOW_MS).allowed) continue;
 
     // Answer in the language of the message; when it does not say, the client's saved language (English otherwise).
@@ -276,6 +286,7 @@ export async function POST(req: Request) {
     }
 
     try {
+      if (await optedOut(db, phone, "whatsapp")) continue;
       if ((await sendWhatsAppText(phone.slice(1), AI_PREFIX + reply, "whatsapp:coach-reply")).sent) {
         await storeMessage(db, {
           userId,

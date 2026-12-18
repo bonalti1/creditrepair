@@ -1,3 +1,4 @@
+import { metaAudienceIssues, REQUIRED_DISCLOSURE } from "../ads/creative";
 import { BRAND } from "../brand";
 import { assistSystemPrompt, closestTemplate, type AssistCaller } from "../content/assist";
 import { hasPrivateDetails } from "../content/positioning";
@@ -17,7 +18,7 @@ import { VIDEO_LIMITS, type Shot, type VideoBrief, type VideoLang } from "./type
 // it in the plan, and the video's own check runs again before approval.
 
 export interface VideoAssistRequest {
-  brief: Pick<VideoBrief, "title" | "goal" | "hook" | "script" | "format">;
+  brief: Pick<VideoBrief, "title" | "goal" | "hook" | "script" | "format"> & { source?: VideoBrief["source"] };
   language: VideoLang;
 }
 
@@ -43,7 +44,7 @@ export const VIDEO_ASSIST_LIMITS = { perMemberPerHour: 30, fieldMax: 4000 } as c
 const FIELD: Record<string, CopyField> = { hook: "hook", script: "script", postCaption: "caption", cta: "cta", shot: "onScreen" };
 
 /** Every line of a draft through the same check a piece runs; the post's words say results vary. */
-export function checkVideoDraft(output: VideoAssistOutput, lang: VideoLang): VideoIssue[] {
+export function checkVideoDraft(output: VideoAssistOutput, lang: VideoLang, isAd = false): VideoIssue[] {
   const issues: VideoIssue[] = [];
   const seen = new Set<string>();
   const lines: Array<[string, string, string | null]> = [
@@ -56,7 +57,9 @@ export function checkVideoDraft(output: VideoAssistOutput, lang: VideoLang): Vid
   ];
   for (const [field, text, item] of lines) {
     if (!text.trim()) continue;
-    for (const found of checkText(text, FIELD[field]!, lang)) {
+    const checks = checkText(text, FIELD[field]!, lang);
+    if (isAd) checks.push(...metaAudienceIssues(text, FIELD[field]!, lang));
+    for (const found of checks) {
       const id = `${field}.${item ?? "all"}.${found.rule}`;
       if (seen.has(id)) continue;
       seen.add(id);
@@ -68,7 +71,7 @@ export function checkVideoDraft(output: VideoAssistOutput, lang: VideoLang): Vid
     issues.push({ ...found, field: "postCaption", itemId: null });
   }
   const vary = lang === "es" ? /resultados\s+(pueden\s+)?var[ií]a/i : /results\s+(may\s+)?vary/i;
-  if (!vary.test(output.postCaption)) {
+  if (!(isAd ? REQUIRED_DISCLOSURE[lang] : vary).test(output.postCaption)) {
     issues.push({ id: "postCaption.all.results-vary", rule: "results-vary", severity: "block", field: "postCaption", itemId: null, match: null, ...ruleText("results-vary") });
   }
   return issues;
@@ -207,21 +210,23 @@ export async function draftVideoPlan(request: VideoAssistRequest, caller: Assist
   const privateInput = hasPrivateDetails(Object.values(request.brief).join("\n"));
   const fromTemplates = (note: string | null): VideoAssistResult => {
     let output = templateVideoDraft(request);
-    if (privateInput || checkVideoDraft(output, request.language).some((i) => i.severity === "block")) {
+    if (privateInput || checkVideoDraft(output, request.language, request.brief.source === "ads").some((i) => i.severity === "block")) {
       output = templateVideoDraft({ ...request, brief: { ...request.brief, hook: "", script: "" } });
     }
-    return { ...withIds(output), source: "templates", draft: true, issues: checkVideoDraft(output, request.language), note };
+    return { ...withIds(output), source: "templates", draft: true, issues: checkVideoDraft(output, request.language, request.brief.source === "ads"), note };
   };
   if (privateInput) return fromTemplates("private_input");
   if (!caller) return fromTemplates("not_configured");
-  const system = videoSystemPrompt();
+  const system = videoSystemPrompt() + (request.brief.source === "ads"
+    ? "\nWrite a Credalti Complete Meta ad. Avoid age, gender, ethnic, ZIP or personal finance assumptions. Include Results vary in the post caption, translated into the requested language."
+    : "");
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const answer = await caller({ system, user: videoUserPrompt(request, problems) });
     if (answer.problem) return fromTemplates(answer.problem);
     const output = parseVideoAssistOutput(answer.output);
     if (!output) return fromTemplates("invalid_output");
-    const issues = checkVideoDraft(output, request.language);
+    const issues = checkVideoDraft(output, request.language, request.brief.source === "ads");
     const blocking = issues.filter((i) => i.severity === "block");
     if (blocking.length === 0) return { ...withIds(output), source: "model", draft: true, issues, note: null };
     problems = [...new Set(blocking.map((i) => `${i.rule}${i.match ? ` ("${i.match}")` : ""}`))];

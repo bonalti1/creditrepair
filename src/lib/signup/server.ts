@@ -86,7 +86,9 @@ export async function updateSignupCase(
   if (row.user_id && userId && text(row.user_id) !== userId) return { ok: false, code: "other_account" };
   const current = signupCaseFromRow(row);
   const patch: Row = {};
-  if (input.step && stageRank(input.step) > stageRank(current.step)) patch.step = input.step;
+  // Only the signed agreement trigger may complete an enrollment. A cached
+  // device or an earlier step cannot attest to the existence of a contract.
+  if (input.step && input.step !== "done" && stageRank(input.step) > stageRank(current.step)) patch.step = input.step;
   if (input.state !== undefined && input.state !== current.state) patch.state = input.state;
   if (input.locale && input.locale !== current.locale) patch.locale = input.locale;
   if (input.wantsPerson && !current.wantsPerson) patch.wants_person = true;
@@ -116,7 +118,8 @@ export function signupFirstName(value: string | null | undefined): string | null
 
 /** The signed-in person's newest signup, to resume on another device. Read through their own connection (RLS). */
 export async function ownSignupCase(db: SupabaseClient, userId: string): Promise<SignupCase | null> {
-  const { data } = await db.from("signup_cases").select("*").eq("user_id", userId).order("started_at", { ascending: false }).limit(1);
+  const { data, error } = await db.from("signup_cases").select("*").eq("user_id", userId).order("started_at", { ascending: false }).limit(1);
+  if (error) throw new Error("Could not read the current enrollment");
   const row = ((data as Row[] | null) ?? [])[0];
   return row ? signupCaseFromRow(row) : null;
 }

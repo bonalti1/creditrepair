@@ -35,6 +35,7 @@ const reviewSchema = z
     clientId: z.string().uuid(),
     kind: z.enum(KINDS),
     fileId: z.string().uuid().nullable().optional(),
+    documentUploadedAt: z.string().datetime({ offset: true }).optional(),
     decision: z.enum(["accepted", "rejected"]),
     reasonCode: z.enum(REJECT_REASONS as unknown as [string, ...string[]]).nullable().optional(),
     note: z.string().max(300).optional(),
@@ -45,13 +46,13 @@ const reviewSchema = z
 async function documentOf(db: Awaited<ReturnType<typeof requireCapability>> & { ok: true }, clientId: string, kind: string, fileId: string | null) {
   if (IDENTITY_KINDS.has(kind) && !fileId) {
     const { data } = await db.db.from("identity_documents").select("storage_path, uploaded_at").eq("user_id", clientId).eq("kind", kind).maybeSingle();
-    return data ? { bucket: IDENTITY_BUCKET, path: String((data as Row).storage_path), uploadedAt: String((data as Row).uploaded_at) } : null;
+    return data ? { bucket: IDENTITY_BUCKET, path: String((data as Row).storage_path), uploadedAt: new Date((data as Row).uploaded_at as string).toISOString() } : null;
   }
   if (!fileId) return null;
   const { data } = await db.db.from("client_files").select("storage_path, uploaded_at, kind, withdrawn_at").eq("id", fileId).eq("user_id", clientId).maybeSingle();
   const row = data as Row | null;
   if (!row || row.kind !== kind || row.withdrawn_at) return null;
-  return { bucket: CLIENT_FILES_BUCKET, path: String(row.storage_path), uploadedAt: String(row.uploaded_at) };
+  return { bucket: CLIENT_FILES_BUCKET, path: String(row.storage_path), uploadedAt: new Date(row.uploaded_at as string).toISOString() };
 }
 
 export async function GET(req: Request) {
@@ -102,6 +103,9 @@ export async function POST(req: Request) {
   try {
     const doc = await documentOf(allowed, input.clientId, input.kind, input.fileId ?? null);
     if (!doc) return NextResponse.json({ error: "No such document on file", code: "no_document" }, { status: 404 });
+    if (!input.documentUploadedAt || Date.parse(input.documentUploadedAt) !== Date.parse(doc.uploadedAt)) {
+      return NextResponse.json({ error: "The upload changed. Reopen the document before reviewing it.", code: "upload_changed" }, { status: 409 });
+    }
     const { data, error } = await allowed.db
       .from("document_reviews")
       .insert({

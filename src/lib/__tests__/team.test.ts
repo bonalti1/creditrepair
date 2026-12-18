@@ -579,13 +579,18 @@ describe("team: adding a person by hand", () => {
     expect(clientsBodySchema.safeParse({ action: "add_prospect", firstName: "Lu", lastName: "He", phone: "7135550188", state: "TX", goal: "auto", ssn: "123-45-6789" }).success).toBe(false);
   });
 
-  it("produces the invite page's own link and message, not a copy of it", () => {
-    const add = readFileSync("src/components/staff/AddClient.tsx", "utf8");
-    expect(add).toMatch(/import \{ buildInvitePath, GOALS, inviteMessage, type GoalKey \} from "@\/lib\/sales\/invite"/);
-    // In the client's language, chosen on the panel: the link carries it and the message is written in it.
-    expect(add).toMatch(/buildInvitePath\(\{[^}]*\blang \}\)/);
-    expect(add).toMatch(/inviteMessage\(\{ name: added\.firstName \}, url, lang\)/);
-    expect(add).not.toMatch(/Aquí está tu enlace/);
+  it("routes invitations through one permission check and never records them from clipboard or chat links", () => {
+    for (const file of ["src/components/staff/AddClient.tsx", "src/components/staff/HouseholdMember.tsx", "src/app/equipo/importar/page.tsx"]) {
+      const src = readFileSync(file, "utf8");
+      expect(src).toContain("/equipo/invitar?cliente=");
+      expect(src).toContain("&lang=");
+      expect(src).not.toMatch(/whatsappHref|wa\.me|markInvited/);
+    }
+    const invite = readFileSync("src/app/equipo/invitar/page.tsx", "utf8");
+    expect(invite).toContain('action: "check"');
+    expect(invite).toContain("I confirm I sent it");
+    expect(invite).not.toMatch(/wa\.me/);
+    expect(invite.slice(invite.indexOf("const copy ="), invite.indexOf("if (loaded && !can"))).not.toContain("markInvited");
   });
 });
 
@@ -735,7 +740,9 @@ describe("team: what the staff routes accept", () => {
     // The learning center (migration 0047): every teammate saves their own progress; the board is the administrators'.
     expect(read("src/app/api/staff/training/progress/route.ts")).toMatch(/requireCapability\("clients\.followup"\)/);
     expect(read("src/app/api/staff/training/board/route.ts")).toMatch(/requireCapability\("team\.manage"\)/);
-    expect(staffRoutes.length).toBe(64);
+    expect(read("src/app/api/staff/webinars/operations/route.ts").match(/requireCapability\("leads\.work"\)/g)).toHaveLength(2);
+    expect(read("src/app/api/letters/outcome/route.ts")).toMatch(/requireCapability\("reports\.import"\)/);
+    expect(staffRoutes.length).toBe(66);
   });
 });
 

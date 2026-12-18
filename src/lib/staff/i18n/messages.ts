@@ -162,6 +162,7 @@ const PATTERNS_EN: ReadonlyArray<[RegExp, (...groups: string[]) => string]> = [
         .map((n) => DOCUMENT_EN[n] ?? n)
         .join(" and ")}). The round goes out once the client uploads a new one and the team accepts it.`,
   ],
+  [/^Pendientes de confirmación postal: (\d+)\. (.+)$/s, (count, rest) => `Awaiting confirmation of posting: ${count}. ${staffMessage(rest, "en")}`],
   // The send's summary when the server held some rounds (staff/data.ts markRoundsSent): each reason in English too.
   [
     /^(?:Se (?:envió (1) ronda|enviaron (\d+) rondas)\. )?(?:Una ronda no salió|(\d+) rondas no salieron): (.+)$/s,

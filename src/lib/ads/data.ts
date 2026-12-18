@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Bilingual } from "../content/types";
 import { isSupabaseConfigured } from "../supabase/config";
 import { can, deniedReason, type Viewer } from "../staff/permissions";
 import { checkAdDraft, checkAdText, draftAdCopy, parseAdCopy, selectedAdCopy, type AdCopyOutput, type AdCopyRequest, type AdCopyResult, type AdFormat, type AdGoal, type AdLanguage } from "./copy";
+import { aggregateAcquisition } from "./acquisition";
 import { buildDemoAds } from "./demo";
 import { adsSummary, buildReport, spendByMonth, type AdsSummary } from "./report";
 import { META_ADS_ENV, type AdBrief, type AdsPayload } from "./types";
@@ -46,6 +47,13 @@ export function resetDemoAds(): void {
 export function demoAdsPayload(selection: AdsSelection, now: Date = new Date()): AdsPayload {
   const { snapshot, leads } = buildDemoAds(now);
   const window = adWindow(selection, now, snapshot.account!.timeZone);
+  // Sample payments use the demo's first service delay and $89 fee.
+  const records = leads.map((lead) => ({
+    lead, firstPaidAt: lead.paid && lead.signedAt ? new Date(Date.parse(lead.signedAt) + 5 * 86_400_000).toISOString() : null,
+    netCents: lead.paid ? 8_900 : 0, atRisk: false,
+    awaiting: !!lead.signedAt && !lead.paid && now.getTime() - Date.parse(lead.signedAt) < 35 * 86_400_000,
+  }));
+  snapshot.acquisition = aggregateAcquisition(snapshot, records, window).totals;
   const monthly = [...spendByMonth(snapshot.days).entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([month, spendCents]) => ({ month, spendCents }));
   return { window, snapshot, leads, monthly, meta: { configured: false, missing: [...META_ADS_ENV] }, briefs: typeof globalThis.localStorage !== "undefined" ? readDemoBriefs() : [], sample: true };
 }
@@ -105,7 +113,9 @@ export function useAds(viewer: Viewer | null, selection: AdsSelection) {
   const [loading, setLoading] = useState(true);
   const key = `${selection.preset}:${selection.since ?? ""}:${selection.until ?? ""}`;
 
+  const requestId = useRef(0);
   const reload = useCallback(async () => {
+    const request = ++requestId.current;
     if (!seesNumbers) {
       setPayload(null);
       setLoading(false);
@@ -126,12 +136,16 @@ export function useAds(viewer: Viewer | null, selection: AdsSelection) {
       }
       const res = await fetch(`/api/staff/ads?${q.toString()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
-      setPayload((await res.json()) as AdsPayload);
+      const payload = (await res.json()) as AdsPayload;
+      if (request !== requestId.current) return;
+      setPayload(payload);
       setError(null);
     } catch {
+      if (request !== requestId.current) return;
+      setPayload(null);
       setError(msg("The ads could not be read right now. Try again in a minute.", "No se pudieron leer los anuncios ahora. Inténtalo en un minuto."));
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
     // The selection is read through its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -182,7 +196,7 @@ export function useAds(viewer: Viewer | null, selection: AdsSelection) {
         return { ok: false, message: msg("Fix what the check marks before sending it to Video Studio.", "Corrige lo que marca la revisión antes de mandarlo a Video Studio.") };
       }
       if (!live) {
-        const made: AdBrief = { copy, id: `demo-brief-${Date.now().toString(36)}`, createdAt: new Date().toISOString(), by: viewer?.handle ?? "demo", title: input.title.slice(0, 120), sourceAdId: input.sourceAdId ?? null, format: input.format, goal: input.goal, language: input.language, status: "new" };
+        const made: AdBrief = { copy, aiDraft: input.source === "model", id: `demo-brief-${Date.now().toString(36)}`, createdAt: new Date().toISOString(), by: viewer?.handle ?? "demo", title: input.title.slice(0, 120), sourceAdId: input.sourceAdId ?? null, format: input.format, goal: input.goal, language: input.language, status: "new" };
         try {
           window.localStorage.setItem(BRIEFS_KEY, JSON.stringify([made, ...readDemoBriefs()].slice(0, 50)));
         } catch {

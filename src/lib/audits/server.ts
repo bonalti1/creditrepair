@@ -2,9 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseReport } from "../domain/parser";
 import type { Bureau } from "../domain/types";
 import { sendEmail, type EmailResult, type EmailMessage } from "../integrations/email";
+import { contactOptOut, whatsappConsentAt, emailConsentAt } from "../autopilot/consent";
 import { unsubscribeUrl } from "../autopilot/unsubscribe";
 import { funnelWordsProblem } from "../live/replies";
-import { hashToken, newToken, optedOut, startHref, TOKEN_PATTERN } from "../live/server";
+import { hashToken, newToken, optedOut, reviewAvailable, startHref, TOKEN_PATTERN } from "../live/server";
 import type { StaffMember } from "../staff/access";
 import { loadStaffClients } from "../staff/load";
 import type { StaffClient } from "../staff/types";
@@ -64,7 +65,7 @@ export async function generateLeadAuditForReview(
   input: { reviewId: string; locale: AuditLocale },
   now: Date,
 ): Promise<AuditOutcome<{ audit: AuditRecord }>> {
-  const { data } = await reader.from("live_reviews").select("id, lead_id, raw, scores, simulated, deleted_at, status").eq("id", input.reviewId).maybeSingle();
+  const { data } = await reader.from("live_reviews").select("id, lead_id, raw, scores, simulated, deleted_at, status").eq("id", input.reviewId).is("purge_requested_at", null).is("imported_at", null).maybeSingle();
   const review = data as Row | null;
   if (!review || review.deleted_at) return { ok: false, status: 404, code: "not_found" };
   if (!review.raw) return { ok: false, status: 409, code: "not_ready" };
@@ -147,6 +148,7 @@ export async function loadAudits(reader: SupabaseClient, filter: { leadId?: stri
 export async function loadAuditForTeam(reader: SupabaseClient, id: string): Promise<AuditRecord | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const { data } = await reader.from("lead_audits").select("*").eq("id", id).is("deleted_at", null).maybeSingle();
+  if (data?.review_id && !(await reviewAvailable(reader, String(data.review_id)))) return null;
   return data ? auditFromRow(data as Row, true) : null;
 }
 
@@ -172,15 +174,17 @@ export async function loadSendContext(db: SupabaseClient, reader: SupabaseClient
   if (audit.leadId) {
     const [{ data: lead }, { data: live }] = await Promise.all([
       db.from("leads").select("id, phone_e164, display_name").eq("id", audit.leadId).maybeSingle(),
-      db.from("live_leads").select("first_name, email, consent_messages_at").eq("lead_id", audit.leadId).maybeSingle(),
+      db.from("live_leads").select("first_name, email, consent_messages_at, consent_messages_text").eq("lead_id", audit.leadId).maybeSingle(),
     ]);
     const phone = str((lead as Row | null)?.phone_e164);
     const email = str((live as Row | null)?.email);
-    const out = phone ? await optedOut(db, phone, "whatsapp") : false;
-    const consent = Boolean((live as Row | null)?.consent_messages_at);
+    const out = phone ? await optedOut(db, phone, "whatsapp") : true;
+    const grant = live as Row | null;
+    const emailGranted = emailConsentAt(grant?.consent_messages_text, grant?.consent_messages_at);
+    const whatsappGranted = whatsappConsentAt(grant?.consent_messages_text, grant?.consent_messages_at);
     const options: AuditSendOptions = {
-      email: !email ? "no_email" : !consent ? "no_consent" : out ? "opted_out" : !emailConfigured(env) ? "not_configured" : "ready",
-      whatsapp: out ? "opted_out" : !consent ? "no_consent" : !phone ? "no_phone" : "ready",
+      email: !email ? "no_email" : !emailGranted ? "no_consent" : out ? "opted_out" : !emailConfigured(env) ? "not_configured" : "ready",
+      whatsapp: out ? "opted_out" : !whatsappGranted ? "no_consent" : !phone ? "no_phone" : "ready",
       emailMasked: maskEmail(email),
       phone,
       locale: audit.locale,
@@ -189,7 +193,13 @@ export async function loadSendContext(db: SupabaseClient, reader: SupabaseClient
   }
   const [client] = await loadStaffClients(reader, { clientId: audit.clientId! });
   if (!client) return null;
-  return { audit, phone: client.phone, email: client.email ?? null, firstName: client.firstName, options: clientSendOptions(client, audit.locale, env) };
+  const stop = await contactOptOut(db, { userId: client.id, phone: client.phone });
+  const options = clientSendOptions(client, audit.locale, env);
+  if (stop) {
+    options.whatsapp = "opted_out";
+    options.email = "opted_out";
+  }
+  return { audit, phone: client.phone, email: client.email ?? null, firstName: client.firstName, options };
 }
 
 /** A client: email when they have one, did not turn email off and did not opt out of messages. */
@@ -290,7 +300,7 @@ export async function auditForToken(db: SupabaseClient, token: string, now: Date
   const row = data as Row | null;
   if (!row) return { state: "gone", locale: "en" };
   const locale: AuditLocale = row.locale === "es" ? "es" : "en";
-  if (row.deleted_at || !row.snapshot) return { state: "gone", locale };
+  if (row.deleted_at || !row.snapshot || (row.review_id && !(await reviewAvailable(db, String(row.review_id))))) return { state: "gone", locale };
   if (!row.expires_at || Date.parse(String(row.expires_at)) < now.getTime()) return { state: "expired", locale };
   let href: string | null = null;
   if (row.lead_id) {

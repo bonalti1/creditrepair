@@ -386,7 +386,6 @@ export async function draftAdCopy(request: AdCopyRequest, caller: AdCopyCaller |
   if (!caller) return finish(templateAdDraft(request), "templates", "not_configured");
   const system = adCopySystemPrompt();
   let problems: string[] = [];
-  let last: AdCopyOutput | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     let answer: Awaited<ReturnType<AdCopyCaller>>;
     try {
@@ -397,11 +396,11 @@ export async function draftAdCopy(request: AdCopyRequest, caller: AdCopyCaller |
     if (answer.problem) return finish(templateAdDraft(request), "templates", answer.problem);
     const output = parseAdCopy(answer.output);
     if (!output || output.hooks.length !== 3) return finish(templateAdDraft(request), "templates", "invalid_output");
-    last = selectedAdCopy({ ...output, cta: ctaFor(request.goal), script: request.format === "video" ? output.script : { en: "", es: "" } }, request.language);
+    const last = selectedAdCopy({ ...output, cta: ctaFor(request.goal), script: request.format === "video" ? output.script : { en: "", es: "" } }, request.language);
     const blocking = checkAdDraft(last, request.language, request).filter((i) => i.severity === "block");
-    if (blocking.length === 0) break;
+    if (blocking.length === 0) return finish(last, "model", null);
     if (blocking.some((i) => i.rule === "private-details")) return finish(templateAdDraft(request), "templates", "invalid_output");
     problems = [...new Set(blocking.map((i) => `${i.rule}${i.match ? ` ("${i.match}")` : ""}`))];
   }
-  return finish(last!, "model", null);
+  return finish(templateAdDraft(request), "templates", "blocked_output");
 }

@@ -192,7 +192,7 @@ describe("0028: when the next round is due", () => {
     const justBefore = await runAutopilot(h.service, new Date(firstDay.getTime() - HOUR), deps);
     expect(justBefore.roundsSent.find((r) => r.userId === id)).toBeUndefined();
     const onTheDay = await runAutopilot(h.service, new Date(firstDay.getTime() + 15 * 60 * 1000), deps);
-    expect(onTheDay.roundsSent.find((r) => r.userId === id)).toMatchObject({ roundNumber: 1 });
+    expect(onTheDay.roundsSubmitted.find((r) => r.userId === id)).toMatchObject({ roundNumber: 1 });
     expect(await h.sql(`select status, mailed_at from public.attack_rounds where user_id = $1`, [id])).toEqual([{ status: "approved", mailed_at: null }]);
     vi.setSystemTime(new Date(firstDay.getTime() + HOUR));
     try {

@@ -23,10 +23,12 @@ export function adSnapshot(ads: AdsSummary | null | undefined, now: Date, demo: 
   if (!ads.sample) {
     if (!ads.connected) return "disconnected";
     if (!ads.syncedAt) return "unknown";
+    if (ads.fresh === false) return "stale";
     const age = now.getTime() - Date.parse(ads.syncedAt);
     if (!Number.isFinite(age) || age < -60_000 || age > 86_400_000) return "stale";
   }
-  if ([ads.spend7dCents, ads.leads7d, ads.signed7d, ads.payers7d].some(n => n == null || !Number.isFinite(n))) return "unknown";
+  if ([ads.spend7dCents, ads.leads7d, ads.signed7d, ads.payers7d].some(n => n == null || !Number.isSafeInteger(n) || n < 0)) return "unknown";
+  if (ads.leads7d! < ads.signed7d! || ads.signed7d! < ads.payers7d!) return "unknown";
   return ads.sample ? "sample" : "current";
 }
 

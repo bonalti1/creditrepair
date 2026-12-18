@@ -135,7 +135,8 @@ describe("autopilot on the database", () => {
     expect(delivered).toEqual([]);
     expect(summary.waiting.quiet_hours).toBeGreaterThan(0);
     // A's window (from T1) is over: mailed by the system, every gate checked in send.ts.
-    expect(summary.roundsSent).toEqual([{ userId: A, roundNumber: 1, letters: expect.any(Number) }]);
+    expect(summary.roundsSent).toEqual([]);
+    expect(summary.roundsSubmitted).toEqual([{ userId: A, roundNumber: 1, letters: expect.any(Number) }]);
     expect(await roundStatus(A)).toMatchObject({ status: "approved" });
     expect((await outbound(A)).some((m) => m.topic === "letters_mailed")).toBe(false);
     vi.setSystemTime(NIGHT);
@@ -190,7 +191,7 @@ describe("autopilot on the database", () => {
     expect(await roundStatus(D)).toBeNull();
     expect((await releaseHold(h.service, D, { userId: marta.userId, handle: "marta" })).ok).toBe(true);
     const released = await runAutopilot(h.service, LATER, deps);
-    expect(released.roundsSent.map((r) => r.userId)).toEqual([D]);
+    expect(released.roundsSubmitted.map((r) => r.userId)).toEqual([D]);
     expect(await roundStatus(D)).toMatchObject({ status: "approved" });
     expect((await outbound(D)).some((m) => m.topic === "letters_mailed")).toBe(false);
     vi.setSystemTime(LATER);

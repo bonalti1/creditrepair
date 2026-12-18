@@ -186,7 +186,7 @@ export default function AgreementFlow({
   const now = useMemo(() => new Date(), []);
 
   const phase = hydrated ? agreementPhase(agreement, new Date()) : "none";
-  const signed = phase === "in_window" || phase === "active" || phase === "end_requested";
+  const signed = phase === "in_window" || phase === "active";
 
   useEffect(() => {
     if (!hydrated || !signed || reported.current || !agreement) return;
@@ -201,7 +201,7 @@ export default function AgreementFlow({
   if (mode === "blocked") {
     return <AltiRun lines={[stateDocuments.status === "needs_attorney_text" ? c.alti.stateDocs(stateName) : c.alti.notReady]} locale={locale} />;
   }
-  if (phase === "cancelled") {
+  if (phase === "cancelled" || phase === "end_requested") {
     return (
       <AltiRun lines={[]} locale={locale}>
         <Link href="/acuerdo" className={SECONDARY}>

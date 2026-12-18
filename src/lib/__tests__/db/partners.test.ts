@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { importReportForUser } from "../../domain/importReport";
+import { loadLeads } from "../../leads/inboxServer";
+import { effectiveStage, whatsappWindow } from "../../leads/inbox";
+import { followUp } from "../../leads/followUp";
 import { deliverOutbox, queueStageEvents } from "../../highlevel/server";
 import type { StagePayload } from "../../highlevel/stages";
 import { creditPartner } from "../../partners/attribution";
@@ -310,6 +313,49 @@ describe("POST /api/webhooks/highlevel", () => {
     expect(detail.lastTouch).toBeTruthy();
   });
 
+  it("two simultaneous form deliveries produce one attributable lead and a returning person reaches priority review", async () => {
+    const route = await import("@/app/api/webhooks/highlevel/route");
+    as(null);
+    const consentAt = new Date(Date.now() - 5_000).toISOString();
+    const form = lead({ phone: "713-555-0196", contactId: "hlReturn123", adId: "6852143091", assignedTo: "Ana", consentAt });
+    const deliveries = await Promise.all([route.POST(post(form)).then(json), route.POST(post(form)).then(json)]);
+    expect(deliveries.map((r) => r.status)).toEqual([200, 200]);
+    expect(deliveries.filter((r) => r.body.duplicate)).toHaveLength(1);
+    const prospect = deliveries[0]!.body.prospectId;
+    expect(deliveries[1]!.body.prospectId).toBe(prospect);
+    expect(await h.sql("select id from public.team_audit where prospect_id = $1", [prospect])).toHaveLength(1);
+    const first = (await loadLeads(h.as(ana.userId))).find((l) => l.prospectId === prospect)!;
+    expect(first).toMatchObject({ source: "highlevel", salesperson: "ana", whatsappConsentAt: consentAt, firstTouch: { ad: { adId: "6852143091", via: "form" } } });
+    expect((await route.POST(post({ ...form, phone: "713-555-0198" }))).status).toBe(409);
+    expect(await h.sql("select id from public.leads where phone_e164 = '+17135550198'")).toHaveLength(0);
+    await h.sql("insert into public.lead_stage_events(lead_id,to_stage,actor,at) values($1,'closed_lost',$2,now() - interval '1 minute')", [first.id, admin.userId]);
+    const back = await json(await route.POST(post({ ...form, campaign: "New request" })));
+    expect(back.body).toMatchObject({ outcome: "updated", prospectId: prospect });
+    const [returned] = await loadLeads(h.as(ana.userId), { id: first.id });
+    expect(returned?.firstTouch).toEqual(first.firstTouch);
+    expect(returned?.stage).toBe("closed_lost");
+    expect(effectiveStage(returned!)).toBe("new");
+    expect(followUp(returned!, new Date())?.action).toBe("returned");
+    expect(whatsappWindow(returned!.lastInboundAt, new Date()).state).toBe("closed");
+  });
+
+  it("a different contact after 90 days keeps the original attribution and one open owner", async () => {
+    const route = await import("@/app/api/webhooks/highlevel/route");
+    as(null);
+    const phone = "+17135550129";
+    const original = await h.sql<{id: string}>(`insert into public.prospects (first_name, last_name, phone_e164, state, goal, salesperson, source, highlevel_contact_id, created_at)
+      values ('Sofia','Silva',$1,'TX','general','luis','highlevel','hlOld00099',now() - interval '91 days') returning id`, [phone]);
+    const result = await json(await route.POST(post(lead({ phone, contactId: "hlNew00099", partnerCode: "laura-benitez" }))));
+    expect(result.body).toMatchObject({ outcome: "created", salesperson: "luis" });
+    expect(result.body.prospectId).not.toBe(original[0]?.id);
+    const open = await h.sql("select id, partner_id from public.prospects where phone_e164 = $1 and lost_at is null", [phone]);
+    expect(open).toEqual([{ id: result.body.prospectId, partner_id: null }]);
+    const rows = (await loadLeads(h.service)).filter((l) => l.phone === phone);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.firstTouch.partnerId).toBeNull();
+    expect(rows[0]?.reenteredAt).toBeTruthy();
+  });
+
   it("someone who is already a client gets no prospect: their HighLevel contact is linked", async () => {
     const route = await import("@/app/api/webhooks/highlevel/route");
     as(null);
@@ -372,11 +418,23 @@ describe("partner routes", () => {
     expect((await route.GET(request("/api/partners/portal"))).status).toBe(403);
   });
 
+  it("requires the referred person's own open state, without enrolling others on the waitlist", async () => {
+    const route = await import("@/app/api/partners/referrals/route");
+    as(h.as(laura, { phone: "+17135550161" }));
+    for (const state of [undefined, "GA", "NY"]) {
+      const body = { firstName: "Lola", lastName: "Vega", phone: "713-555-0197", state, consent: true };
+      expect((await route.POST(request("/api/partners/referrals", { body }))).status).toBe(state ? 422 : 400);
+    }
+    for (const table of ["prospects", "leads", "waitlist"]) {
+      expect(await h.sql(`select id from public.${table} where phone_e164 = '+17135550197'`)).toHaveLength(0);
+    }
+  });
+
   it("a referral from the portal becomes a prospect with the partner, the consent and the partner's salesperson", async () => {
     const route = await import("@/app/api/partners/referrals/route");
     as(h.as(laura, { phone: "+17135550161" }));
     expect((await route.POST(request("/api/partners/referrals", { body: { firstName: "Mario", lastName: "Vega", phone: "713-555-0195" } }))).status).toBe(400);
-    const ok = await route.POST(request("/api/partners/referrals", { body: { firstName: "Mario", lastName: "Vega", phone: "713-555-0195", consent: true, ssn: "123-45-6789" } }));
+    const ok = await route.POST(request("/api/partners/referrals", { body: { firstName: "Mario", lastName: "Vega", phone: "713-555-0195", state: "TX", consent: true, ssn: "123-45-6789" } }));
     expect(ok.status).toBe(200);
     const rows = await h.sql<Record<string, unknown>>(`select * from public.prospects where phone_e164 = '+17135550195'`);
     expect(rows[0]).toMatchObject({ source: "partner", partner_id: P1, salesperson: "ana", first_name: "Mario" });
@@ -384,7 +442,7 @@ describe("partner routes", () => {
     expect(String(rows[0]!.consent_text)).toMatch(/agreed to be contacted by the Credalti team/);
     // Someone already in touch: the same answer, and no credit to the partner.
     as(h.as(jorge, { phone: "+19565550162" }));
-    const already = await route.POST(request("/api/partners/referrals", { body: { firstName: "Mario", lastName: "Vega", phone: "713-555-0195", consent: true } }));
+    const already = await route.POST(request("/api/partners/referrals", { body: { firstName: "Mario", lastName: "Vega", phone: "713-555-0195", state: "TX", consent: true } }));
     expect(already.status).toBe(200);
     const again = await h.sql<Record<string, unknown>>(`select partner_id from public.prospects where phone_e164 = '+17135550195'`);
     expect(again.map((r) => r.partner_id)).toEqual([P1]);
@@ -413,11 +471,15 @@ describe("partner routes", () => {
   it("the invitation is recorded once, by the salesperson of that prospect or an administrator", async () => {
     const route = await import("@/app/api/staff/prospects/route");
     as(h.as(luis.userId));
-    expect((await route.POST(request("/api/staff/prospects", { body: { action: "invited", id: felipe } }))).status).toBe(403);
+    expect((await route.POST(request("/api/staff/prospects", { body: { action: "invited", id: felipe, state: "TX", confirmed: true } }))).status).toBe(403);
     as(h.as(ana.userId));
-    const first = await json(await route.POST(request("/api/staff/prospects", { body: { action: "invited", id: felipe } })));
+    const preview = await json(await route.POST(request("/api/staff/prospects", { body: { action: "check", id: felipe } })));
+    expect(preview.body).toMatchObject({ ok: true, invitedAt: null });
+    expect((await route.POST(request("/api/staff/prospects", { body: { action: "invited", id: felipe, state: "TX" } }))).status).toBe(400);
+    expect((await route.POST(request("/api/staff/prospects", { body: { action: "invited", id: felipe, state: "GA", confirmed: true } }))).status).toBe(409);
+    const first = await json(await route.POST(request("/api/staff/prospects", { body: { action: "invited", id: felipe, state: "TX", confirmed: true } })));
     expect(first.body).toMatchObject({ recorded: true });
-    const second = await json(await route.POST(request("/api/staff/prospects", { body: { action: "invited", id: felipe } })));
+    const second = await json(await route.POST(request("/api/staff/prospects", { body: { action: "invited", id: felipe, state: "TX", confirmed: true } })));
     expect(second.body).toMatchObject({ recorded: false, invitedAt: first.body.invitedAt });
   });
 });

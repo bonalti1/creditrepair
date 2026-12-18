@@ -4,6 +4,8 @@ import { reportError } from "@/lib/observability/errors";
 import { readJsonBody } from "@/lib/security/body";
 import { requireCapability } from "@/lib/staff/access";
 import { can } from "@/lib/staff/permissions";
+import { roomPresence } from "@/lib/webinars/daily";
+import { doorOpen, doorPhase } from "@/lib/webinars/room/door";
 import { syncRecording } from "@/lib/webinars/classVideo";
 import { ADMIN_ONLY, invalidateViewers, loadStaffView, staffAction, type StaffAction } from "@/lib/webinars/classServer";
 import { loadWebinarById } from "@/lib/webinars/server";
@@ -77,6 +79,17 @@ export async function POST(req: Request, { params }: Params) {
   try {
     const webinar = await loadWebinarById(allowed.db, id);
     if (!webinar || !webinar.liveRoom) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (action.action === "start") {
+      // Check the exact room, not merely whether a provider key exists. A
+      // moderator may start on behalf of a teammate already presenting.
+      if (!doorOpen(doorPhase(webinar, new Date()))) return NextResponse.json({ code: "closed" }, { status: 409 });
+      if (!process.env.UNSUBSCRIBE_SECRET?.trim()) return NextResponse.json({ code: "no_pass" }, { status: 503 });
+      const presence = await roomPresence(webinar.id);
+      if (!presence.ok) return NextResponse.json({ code: "video_offline" }, { status: 503 });
+      const ids = new Set(presence.value.ids);
+      const { data: team, error } = await allowed.db.from("staff_members").select("user_id").eq("active", true);
+      if (error || !team?.some(staff => ids.has(staff.user_id))) return NextResponse.json({ code: "no_host" }, { status: 409 });
+    }
     const result = await staffAction(allowed.db, webinar, { name: allowed.member.name, admin }, action);
     if (!result.ok) return NextResponse.json({ error: result.code, code: result.code }, { status: result.status });
     invalidateViewers(webinar.id);
@@ -84,7 +97,7 @@ export async function POST(req: Request, { params }: Params) {
     let recording: string | undefined;
     if (action.action === "start" || action.action === "end" || action.action === "record_class") {
       const out = await syncRecording(allowed.db, webinar.id).catch(() => null);
-      if (out) recording = out.ok ? out.value : `failed:${out.code}`;
+      recording = out ? out.ok ? out.value : `failed:${out.code}` : "unconfirmed";
       if (out && !out.ok) await reportError(new Error(`daily recording ${out.code} ${out.status ?? ""} ${out.detail ?? ""}`), { where: "api/staff/webinars/class:recording", userId: allowed.member.userId });
     }
     return NextResponse.json({ ok: true, recording });

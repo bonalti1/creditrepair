@@ -22,6 +22,7 @@ import { useLocale } from "@/lib/i18n";
 import { AFFILIATE_DISCLOSURE, MONITORING_OFFER } from "@/lib/monitoring/offer";
 import { GOALS, linkOption, parseInvite } from "@/lib/sales/invite";
 import { newCaseRef } from "@/lib/signup/caseRef";
+import { signupEntry, type AccountSignup } from "@/lib/signup/continuity";
 import { reportLines, SIGNUP_COPY, stateName, transcript, type ChatLine } from "@/lib/signup/copy";
 import { LIVE_CHAT_COPY } from "@/lib/signup/liveChat";
 import { reportCounts } from "@/lib/signup/reportSummary";
@@ -259,6 +260,10 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
   const openStates = useOpenStates();
   const [progress, setProgress] = useState<SignupProgress | null>(null);
   const [resumed, setResumed] = useState(false);
+  const [linked, setLinked] = useState(false);
+  const [entryIssue, setEntryIssue] = useState<"login" | "retry" | null>(null);
+  const [linkStatus, setLinkStatus] = useState<"idle" | "saving" | "failed">("idle");
+  const [signedOff, setSignedOff] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [connectFailed, setConnectFailed] = useState(false);
   const [talk, setTalk] = useState(false);
@@ -285,45 +290,57 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     // A link's option (option=complete|diy from the video page, o= from the website or an invitation): preselected, never chosen for them.
     const preset = linkOption(new URLSearchParams(window.location.search), diy);
     const existing = parseProgress(read(SIGNUP_STORAGE_KEY));
-    const saved = existing && resumeSignup(existing, diy);
-    if (saved && saved !== existing) save(SIGNUP_STORAGE_KEY, JSON.stringify(saved));
-    if (saved) {
-      if (preset && !saved.option && saved.presetOption !== preset) {
-        saved.presetOption = preset;
-        save(SIGNUP_STORAGE_KEY, JSON.stringify(saved));
-      }
-      setProgress(saved);
-      if (live && saved.token && livePersonOpen(saved.caseRef)) setPerson("open");
-      setResumed(saved.path === "chat" && Boolean(saved.answers.firstName) && saved.stage !== "done");
-      if (saved.answers.state) setStateChoice(saved.answers.state);
-      return;
-    }
-    const invite = parseInvite(new URLSearchParams(window.location.search));
-    if (invite?.ref) save("bonalti.ref", invite.ref);
-    if (invite?.partner) save("bonalti.partner", invite.partner);
-    // The ad that brought them, if a tagged link did (src/lib/ads/capture.ts): marketing tags only.
-    const attribution = readAttribution() ?? sanitizeAttribution(attributionFromSearch(window.location.search));
-    fetch("/api/signup", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({ action: "start", locale, ...(attribution ? { attribution } : {}) }),
-    })
-      .then((r) => (r.ok ? (r.json() as Promise<{ caseRef?: string; token?: string | null }>) : null))
-      .catch(() => null)
-      .then((body) => {
+    async function loadSignup() {
+      let saved = existing && resumeSignup(existing, diy);
+      let linkedCase = false;
+      if (live) {
+        const account = await fetch("/api/signup", { cache: "no-store", signal: AbortSignal.timeout(15_000) })
+          .then((r) => r.ok ? r.json() as Promise<AccountSignup> : null).catch(() => null);
         if (cancelled) return;
-        const fresh = newProgress(body?.caseRef ?? newCaseRef(), body?.token ?? null);
-        // Started from the video page or the website's comparison ("Start with Credalti DIY"): marked in the comparison; they tap it or the other one.
-        if (preset) fresh.presetOption = preset;
-        if (invite) {
-          const first = invite.name?.split(" ")[0] ?? null;
-          fresh.answers = { ...fresh.answers, firstName: first, goal: invite.goal, state: null };
-          if (invite.state) setStateChoice(invite.state);
-          if (invite.name && isFullName(invite.name)) save("bonalti.inviteName", invite.name);
-        }
-        save(SIGNUP_STORAGE_KEY, JSON.stringify(fresh));
-        setProgress(fresh);
-      });
+        const entry = signupEntry(saved, account, diy);
+        if (entry.kind === "agreement") return window.location.replace("/acuerdo");
+        if (entry.kind === "login" || entry.kind === "retry") return setEntryIssue(entry.kind);
+        saved = entry.kind === "resume" ? entry.progress : null;
+        linkedCase = entry.kind === "resume" && entry.linked;
+        setLinked(linkedCase);
+      }
+      if (saved) {
+        if (preset && !saved.option) saved.presetOption = preset;
+        save(SIGNUP_STORAGE_KEY, JSON.stringify(saved));
+        setProgress(saved);
+        if (live && (saved.token || linkedCase) && livePersonOpen(saved.caseRef)) setPerson("open");
+        setResumed(saved.path === "chat" && Boolean(saved.answers.firstName) && saved.stage !== "done");
+        if (saved.answers.state) setStateChoice(saved.answers.state);
+        return;
+      }
+      const invite = parseInvite(new URLSearchParams(window.location.search));
+      if (invite?.ref) save("bonalti.ref", invite.ref);
+      if (invite?.partner) save("bonalti.partner", invite.partner);
+      // The ad that brought them, if a tagged link did (src/lib/ads/capture.ts): marketing tags only.
+      const attribution = readAttribution() ?? sanitizeAttribution(attributionFromSearch(window.location.search));
+      fetch("/api/signup", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify({ action: "start", locale, ...(attribution ? { attribution } : {}) }),
+      })
+        .then((r) => (r.ok ? (r.json() as Promise<{ caseRef?: string; token?: string | null }>) : null))
+        .catch(() => null)
+        .then((body) => {
+          if (cancelled) return;
+          const fresh = newProgress(body?.caseRef ?? newCaseRef(), body?.token ?? null);
+          // Started from the video page or the website's comparison ("Start with Credalti DIY"): marked in the comparison; they tap it or the other one.
+          if (preset) fresh.presetOption = preset;
+          if (invite) {
+            const first = invite.name?.split(" ")[0] ?? null;
+            fresh.answers = { ...fresh.answers, firstName: first, goal: invite.goal, state: null };
+            if (invite.state) setStateChoice(invite.state);
+            if (invite.name && isFullName(invite.name)) save("bonalti.inviteName", invite.name);
+          }
+          save(SIGNUP_STORAGE_KEY, JSON.stringify(fresh));
+          setProgress(fresh);
+        });
+    }
+    void loadSignup();
     return () => {
       cancelled = true;
     };
@@ -333,14 +350,14 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
 
   /** Keep the change on the device, and tell the server the step reached. */
   const update = useCallback(
-    (patch: Partial<SignupProgress> | ((p: SignupProgress) => SignupProgress), extra: { wantsPerson?: boolean } = {}) => {
+    (patch: Partial<SignupProgress> | ((p: SignupProgress) => SignupProgress), extra: { wantsPerson?: boolean; synced?: boolean } = {}) => {
       setProgress((current) => {
         if (!current) return current;
         const next = typeof patch === "function" ? patch(current) : { ...current, ...patch, answers: { ...current.answers, ...(patch.answers ?? {}) } };
         const stage = stageOf(currentQuestion(next, diy));
         const withStage = { ...next, stage: next.stage === "done" ? "done" : stage } as SignupProgress;
         save(SIGNUP_STORAGE_KEY, JSON.stringify(withStage));
-        void fetch("/api/signup", {
+        if (!extra.synced) void fetch("/api/signup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -370,10 +387,26 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
   }, [question, qa.length, asking, talk, thinking]);
 
   const lines = useMemo(
-    () => (progress ? transcript(progress, locale, { demo: !live, monitoring: { provider: MONITORING_OFFER.providerName, price: MONITORING_OFFER.priceLabel }, diy }) : []),
-    [progress, locale, live, diy],
+    () => (progress ? transcript(progress, locale, { demo: !live, linked, monitoring: { provider: MONITORING_OFFER.providerName, price: MONITORING_OFFER.priceLabel }, diy }) : []),
+    [progress, locale, live, linked, diy],
   );
 
+  if (entryIssue) return (
+    <main className="mx-auto flex min-h-[60dvh] max-w-md flex-col justify-center gap-5 px-6">
+      <Logo size={30} />
+      <p role="alert" className="text-base text-slate-700">
+        {entryIssue === "login"
+          ? locale === "es" ? "Inicia sesión para continuar con tu registro." : "Sign in to continue your signup."
+          : locale === "es" ? "No pudimos verificar tu registro. Inténtalo otra vez." : "We couldn't check your signup. Please try again."}
+      </p>
+      {entryIssue === "login" ? <>
+        <Link className={PRIMARY} href="/login?next=/registro">{locale === "es" ? "Iniciar sesión" : "Sign in"}</Link>
+        <button type="button" className={SECONDARY} onClick={() => { save(SIGNUP_STORAGE_KEY, ""); window.location.reload(); }}>
+          {locale === "es" ? "Empezar otro registro" : "Start a different signup"}
+        </button>
+      </> : <button type="button" className={PRIMARY} onClick={() => window.location.reload()}>{locale === "es" ? "Reintentar" : "Try again"}</button>}
+    </main>
+  );
   if (!progress) return (
     <main className="mx-auto flex min-h-[60dvh] max-w-md flex-col items-center justify-center gap-5 px-6" aria-busy="true">
       <Logo size={30} />
@@ -384,7 +417,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     </main>
   );
   const a = progress.answers;
-  const supportMode = !live ? "demo" : progress.token ? "live" : "offline";
+  const supportMode = !live ? "demo" : progress.token || linked ? "live" : "offline";
   const reference = supportMode === "demo" ? c.sampleRef(progress.caseRef) : supportMode === "offline" ? c.localRef(progress.caseRef) : c.alti.caseRef(progress.caseRef);
   const reconnect = async () => {
     if (supportMode !== "offline" || reconnecting) return;
@@ -408,27 +441,45 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
   const monitoringUrl = MONITORING_OFFER.signupUrl;
 
   /** Signed in: the answers go to the profile, the same record onboarding writes. */
-  const signedIn = async () => {
+  const signedIn = async (accountId?: string) => {
+    if (linkStatus === "saving") return;
     if (a.goal) save("bonalti.goal", a.goal);
     if (a.state) save("bonalti.state", a.state);
     if (a.idType) save(ID_TYPE_KEY, a.idType);
     if (live) {
-      const ref = read("bonalti.ref");
-      const partner = read("bonalti.partner");
-      await fetch("/api/profile/onboarding", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ goal: a.goal ?? undefined, state: a.state ?? undefined, idType: a.idType ?? undefined, referredBy: ref ?? undefined, partnerCode: partner ?? undefined }),
-      })
-        .then((res) => {
-          if (res.ok) save("bonalti.onboardingSynced", [a.goal, a.state, null, ref, ...(partner ? [partner] : []), ...(a.idType ? [`id:${a.idType}`] : [])].join("|"));
-        })
-        .catch(() => undefined);
+      setLinkStatus("saving");
+      try {
+        // This phone may already have an agreement on a different device.
+        // Confirm that before writing onboarding answers to the account.
+        const account = await fetch("/api/signup", { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+        const current: AccountSignup | null = account.ok ? await account.json() : null;
+        if (!current?.authenticated) throw new Error("session");
+        if (current.hasAgreement || current.signup?.step === "done") return window.location.replace("/acuerdo");
+        const ref = read("bonalti.ref");
+        const partner = read("bonalti.partner");
+        const profile = await fetch("/api/profile/onboarding", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15_000),
+          body: JSON.stringify({ goal: a.goal ?? undefined, state: a.state ?? undefined, idType: a.idType ?? undefined, referredBy: ref ?? undefined, partnerCode: partner ?? undefined }),
+        });
+        if (!profile.ok) throw new Error("profile");
+        const result = await fetch("/api/signup", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15_000),
+          body: JSON.stringify({ action: "progress", caseRef: progress.caseRef, token: progress.token, step: "identity", state: a.state, locale, firstName: a.firstName }),
+        });
+        const saved = result.ok ? await result.json() : null;
+        if (!accountId || saved?.signup?.userId !== accountId || saved.signup.caseRef !== progress.caseRef) throw new Error("link");
+        if (saved.signup.step === "done") return window.location.replace("/acuerdo");
+        save("bonalti.onboardingSynced", [a.goal, a.state, null, ref, ...(partner ? [partner] : []), ...(a.idType ? [`id:${a.idType}`] : [])].join("|"));
+        setLinked(true);
+        setLinkStatus("idle");
+      } catch {
+        setLinkStatus("failed");
+        return;
+      }
     }
-    // An option chosen on the website before signing in ("Start with Credalti DIY"): now on the account too.
     if (progress.option) await serviceOption.choose(offerableOption(progress.option, diy), "signup_chat");
     markMilestone("details_done");
-    update({ signedIn: true });
+    update({ signedIn: true }, { synced: live });
   };
 
   const ask = async (q: string) => {
@@ -578,7 +629,12 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
       case "phone":
         return live ? (
           <div className={CARD}>
-            <PhoneSignIn locale={locale} onSignedIn={() => void signedIn()} />
+            {linkStatus === "failed" && <p role="alert" className="mb-3 text-sm text-red-700">
+              {locale === "es" ? "No pudimos conectar tu caso. Inténtalo otra vez antes de continuar." : "We couldn't connect your case. Please try again before continuing."}
+            </p>}
+            {linkStatus === "saving" ? <p role="status">{locale === "es" ? "Conectando tu caso…" : "Connecting your case…"}</p>
+              : supportMode === "offline" ? <button className={PRIMARY} type="button" disabled={reconnecting} onClick={() => void reconnect()}>{locale === "es" ? "Reconectar" : "Reconnect"}</button>
+              : <PhoneSignIn locale={locale} onSignedIn={(id) => void signedIn(id)} />}
           </div>
         ) : (
           <div className={CARD} data-testid="phone-demo">
@@ -688,7 +744,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
     }
   })();
 
-  const signedOff = progress.stage === "done";
+  const displayStage = progress.stage === "done" && !signedOff ? "signup" : progress.stage;
   const asideSteps = SIGNUP_STEPS.map((s) => STEP_LABELS[locale][s]);
 
   return (
@@ -705,7 +761,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
               <p className="mt-1 text-[13px] leading-snug text-slate-500">{locale === "es" ? "Inteligencia artificial, no una persona." : "Artificial intelligence, not a person."}</p>
               <ol className="mt-4 space-y-2">
                 {asideSteps.map((label, i) => {
-                  const rank = stageRank(progress.stage);
+                  const rank = stageRank(displayStage);
                   const done = i < rank;
                   const current = i === Math.min(rank, SIGNUP_STEPS.length - 1) && !signedOff;
                   return (
@@ -738,7 +794,7 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
               </div>
             </div>
             <div className="mt-3">
-              <SignupProgressBar stage={progress.stage} locale={locale} label={c.progressAria} />
+              <SignupProgressBar stage={displayStage} locale={locale} label={c.progressAria} />
             </div>
           </header>
 
@@ -808,8 +864,8 @@ export default function SignupChat({ plans, rules, callsEnabled, softPullProvide
                     onAsk={() => setAsking(true)}
                     suggestedName={`${a.firstName ?? ""} ${a.lastName ?? ""}`.trim()}
                     onSigned={({ name, deadlineIso }) => {
-                      if (progress.stage === "done") return;
-                      update((p) => ({ ...p, stage: "done", signedName: name, deadlineIso }));
+                      setSignedOff(true);
+                      update((p) => ({ ...p, stage: "done", signedName: name, deadlineIso }), { synced: live });
                     }}
                   />
                 )}

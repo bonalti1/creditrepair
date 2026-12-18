@@ -52,8 +52,12 @@ export interface IntakeRecord {
   simulated: boolean;
   /** Plain Spanish: why it was accepted, or what a person must look at. */
   reasons: string[];
+  /** Version of the identity upload checked by this run. */
+  documentUploadedAt?: string;
   /** Bureau letters only. */
   letter?: BureauLetterSummary | null;
+  /** Number of item responses a staff reviewer linked to posted letters. */
+  confirmedReplies?: number;
   /** Estimated cost of the AI call in US dollars (cost.ts). */
   costUsd?: number;
 }

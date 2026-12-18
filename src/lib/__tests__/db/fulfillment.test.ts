@@ -1,10 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startHarness, type Harness } from "./pg";
-import { addClient, addDocuments, addStaff, approveBuiltinLetters, assign, sampleReport, signAgreement, uid } from "./seed";
+import { ago, addClient, addDocuments, addStaff, approveBuiltinLetters, assign, sampleReport, signAgreement, uid } from "./seed";
 import { importReportForUser } from "../../domain/importReport";
 import { reasonsFor } from "../../letters/reasons";
 import { sendRound } from "../../rounds/send";
+import { loadStaffClients } from "../../staff/load";
+import { clientExceptions } from "../../staff/stage";
 
 // Fulfillment (migration 0041) against the real migrations, with row level
 // security applied: notification settings and the opt-out from the app, the
@@ -190,7 +192,10 @@ describe("documents", () => {
   it("review route: a specialist accepts or rejects their client's document with a reason; sales cannot; promises are refused", async () => {
     const route = await import("@/app/api/staff/documents/route");
     as(h.as(marta.userId));
-    const reject = await json(await route.POST(request("/api/staff/documents", { clientId: rosa, kind: "proof_of_address", decision: "rejected", reasonCode: "too_old", note: "The bill is from June.", askAgain: true })));
+    const uploaded = await h.service.from("identity_documents").select("uploaded_at").eq("user_id", rosa).eq("kind", "proof_of_address").single();
+    const documentUploadedAt = new Date(uploaded.data!.uploaded_at).toISOString();
+    expect((await route.POST(request("/api/staff/documents", { clientId: rosa, kind: "proof_of_address", documentUploadedAt: new Date(0).toISOString(), decision: "accepted" }))).status).toBe(409);
+    const reject = await json(await route.POST(request("/api/staff/documents", { clientId: rosa, kind: "proof_of_address", documentUploadedAt, decision: "rejected", reasonCode: "too_old", note: "The bill is from June.", askAgain: true })));
     expect(reject.status).toBe(200);
     expect((await json(await route.POST(request("/api/staff/documents", { clientId: rosa, kind: "proof_of_address", decision: "rejected" })))).status).toBe(400);
     const promise = await json(await route.POST(request("/api/staff/documents", { clientId: rosa, kind: "proof_of_address", decision: "rejected", reasonCode: "other", note: "Upload a new one and we guarantee it will be deleted." })));
@@ -239,8 +244,16 @@ describe("the server's mailing gate holds a client whose required document was n
     expect(await h.sql(`select 1 from public.letters where user_id = $1`, [tina])).toEqual([]);
     expect(await h.sql(`select 1 from public.attack_rounds where user_id = $1`, [tina])).toEqual([]);
 
-    // The client uploads a new photo ID: the old review is out of date and the round may go.
+    // A replacement requires its own check. A failed or simulated check never clears it.
     await h.sql(`update public.identity_documents set uploaded_at = now() + interval '1 minute' where user_id = $1 and kind = 'government_id'`, [tina]);
+    expect(await send()).toMatchObject({ ok: false, code: "document_review_pending" });
+    const fresh = await h.service.from("identity_documents").select("uploaded_at").eq("user_id", tina).eq("kind", "government_id").single();
+    const replacement = new Date(fresh.data!.uploaded_at).toISOString();
+    for (const [status, simulated] of [["needs_person", false], ["accepted", true]] as const) {
+      await h.service.from("intake_documents").insert({ user_id: tina, kind: "government_id", status, simulated, uploaded_by_role: "client", result: { documentUploadedAt: replacement } });
+      expect(await send()).toMatchObject({ ok: false, code: "document_review_pending" });
+    }
+    await h.service.from("document_reviews").insert({ user_id: tina, kind: "government_id", document_uploaded_at: replacement, decision: "accepted", reviewed_by_name: "Marta Leal" });
     expect(await send()).toMatchObject({ ok: true, roundNumber: 1 });
   });
 });
@@ -305,5 +318,57 @@ describe("importing from Credit Repair Cloud", () => {
       await route.POST(request("/api/staff/import", { action: "import", kind: "clients", fileName: "my_clients.csv", fileSha256: "c".repeat(64), rows, mapping, includeInactive: false, locale: "en" })),
     );
     expect(again.status).toBe(200);
+  });
+});
+
+describe("matching an original bureau reply", () => {
+  it("requires staff scope, a posted bureau dispute, a dated original and an explicit decision. It never modifies the report.", async () => {
+    const route = await import("@/app/api/letters/outcome/route");
+    const clientId = await addClient(h);
+    await assign(h, clientId, marta.userId);
+    await signAgreement(h, clientId, { signedDaysAgo: 70, deadlineInDays: -65 });
+    await addDocuments(h, clientId);
+    await importReportForUser(h.service, clientId, sampleReport(2));
+    const [item] = await h.sql<{ id: string; fingerprint: string; bureau: string }>(
+      "select id, fingerprint, bureau from public.report_items where user_id = $1 and category = 'tradeline' limit 1", [clientId]);
+    const roundId = uid();
+    const letterId = uid();
+    const intakeId = uid();
+    const repliedOn = ago(20).slice(0, 10);
+    await h.sql("insert into public.attack_rounds(id,user_id,round_number,status,mailed_at,sent_by,mail_via) values ($1,$2,2,'complete',$3,$4,'print')",
+      [roundId, clientId, ago(45), marta.userId]);
+    await h.sql("insert into public.letters(id,round_id,user_id,target_type,target_key,target_name,template_key,escalation_stage,body,status,mailed_at,mail_provider,mail_status) values ($1,$2,$3,'bureau',$4,$4,'dispute_611_accounts','dispute','x','mailed',$5,'print','in_transit')",
+      [letterId, roundId, clientId, item!.bureau, ago(45)]);
+    await h.sql("insert into public.letter_items(letter_id,item_id,escalation_stage) values ($1,$2,'dispute')", [letterId, item!.id]);
+    const upload = await h.service.from("intake_documents").insert({
+      id: intakeId, kind: "bureau_letter", user_id: clientId, status: "accepted", uploaded_by_role: "client",
+      storage_bucket: "intake-files", storage_path: `${clientId}/letters/${intakeId}.pdf`,
+      result: { letter: { bureau: item!.bureau, letterDate: repliedOn, items: [{ fingerprint: item!.fingerprint, outcome: "verified" }] } },
+    });
+    expect(upload.error).toBeNull();
+    const input = { clientId, letterId, intakeId, itemId: item!.id, bureau: item!.bureau, repliedOn, outcome: "verified", confirmed: true };
+    const save = (extra = {}) => route.POST(request("/api/letters/outcome", { ...input, ...extra }));
+    as(h.as(clientId));
+    expect((await save()).ok).toBe(false);
+    as(h.as(ana.userId));
+    expect((await save()).status).toBe(403);
+    as(h.as(marta.userId));
+    expect((await save({ clientId: beto })).status).toBe(404);
+    expect((await save({ outcome: "deleted" })).status).toBe(409);
+    expect((await save({ repliedOn: ago(46).slice(0, 10) })).status).toBe(409);
+    expect((await save({ confirmed: false })).status).toBe(400);
+    const outstanding = async () => {
+      const [client] = await loadStaffClients(h.as(marta.userId), { clientId });
+      return clientExceptions(client!, new Date()).some((e) => e.kind === "bureau_letter_needs_person");
+    };
+    expect(await outstanding()).toBe(true);
+    const opened = await json(await route.GET(request(`/api/letters/outcome?clientId=${clientId}&intakeId=${intakeId}`)));
+    expect(opened.body.options).toMatchObject([{ letterId, itemId: item!.id, round: 2 }]);
+    expect((await save()).status).toBe(200);
+    expect((await save()).status).toBe(409);
+    expect(await outstanding()).toBe(false);
+    expect(await h.sql("select outcome, outcome_intake_id, outcome_reviewed_by from public.letter_items where letter_id=$1", [letterId]))
+      .toEqual([{ outcome: "verified", outcome_intake_id: intakeId, outcome_reviewed_by: marta.userId }]);
+    expect(await h.sql("select status from public.report_items where id=$1", [item!.id])).toEqual([{ status: "active" }]);
   });
 });

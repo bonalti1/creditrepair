@@ -1,5 +1,7 @@
 # Credalti Complete release checks
 
+Start with the [team playbook](CONTROL-PLAYBOOK.md) for shift coverage, HighLevel checks, live sessions and the January pilot.
+
 This change is for a staged Texas pilot. The public demo uses example records. A successful build, a working demo or a green public health response does not authorize enrollment. Keep customer communications, charges, outbound mail and scheduled jobs paused during migration and rehearsal. Use a separate staging database with synthetic customers.
 
 ## January sales rehearsal
@@ -76,7 +78,7 @@ automáticas. Revisa las firmas y los pagos por separado.
 ## Deployment order
 
 1. Review [the go-live checklist](GO-LIVE.md) and the protected `/equipo/lanzamiento` screen. Document the rollback owner, pause procedure and a tested restore of the database and private files. Keep the demo separate from customer accounts.
-2. For an existing database, verify migration history, take a backup and apply only missing migrations in sequence. A database already at 0051 needs **0052, 0053 and 0054**, in that order. Reserve `supabase/setup.sql` for a new empty project. Deploy the matching app build before resuming any job.
+2. For an existing database, verify migration history, take a backup and apply only missing migrations in sequence. A database at 0051 needs **0052 through 0061** in order. At 0054, apply only **0055 through 0061**. Reserve `supabase/setup.sql` for a new empty project. Deploy the matching app build before resuming any job.
 3. Reconcile prior records one case at a time. The migration intentionally makes no blanket finding about historical activity. Log who checked the original source, when they checked it and what evidence supports the decision.
 4. Verify the authenticated readiness check and all relevant staff queues in staging. Exercise retries, duplicate callbacks, a client who cancels, a closed state, an unavailable report and opt-out. Compare charges, receipts, mail events and communications with the providers before enabling real activity.
 5. If evidence is incomplete, keep affected work paused. If a rollout fails, preserve new events, reconcile any external side effects and restore the tested matching application and database versions under the recovery procedure. Never replay the queue blindly.
@@ -86,6 +88,13 @@ automáticas. Revisa las firmas y los pagos por separado.
 | [0052](../supabase/migrations/0052_mail_evidence.sql) | Adds live mailing evidence and posting checks. Cancels queued notices tied to identified simulated letters. Historical Lob IDs require review, including IDs from real mailings. Review in-flight charges and prior notifications separately. |
 | [0053](../supabase/migrations/0053_apply_report.sql) | Commits the report, account changes and proof together. Older snapshots start unverified. Check the latest original against canonical records before clearing a hold. A sample report can never establish a real baseline. |
 | [0054](../supabase/migrations/0054_partner_progress.sql) | Aligns response timing and progress, recalculates due dates on mailed rounds and retains sharing controls. Review any rounds that become due before restarting the scheduler. |
+| [0055](../supabase/migrations/0055_enrollment_handoff.sql) | Check signed cases and confirm assignment coverage before enabling rotation. Review cancellations and resumptions. |
+| [0056](../supabase/migrations/0056_contact_consent.sql) | Reconcile account and phone opt-outs. Prove that a stale START cannot undo STOP. Retire any direct n8n notification relay before resuming jobs. |
+| [0057](../supabase/migrations/0057_lead_intake.sql) | Review sales handles, pending invitations, return visits and conflicting contacts. Verify HighLevel stages against the actual pipeline. |
+| [0058](../supabase/migrations/0058_identity_upload_reviews.sql) | Recheck legacy identity decisions without upload dates. Match reviews to the current file. |
+| [0059](../supabase/migrations/0059_webinar_operations.sql) | New classes default to recording off. Verify existing recording choices, guest re-entry, video signals, suppressed contacts and ownership of walk-in tasks. |
+| [0060](../supabase/migrations/0060_ads_acquisition.sql) | Compare first-touch attribution, payments and reversals against the correct Complete agreement. |
+| [0061](../supabase/migrations/0061_control_operations.sql) | Check the administrator’s aggregate connection and job states and role-specific unanswered partner notes. |
 
 ## Owner decisions before a pilot
 

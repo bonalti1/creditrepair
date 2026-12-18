@@ -1,9 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadDiyLaunch } from "../service/diyLaunchServer";
+import { contactOptedOut } from "../autopilot/consent";
 import { storeMessage } from "../chat/history";
 import { capDay, decideAutoReply, type SkipReason } from "./autopilot";
+import { readPages } from "../staff/pages";
 import { LIVE_SEND, loadAutopilotSettings, loadLeads, loadLeadThread, type LeadSendDeps } from "./inboxServer";
-import type { HandoffReason, Lead } from "./types";
+import type { HandoffReason } from "./types";
 
 // The lead autopilot's run (the rules are autopilot.ts). Called by
 // POST /api/cron/leads every few minutes. With the switch off it reads the
@@ -34,11 +36,12 @@ export async function runLeadAutopilot(db: SupabaseClient, now: Date, options: {
 
   // Only leads whose last message came after it was turned on, inside WhatsApp's 24 hours.
   const since = new Date(Math.max(Date.parse(settings.enabledAt), now.getTime() - 24 * HOUR)).toISOString();
-  const leads = (await loadLeads(db)).filter((l: Lead) => l.lastInboundAt && l.lastInboundAt >= since);
+  const leads = await loadLeads(db, { inboundSince: since });
   if (leads.length === 0) return run;
 
-  const { data: recent, error } = await db.from("lead_auto_messages").select("lead_id, status, dedupe_key, created_at").gte("created_at", new Date(now.getTime() - 26 * HOUR).toISOString());
-  if (error) throw new Error(`lead_auto_messages: ${error.message}`);
+  const cutoff = new Date(now.getTime() - 26 * HOUR).toISOString();
+  const recent = await readPages(db.from("lead_auto_messages").select("lead_id, status, dedupe_key, created_at")
+    .gte("created_at", cutoff), "lead_auto_messages");
   const diy = (await loadDiyLaunch(db)).offered;
   const today = capDay(now);
   const sentToday = ((recent as Row[] | null) ?? []).filter((r) => (r.status === "sent" || r.status === "claimed") && capDay(String(r.created_at)) === today);
@@ -69,6 +72,10 @@ export async function runLeadAutopilot(db: SupabaseClient, now: Date, options: {
       const { error: claim } = await db.from("lead_auto_messages").insert({ lead_id: lead.id, kind: "handoff", status: "handed_off", reason: decision.reason, body: null, inbound_at: decision.inboundAt, dedupe_key: decision.dedupeKey });
       if (claim && claim.code !== "23505") throw new Error("Could not save a lead handoff");
       if (!claim) run.handedOff.push({ leadId: lead.id, reason: decision.reason });
+      continue;
+    }
+    if (await contactOptedOut(db, { phone: lead.phone, userId: lead.clientUserId })) {
+      run.skipped.opted_out = (run.skipped.opted_out ?? 0) + 1;
       continue;
     }
     // Claim, then send: never twice.

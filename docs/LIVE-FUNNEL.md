@@ -4,7 +4,7 @@
 private review, video and written invitation. The client decides whether to
 start. Staff cannot enable a second offer in this release.
 
-Credalti's sister-led live webinars (Zoom, Facebook, YouTube, Instagram,
+Credalti's specialist-led live webinars (Zoom, Facebook, YouTube, Instagram,
 TikTok) and its ads end with one call to action that works on a phone: **send
 a word, or tap a link**. Never a QR code (people are watching on the phone
 they would scan with).
@@ -66,7 +66,7 @@ inaccurate.
 - Delete comments that post a phone number, an account number, a Social
   Security number or a date of birth, and tell the person to write privately.
 
-### The person answering messages (the owner's brother)
+### The sales lead answering private messages
 
 The keyword's automatic reply goes out by itself; the conversation then
 belongs to a person (`/equipo/leads`). The WhatsApp quick replies below are
@@ -156,6 +156,16 @@ which is private.
    `{"phone": "{{contact.phone}}", "firstName": "{{contact.first_name}}",
    "email": "{{contact.email}}", "platform": "instagram", "source": "comment",
    "keyword": "INFO", "campaign": "webinar-nov", "locale": "en"}`.
+   Include `eventId` with the original comment or handoff ID for retry tracking.
+   Without it, identical handoffs are deduplicated by their allowed fields.
+   The comment and phone number alone create a lead without permission for
+   outreach. When the person explicitly agrees, pass the exact words they saw
+   in `consentText` and the original agreement time in `consentAt` (ISO 8601
+   with a time zone). Missing, invalid or future times leave the contact
+   without a new grant. For example, “I agree that Credalti may contact
+   me on WhatsApp about my report review.” Email permission is separate.
+   The app records an accepted handoff in `live_leads.comment_received_at`.
+   Retry HTTP 5xx responses with the same event ID.
 4. Optional: a public reply to the comment, "Sent you a DM!" (never anything
    about their credit).
 

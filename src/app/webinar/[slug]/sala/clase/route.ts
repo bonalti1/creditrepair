@@ -7,7 +7,8 @@ import { askAltiReply } from "@/lib/site/askAltiServer";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { draftAltiAnswer, loadPrivateThread, markSeen, personFromCookie, postLine, privateChat, raiseHand, recordTap, viewerCache, vote } from "@/lib/webinars/classServer";
 import { TAP_KINDS } from "@/lib/webinars/room/classRoom";
-import { doorPhase, ROOM_COOKIE } from "@/lib/webinars/room/door";
+import { recordVideoPresence } from "@/lib/webinars/roomServer";
+import { doorOpen, doorPhase, readPass, ROOM_COOKIE } from "@/lib/webinars/room/door";
 import { notModified } from "@/lib/webinars/room/snapshot";
 import { loadRoomWebinar } from "../load";
 
@@ -32,6 +33,7 @@ import { loadRoomWebinar } from "../load";
 type Params = { params: Promise<{ slug: string }> };
 
 const bodySchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("presence"), playing: z.boolean() }).strict(),
   z.object({ action: z.literal("line"), channel: z.enum(["public", "question"]), text: z.string().max(600) }).strict(),
   z.object({ action: z.literal("private"), text: z.string().max(600) }).strict(),
   z.object({ action: z.literal("vote"), id: z.string().uuid(), on: z.boolean() }).strict(),
@@ -41,13 +43,30 @@ const bodySchema = z.discriminatedUnion("action", [
 
 type Ctx = { error: NextResponse } | { webinar: NonNullable<Awaited<ReturnType<typeof loadRoomWebinar>>["webinar"]>; db: NonNullable<ReturnType<typeof getAdminClient>>; person: NonNullable<Awaited<ReturnType<typeof personFromCookie>>> };
 
-async function context(req: NextRequest, slug: string): Promise<Ctx> {
+// Cache only the public event for one second. A signed entry is immutable,
+// bound to the event, and sufficient for the shared, non-private snapshot.
+// Private chat and every write always re-read the person and the event.
+const events = new Map<string, { until: number; result: ReturnType<typeof loadRoomWebinar> }>();
+function sharedEvent(slug: string, now: Date) {
+  const existing = events.get(slug);
+  if (existing && existing.until > now.getTime()) return existing.result;
+  if (events.size >= 250) events.clear();
+  const result = loadRoomWebinar(slug, now);
+  events.set(slug, { until: now.getTime() + 1000, result });
+  return result;
+}
+
+async function context(req: NextRequest, slug: string, shared = false): Promise<Ctx> {
   const now = new Date();
-  const { webinar, demo } = await loadRoomWebinar(slug, now);
+  const { webinar, demo } = await (shared ? sharedEvent(slug, now) : loadRoomWebinar(slug, now));
   if (!webinar || demo || doorPhase(webinar, now) === "not_room") return { error: NextResponse.json({ error: "Not found" }, { status: 404 }) };
   const db = getAdminClient();
   if (!db) return { error: NextResponse.json({ error: "Not configured" }, { status: 503 }) };
-  const person = await personFromCookie(db, webinar.id, req.cookies.get(ROOM_COOKIE)?.value, process.env.UNSUBSCRIBE_SECRET);
+  if (!doorOpen(doorPhase(webinar, now))) return { error: NextResponse.json({ code: "closed" }, { status: 409 }) };
+  const cookie = req.cookies.get(ROOM_COOKIE)?.value;
+  const pass = shared ? readPass(cookie, webinar.id, process.env.UNSUBSCRIBE_SECRET) : null;
+  const person = shared ? pass?.kind === "entry" ? { entryId: pass.id, firstName: "", locale: "en" as const } : null
+    : await personFromCookie(db, webinar.id, cookie, process.env.UNSUBSCRIBE_SECRET);
   if (!person) return { error: NextResponse.json({ error: "Come in through the door first.", code: "no_pass" }, { status: 401 }) };
   return { webinar, db, person };
 }
@@ -66,10 +85,11 @@ function later(task: () => Promise<void>): void {
 export async function GET(req: NextRequest, { params }: Params) {
   const { slug } = await params;
   try {
-    const ctx = await context(req, slug);
-    if ("error" in ctx) return ctx.error;
     const url = new URL(req.url);
-    if (url.searchParams.get("mine") === "1") return NextResponse.json({ thread: await loadPrivateThread(ctx.db, ctx.webinar.id, ctx.person.entryId) }, { headers: PRIVATE });
+    const mine = url.searchParams.get("mine") === "1";
+    const ctx = await context(req, slug, !mine);
+    if ("error" in ctx) return ctx.error;
+    if (mine) return NextResponse.json({ thread: await loadPrivateThread(ctx.db, ctx.webinar.id, ctx.person.entryId) }, { headers: PRIVATE });
     markSeen(ctx.webinar.id, ctx.person.entryId);
     const snapshot = await viewerCache(ctx.db, ctx.webinar.id).get();
     const rev = url.searchParams.get("rev");
@@ -82,8 +102,6 @@ export async function GET(req: NextRequest, { params }: Params) {
 }
 
 export async function POST(req: NextRequest, { params }: Params) {
-  const limited = rateLimit(req, "webinar-class", { limit: 60, windowMs: 60_000 });
-  if (limited) return limited;
   const { slug } = await params;
   const body = await readJsonBody(req, 4_000);
   if (!body.ok) return NextResponse.json({ error: "Invalid request body" }, { status: body.status });
@@ -94,8 +112,12 @@ export async function POST(req: NextRequest, { params }: Params) {
     const ctx = await context(req, slug);
     if ("error" in ctx) return ctx.error;
     const { db, webinar, person } = ctx;
+    const limited = rateLimit(req, "webinar-class", { limit: 60, windowMs: 60_000, subject: person.entryId });
+    if (limited) return limited;
     const cache = () => viewerCache(db, webinar.id).invalidate();
     switch (input.action) {
+      case "presence":
+        return NextResponse.json({ ok: await recordVideoPresence(db, webinar.id, person.entryId, input.playing) }, { headers: PRIVATE });
       case "line": {
         const r = await postLine(db, webinar.id, person, input.channel, input.text);
         if (!r.ok) return NextResponse.json({ error: r.why, code: r.why }, { status: r.why === "too_many" ? 429 : r.why === "ended" ? 409 : 422 });

@@ -182,7 +182,7 @@ export async function POST(req: Request) {
             replayUrl: input.replayUrl ?? null,
             campaignId: input.campaignId ?? null,
             liveRoom: input.liveRoom ?? false,
-            recordClass: input.recordClass ?? true,
+            recordClass: input.recordClass,
           },
           actor,
           input.id ?? null,

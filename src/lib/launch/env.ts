@@ -1,3 +1,4 @@
+import { stageWebhookUrl } from "../highlevel/stages";
 import { AGREEMENT_VERSION, DIY_AGREEMENT_VERSION } from "../agreement/documents";
 import { unverifiedStatuteCitations } from "../agreement/readiness";
 import { resolveTerms, TERM_ENV, type TermKey, type TermsSource } from "../agreement/terms";
@@ -40,6 +41,7 @@ export const SECRET_ENV: readonly string[] = [
   "HIGHLEVEL_API_TOKEN",
   "DAILY_API_KEY",
   "DEMO_VIDEO_CODE",
+  "LIVE_FUNNEL_WEBHOOK_SECRET",
   "NMI_SECURITY_KEY",
   "NMI_WEBHOOK_SIGNING_KEY",
   "AUTHORIZE_NET_API_LOGIN_ID",
@@ -94,7 +96,7 @@ export interface EnvFacts {
 const blank = (v: string | undefined) => !v || v.trim() === "";
 
 /** Configuration syntax only. Reachability and ownership are checked separately. */
-function publicOrigin(value: string | undefined): boolean {
+export function publicOrigin(value: string | undefined): boolean {
   if (!value?.trim()) return false;
   try {
     const url = new URL(value);
@@ -111,6 +113,7 @@ export function envFacts(env: Record<string, string | undefined> = process.env, 
   const set: Record<string, boolean> = {};
   for (const name of names) set[name] = !blank(env[name]);
 
+  if (set.HIGHLEVEL_INBOUND_WEBHOOK_URL) set.HIGHLEVEL_INBOUND_WEBHOOK_URL = !!stageWebhookUrl(env);
   const lob = env.LOB_API_KEY?.trim() ?? "";
   const lobMode: LobMode | null = !lob ? null : lob.startsWith("test_") ? "test" : lob.startsWith("live_") ? "live" : "unknown";
 

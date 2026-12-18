@@ -256,17 +256,17 @@ export const CRON_JOBS: readonly CronJob[] = [
   { job: "live", path: "/api/cron/live", workflow: 13, everyMinutes: 60, needed: "required" },
   { job: "content", path: "/api/cron/content", workflow: 7, everyMinutes: 10, needed: "recommended" },
   { job: "partners", path: "/api/cron/partners", workflow: 11, everyMinutes: 60, needed: "recommended" },
-  { job: "highlevel", path: "/api/cron/highlevel", workflow: 12, everyMinutes: 30, needed: "later" },
+  { job: "highlevel", path: "/api/cron/highlevel", workflow: 12, everyMinutes: 30, needed: "recommended" },
   { job: "ads", path: "/api/cron/ads", workflow: 8, everyMinutes: 180, needed: "later" },
   { job: "seo", path: "/api/cron/seo", workflow: 9, everyMinutes: 24 * 60, needed: "later" },
   { job: "ideas", path: "/api/cron/ideas", workflow: 10, everyMinutes: 7 * 24 * 60, needed: "later" },
   // The webinars' reminders (src/lib/webinars, docs/WEBINARS.md): only once a webinar is published.
-  { job: "webinars", path: "/api/cron/webinars", workflow: 14, everyMinutes: 10, needed: "later" },
+  { job: "webinars", path: "/api/cron/webinars", workflow: 14, everyMinutes: 10, needed: "recommended" },
 ];
 
 /** A job is late after three of its intervals with no good run (and never less than two hours). */
 export function lateAfterMinutes(job: CronJob): number {
-  return Math.max(120, job.everyMinutes * 3);
+  return ["leads", "webinars", "highlevel", "staff-digest"].includes(job.job) ? job.everyMinutes * 3 : Math.max(120, job.everyMinutes * 3);
 }
 
 function jobStatus(job: CronJob) {
@@ -367,6 +367,13 @@ export const MIGRATION_SENTINELS: Record<string, { table: string; column?: strin
   "0052_mail_evidence": { table: "letters", column: "mail_live" },
   "0053_apply_report": { table: "report_pulls", column: "reconciled" },
   "0054_partner_progress": { rpc: "round_response_window_end", args: { p_round: null, p_mailed_at: null } },
+  "0055_enrollment_handoff": { rpc: "link_verified_enrollment", args: { p_user: null, p_phone: null } },
+  "0056_contact_consent": { table: "live_leads", column: "comment_received_at" },
+  "0057_lead_intake": { table: "leads", column: "reentered_at" },
+  "0058_identity_upload_reviews": { rpc: "identity_upload_reviews_ready", args: {} },
+  "0059_webinar_operations": { table: "webinar_room_entries", column: "video_joined_at" },
+  "0060_ads_acquisition": { rpc: "ads_acquisition", args: { p_since: null, p_as_of: null, p_after: null } },
+  "0061_control_operations": { rpc: "control_operations", args: {} },
 };
 
 /** Credalti DIY is offered to the public (the switch on /equipo/planes). Off when nothing says so. */
@@ -685,9 +692,9 @@ const ITEMS: LaunchItem[] = [
   { key: "meta_ads", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["META_ADS_ACCESS_TOKEN", "META_AD_ACCOUNT_ID"], docs: { file: "docs/ADS.md", section: "For the owner" }, blocks: [], priority: 94.1, evaluate: allSet(["META_ADS_ACCESS_TOKEN", "META_AD_ACCOUNT_ID"]) },
   { key: "search_console", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["GOOGLE_SEARCH_CONSOLE_SITE", "GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL", "GOOGLE_SEARCH_CONSOLE_PRIVATE_KEY", "GOOGLE_SEARCH_CONSOLE_CLIENT_ID", "GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET", "GOOGLE_SEARCH_CONSOLE_REFRESH_TOKEN"], docs: { file: "docs/SEO.md", section: "Search Console" }, blocks: [], priority: 94.2, evaluate: searchConsoleSet },
   { key: "transcribe", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["TRANSCRIBE_API_KEY", "TRANSCRIBE_PROVIDER", "TRANSCRIBE_MODEL", "TRANSCRIBE_API_URL"], docs: { file: "docs/VIDEO.md", section: "What needs the owner" }, blocks: [], priority: 94.3, evaluate: allSet(["TRANSCRIBE_API_KEY"]) },
-  { key: "live_comments", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["LIVE_FUNNEL_WEBHOOK_SECRET"], docs: { file: "docs/LIVE-FUNNEL.md", section: "Instagram and Facebook comments" }, blocks: [], priority: 95.5, evaluate: allSet(["LIVE_FUNNEL_WEBHOOK_SECRET"]) },
-  { key: "daily_video", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["DAILY_API_KEY"], docs: { file: "docs/WEBINAR-STEP3.md", section: "Setup" }, blocks: [], priority: 96, evaluate: allSet(["DAILY_API_KEY"]) },
-  { key: "highlevel", group: "accounts", needed: "later", who: "owner", kind: "auto", env: ["HIGHLEVEL_WEBHOOK_SECRET", "HIGHLEVEL_INBOUND_WEBHOOK_URL", "HIGHLEVEL_WHATSAPP_WEBHOOK_URL", "LEAD_CONVERSATIONS_PROVIDER", "HIGHLEVEL_API_TOKEN", "HIGHLEVEL_LOCATION_ID"], docs: { file: "docs/HIGHLEVEL.md", section: "1. In the app (once)" }, blocks: [], priority: 95, evaluate: allSet(["HIGHLEVEL_WEBHOOK_SECRET"]) },
+  { key: "live_comments", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["LIVE_FUNNEL_WEBHOOK_SECRET"], docs: { file: "docs/LIVE-FUNNEL.md", section: "Instagram and Facebook comments" }, blocks: [], priority: 95.5, evaluate: allSet(["LIVE_FUNNEL_WEBHOOK_SECRET"]) },
+  { key: "daily_video", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["DAILY_API_KEY"], docs: { file: "docs/WEBINAR-STEP3.md", section: "Setup" }, blocks: [], priority: 96, evaluate: allSet(["DAILY_API_KEY"]) },
+  { key: "highlevel", group: "accounts", needed: "recommended", who: "owner", kind: "auto", env: ["HIGHLEVEL_WEBHOOK_SECRET", "HIGHLEVEL_INBOUND_WEBHOOK_URL", "HIGHLEVEL_WHATSAPP_WEBHOOK_URL", "LEAD_CONVERSATIONS_PROVIDER", "HIGHLEVEL_API_TOKEN", "HIGHLEVEL_LOCATION_ID"], docs: { file: "docs/HIGHLEVEL.md", section: "1. In the app (once)" }, blocks: [], priority: 95, evaluate: allSet(["HIGHLEVEL_WEBHOOK_SECRET", "HIGHLEVEL_INBOUND_WEBHOOK_URL"]) },
 
   // ── Database ──
   { key: "db_connected", group: "database", needed: "required", who: "developer", kind: "auto", docs: { file: "docs/DATABASE.md", section: "2. Create the tables" }, blocks: ["everything"], waitsOn: ["supabase"], priority: 27, evaluate: (f) => needsDb(f, () => ({ state: "ready", notes: [] })) },

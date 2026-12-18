@@ -53,12 +53,18 @@ export interface HighLevelReminderPayload {
 /** The workflow's Inbound Webhook URL (https only), or null: then the class reminders use Meta directly, or email. */
 export function highLevelWhatsAppUrl(env: Record<string, string | undefined> = process.env): string | null {
   const url = (env.HIGHLEVEL_WHATSAPP_WEBHOOK_URL ?? "").trim();
-  return /^https:\/\/[^\s]+$/.test(url) ? url : null;
+  if (!/^https:\/\/[^\s]+$/.test(url)) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.username || parsed.password || parsed.hash || parsed.pathname === "/" ? null : url;
+  } catch { return null; }
 }
 
 /** The channels for the class reminders: WhatsApp is open when either HighLevel or Meta can carry it. */
 export function reminderChannels(base: ChannelAvailability, env: Record<string, string | undefined> = process.env): ChannelAvailability {
-  return highLevelWhatsAppUrl(env) ? { ...base, whatsapp: true } : base;
+  if (!env.HIGHLEVEL_WHATSAPP_WEBHOOK_URL?.trim()) return base;
+  // Do not silently switch numbers or enable WhatsApp with no STOP return path.
+  return { ...base, whatsapp: !!highLevelWhatsAppUrl(env) && !!env.HIGHLEVEL_WEBHOOK_SECRET?.trim() };
 }
 
 export function highLevelReminderPayload(registration: Pick<Registration, "phone" | "firstName">, message: PlannedReminder): HighLevelReminderPayload {
@@ -87,6 +93,7 @@ export const postToHighLevel: HighLevelPost = async (url, payload) => {
   try {
     const res = await fetch(url, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(8000),

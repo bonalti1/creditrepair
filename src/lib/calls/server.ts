@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { availabilityFromEnv } from "../autopilot/channels";
-import { currentOptOut } from "../autopilot/optout";
+import { contactOptedOut } from "../autopilot/consent";
 import { loadAutopilotSettings } from "../autopilot/store";
 import { emailSubject } from "../autopilot/templates";
 import type { ChannelAvailability } from "../autopilot/types";
@@ -305,16 +305,14 @@ export async function runCallMessages(
   for (const row of (data as Row[] | null) ?? []) {
     const booking = bookingFromRow(row);
     summary.bookings += 1;
-    const [{ data: written }, { data: opts }] = await Promise.all([
+    const [{ data: written, error: writtenError }, optedOut] = await Promise.all([
       db.from("call_messages").select("dedupe_key").eq("booking_id", booking.id),
-      booking.userId
-        ? db.from("message_opt_outs").select("kind, at, user_id, phone_e164").or(`user_id.eq.${booking.userId},phone_e164.eq.${booking.phone}`)
-        : db.from("message_opt_outs").select("kind, at, user_id, phone_e164").eq("phone_e164", booking.phone),
+      contactOptedOut(db, { userId: booking.userId, phone: booking.phone }),
     ]);
-    const optRecords = ((opts as Row[] | null) ?? []).map((o) => ({ kind: o.kind === "opt_in" ? ("opt_in" as const) : ("opt_out" as const), at: iso(o.at) ?? "" }));
+    if (writtenError) throw new Error("Could not read past call messages");
     const planned = planCallMessages(forMessages(booking, null), now, {
       quiet: { quietStartHour: settings.quietStartHour, quietEndHour: settings.quietEndHour },
-      optedOut: currentOptOut(optRecords) !== null,
+      optedOut,
       written: new Set(((written as Row[] | null) ?? []).map((w) => text(w.dedupe_key))),
       channels,
     });

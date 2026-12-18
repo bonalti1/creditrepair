@@ -14,6 +14,7 @@ export const FOLLOW_UP_LABELS = {
     template: "Check the approved follow-up template",
     review: "Check the report review queue",
     owner: "Assign an owner",
+    returned: "Review the returning lead and confirm permission",
     new: "Review the new lead",
   },
   es: {
@@ -24,6 +25,7 @@ export const FOLLOW_UP_LABELS = {
     template: "Revisar la plantilla aprobada de seguimiento",
     review: "Revisar la cola de reportes",
     owner: "Asignar un responsable",
+    returned: "Revisar el regreso y verificar autorización",
     new: "Revisar el nuevo prospecto",
   },
 } as const;
@@ -38,6 +40,9 @@ export function followUp(lead: Lead, now: Date): FollowUp | null {
   const window = whatsappWindow(lead.lastInboundAt, now);
   if (lead.handoff || (lead.signup?.wantsPerson && !lead.lastHumanAt)) {
     return { action: "handoff", since: lead.handoff?.at ?? inbound ?? lead.createdAt, rank: 0 };
+  }
+  if (stage === "new" && lead.reenteredAt && lead.reenteredAt > (lead.lastHumanAt ?? "") && lead.reenteredAt > (lead.stageAt ?? "") && lead.reenteredAt > (inbound ?? "")) {
+    return { action: "returned", since: lead.reenteredAt, rank: 2 };
   }
   if (inbound) {
     if (window.state === "closed") return { action: lead.whatsappConsentAt ? "template" : "consent", since: inbound, rank: 2 };

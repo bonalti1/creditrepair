@@ -55,10 +55,21 @@ export async function GET() {
   const user = await getSessionUser();
   if (!supabase || !user) return NextResponse.json({ authenticated: false, signup: null });
   try {
-    return NextResponse.json({ authenticated: true, signup: await ownSignupCase(supabase, user.id), softPull: softPullProvider().id });
+    // A completed, cancelled or returning account uses the live agreement
+    // page even if it originally enrolled through an invitation, not the chat.
+    const [signup, agreements] = await Promise.all([
+      ownSignupCase(supabase, user.id),
+      supabase.from("service_agreements").select("signed_at").eq("user_id", user.id)
+        .order("signed_at", { ascending: false, nullsFirst: false }).limit(1),
+    ]);
+    if (agreements.error) throw new Error("Could not check the current agreement");
+    return NextResponse.json(
+      { authenticated: true, signup, hasAgreement: !!agreements.data?.[0]?.signed_at, softPull: softPullProvider().id },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch (error) {
     await reportError(error, { where: "api/signup GET", userId: user.id });
-    return NextResponse.json({ authenticated: true, signup: null });
+    return NextResponse.json({ error: "Could not check your signup." }, { status: 503 });
   }
 }
 

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isTestCharge } from "../accounting/facts";
+import { aggregateAcquisition, type AcquisitionRecord } from "./acquisition";
 import { parseAdCopy } from "./copy";
 import { cleanText, metaAdsConfig, MetaAdsError, readAccount, readInsights, readStructure, type Http } from "./meta";
 import { adsSummary, buildReport, type AdsSummary } from "./report";
@@ -39,6 +39,18 @@ async function rows(query: PromiseLike<{ data: unknown; error: { message: string
   return (data as Row[] | null) ?? [];
 }
 
+// Stable sort by the whole primary key, so neither a busy day nor a large
+// account silently drops newer rows at the PostgREST response cap.
+async function pagedRows(query: () => { limit(n: number): Parameters<typeof rows>[0]; range(from: number, to: number): Parameters<typeof rows>[0] }, table: string) {
+  const results: Row[] = [];
+  for (;;) {
+    const q = query();
+    const page = await rows(results.length ? q.range(results.length, results.length + 499) : q.limit(500), table);
+    results.push(...page);
+    if (page.length < 500) return results;
+  }
+}
+
 const ACCOUNT_STATUSES: readonly AccountStatus[] = ["active", "disabled", "unsettled", "review", "grace", "closing", "closed", "unknown"];
 const RESULT_KINDS: readonly ResultKind[] = ["leads_form", "conversations", "website_leads", "website_other", "link_clicks", "landing_page_views", "results"];
 
@@ -53,10 +65,14 @@ function creativeOf(value: unknown): AdCreative {
  * `sinceFor(account's time zone)` (an account day) on. With no account synced
  * yet: an empty snapshot (and the last run, if one failed).
  */
-export async function loadAdsSnapshot(reader: SupabaseClient, sinceFor: (timeZone: string) => string): Promise<AdsSnapshot> {
-  const accounts = await rows(reader.from("ads_accounts").select("*").order("updated_at", { ascending: false }).limit(1), "ads_accounts");
+export async function loadAdsSnapshot(reader: SupabaseClient, sinceFor: (timeZone: string) => string, expectedId?: string): Promise<AdsSnapshot> {
+  const query = reader.from("ads_accounts").select("*");
+  if (expectedId) query.eq("id", expectedId);
+  const accounts = await rows(query.order("updated_at", { ascending: false }).limit(1), "ads_accounts");
   const a = accounts[0];
-  const lastRuns = await rows(reader.from("ads_sync_runs").select("at, ok, since, until, rows, error").order("at", { ascending: false }).limit(1), "ads_sync_runs");
+  const runs = reader.from("ads_sync_runs").select("at, ok, since, until, rows, error");
+  if (a || expectedId) runs.eq("account_id", a?.id ?? expectedId);
+  const lastRuns = await rows(runs.order("at", { ascending: false }).limit(1), "ads_sync_runs");
   const run = lastRuns[0];
   const lastRun: SyncRun | null = run ? { at: iso(run.at)!, ok: run.ok === true, since: day(run.since), until: day(run.until), rows: num(run.rows), error: str(run.error) } : null;
   if (!a) return { platform: "meta", account: null, campaigns: [], adsets: [], ads: [], days: [], syncedAt: null, lastRun };
@@ -70,8 +86,8 @@ export async function loadAdsSnapshot(reader: SupabaseClient, sinceFor: (timeZon
     statusCode: a.status_code === null || a.status_code === undefined ? null : num(a.status_code),
   };
   const [objects, insights] = await Promise.all([
-    rows(reader.from("ads_objects").select("*").eq("account_id", accountId).limit(5000), "ads_objects"),
-    rows(reader.from("ads_insights_daily").select("ad_id, adset_id, campaign_id, day, spend_cents, impressions, clicks, results").eq("account_id", accountId).gte("day", sinceFor(account.timeZone)).order("day", { ascending: true }).limit(50_000), "ads_insights_daily"),
+    pagedRows(() => reader.from("ads_objects").select("*").eq("account_id", accountId).order("id"), "ads_objects"),
+    pagedRows(() => reader.from("ads_insights_daily").select("ad_id, adset_id, campaign_id, day, spend_cents, impressions, clicks, results").eq("account_id", accountId).gte("day", sinceFor(account.timeZone)).order("day").order("ad_id"), "ads_insights_daily"),
   ]);
   const campaigns: AdCampaign[] = [];
   const adsets: AdSet[] = [];
@@ -112,8 +128,17 @@ export async function loadAdsSnapshot(reader: SupabaseClient, sinceFor: (timeZon
 }
 
 /** Meta's spend per month, from `sinceDay` on (for the books' reconciliation). */
-export async function loadMonthlySpend(reader: SupabaseClient, sinceDay: string): Promise<Array<{ month: string; spendCents: number }>> {
-  const list = await rows(reader.from("ads_insights_daily").select("day, spend_cents").gte("day", sinceDay).limit(100_000), "ads_insights_daily");
+export async function loadMonthlySpend(reader: SupabaseClient, sinceDay: string, accountId?: string): Promise<Array<{ month: string; spendCents: number }>> {
+  if (!accountId) {
+    const setup = metaAdsConfig(process.env);
+    const accounts = reader.from("ads_accounts").select("id, currency");
+    if (setup.ok) accounts.eq("id", setup.config.accountId);
+    const [account] = await rows(accounts.order("updated_at", { ascending: false }).limit(1), "ads_accounts");
+    if (!account || account.currency !== "USD") return [];
+    accountId = String(account.id);
+  }
+  const list = await pagedRows(() => reader.from("ads_insights_daily").select("day, spend_cents").eq("account_id", accountId).gte("day", sinceDay)
+    .order("day").order("ad_id"), "ads_insights_daily");
   const months = new Map<string, number>();
   for (const r of list) {
     const d = day(r.day);
@@ -149,67 +174,42 @@ export function adLeadFromRow(row: Row): AdLead {
   };
 }
 
-// Chargebacks and refunds are each unique per charge. Read small batches by
-// charge ID so a REST row cap cannot hide a reversal. All reads use the
-// administrator's own connection. Neither client IDs nor money are returned.
-export function verifiedPayers(charges: Row[], refunds: Row[], disputes: Row[], now: Date): Map<string, number> {
-  const excluded = new Set([
-    ...refunds.map((r) => r.charge_id),
-    ...disputes.filter((r) => r.status !== "won").map((r) => r.charge_id),
-  ]);
-  const latest = new Map<string, number>();
-  for (const c of charges) {
-    const gateway = str(c.gateway)?.trim();
-    const user = str(c.user_id);
-    const at = iso(c.charged_at);
-    if (!gateway || isTestCharge({ gateway, reference: null }) || c.status !== "succeeded" || !user || !at) continue;
-    if (excluded.has(c.id) || num(c.amount_cents) <= num(c.credit_cents) || Date.parse(at) > now.getTime()) continue;
-    latest.set(user, Math.max(latest.get(user) ?? 0, Date.parse(at)));
+// The database chooses the canonical lead and first retained agreement
+// BEFORE filtering dates. Read small keyset pages to avoid REST row caps.
+async function acquisitionRecords(reader: SupabaseClient, sinceIso: string, now: Date): Promise<AcquisitionRecord[]> {
+  const records: AcquisitionRecord[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const page: Row[] = await rows(reader.rpc("ads_acquisition", { p_since: sinceIso, p_as_of: now.toISOString(), p_after: after }), "ads_acquisition");
+    if (!page.length) return records;
+    for (const row of page) {
+      const lead = adLeadFromRow(row);
+      const firstPaidAt = iso(row.first_paid_at);
+      const netCents = num(row.net_cents);
+      lead.paid = !!firstPaidAt && !!lead.signedAt && netCents > 0;
+      records.push({ lead, firstPaidAt, netCents, awaiting: row.awaiting_payment === true, atRisk: row.at_risk === true });
+    }
+    after = String(page.at(-1)!.id);
+    if (page.length < 500) return records;
   }
-  return latest;
 }
 
-/** The leads that arrived from `sinceIso` on, through the member's own connection (the lead inbox's policies). */
 export async function loadAdLeads(reader: SupabaseClient, sinceIso: string, now = new Date()): Promise<AdLead[]> {
-  const list = await rows(reader.from("leads").select("id, display_name, created_at, signed_at, source, first_touch, client_user_id").gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(20_000), "leads");
-  const leads = list.map(adLeadFromRow);
-  const firstSigned = new Map<string, AdLead>();
-  for (const [i, lead] of leads.entries()) {
-    const client = str(list[i]!.client_user_id);
-    if (!client || !lead.signedAt || lead.signedAt < lead.createdAt || Date.parse(lead.signedAt) > now.getTime()) continue;
-    const first = firstSigned.get(client);
-    if (!first || first.createdAt > lead.createdAt) firstSigned.set(client, lead);
-  }
-  const users = [...firstSigned.keys()];
-  for (let i = 0; i < users.length; i += 50) {
-    const charges = await rows(reader.from("charges").select("id, user_id, gateway, charged_at, status, amount_cents, credit_cents")
-      .in("user_id", users.slice(i, i + 50)).eq("status", "succeeded").gte("charged_at", sinceIso), "charges");
-    for (let j = 0; j < charges.length; j += 50) {
-      const batch = charges.slice(j, j + 50);
-      const ids = batch.map((c) => String(c.id));
-      const [refunds, disputes] = await Promise.all([
-        rows(reader.from("refunds").select("charge_id").in("charge_id", ids), "refunds"),
-        rows(reader.from("chargebacks").select("charge_id, status").in("charge_id", ids), "chargebacks"),
-      ]);
-      for (const [id, paidAt] of verifiedPayers(batch, refunds, disputes, now)) {
-        const lead = firstSigned.get(id);
-        if (lead?.signedAt && paidAt >= Date.parse(lead.signedAt)) lead.paid = true;
-      }
-    }
-  }
-  return leads;
+  const records = await acquisitionRecords(reader, sinceIso, now);
+  return records.map((r) => r.lead).filter((l) => Date.parse(l.createdAt) >= Date.parse(sinceIso));
 }
 
 // ── Video briefs ────────────────────────────────────────────────────────
 
 export async function loadBriefs(reader: SupabaseClient): Promise<AdBrief[]> {
-  const list = await rows(reader.from("ads_briefs").select("id, created_at, created_by_handle, title, source_ad_id, format, goal, language, status, copy").order("created_at", { ascending: false }).limit(50), "ads_briefs");
+  const list = await rows(reader.from("ads_briefs").select("id, created_at, created_by_handle, title, source_ad_id, format, goal, language, status, copy, ai_draft").order("created_at", { ascending: false }).limit(50), "ads_briefs");
   return list.map((r) => ({
     id: String(r.id),
     createdAt: iso(r.created_at)!,
     by: String(r.created_by_handle),
     title: String(r.title),
     copy: parseAdCopy(r.copy) ?? undefined,
+    aiDraft: r.ai_draft === true,
     sourceAdId: str(r.source_ad_id),
     format: String(r.format),
     goal: String(r.goal),
@@ -234,19 +234,23 @@ export async function loadAdsPayload(
   env: NodeJS.ProcessEnv | Record<string, string | undefined>,
   options: { briefs?: boolean } = {},
 ): Promise<AdsPayload> {
+  const setup = metaAdsConfig(env);
   let window = adWindow(input, now, "America/Chicago");
   const snapshot = await loadAdsSnapshot(reader, (timeZone) => {
     window = adWindow(input, now, timeZone);
     const recent = addDays(dayInZone(now, timeZone), -2);
     return window.since < recent ? window.since : recent;
-  });
+  }, setup.ok ? setup.config.accountId : undefined);
+  snapshot.asOf = now.toISOString();
+  snapshot.disconnected = !setup.ok;
   const monthStart = `${addDays(dayInZone(now, snapshot.account?.timeZone ?? "America/Chicago"), -400).slice(0, 7)}-01`;
-  const [leads, monthly, briefs] = await Promise.all([
-    loadAdLeads(reader, new Date(Date.parse(`${window.since}T00:00:00Z`) - 86_400_000).toISOString(), now),
-    loadMonthlySpend(reader, monthStart),
+  const [records, monthly, briefs] = await Promise.all([
+    snapshot.account ? acquisitionRecords(reader, new Date(Date.parse(`${window.since}T00:00:00Z`) - 86_400_000).toISOString(), now) : [],
+    snapshot.account?.currency === "USD" && options.briefs !== false ? loadMonthlySpend(reader, monthStart, snapshot.account.id) : [],
     options.briefs === false ? Promise.resolve([] as AdBrief[]) : loadBriefs(reader),
   ]);
-  const setup = metaAdsConfig(env);
+  const { leads, totals } = aggregateAcquisition(snapshot, records, window);
+  snapshot.acquisition = totals;
   return { window, snapshot, leads, monthly, meta: { configured: setup.ok, missing: setup.ok ? [] : setup.missing }, briefs, sample: false };
 }
 
@@ -304,8 +308,11 @@ export async function runAdsSync(db: SupabaseClient, now: Date, deps: { http: Ht
   let until: string | undefined;
   try {
     const account = await readAccount(config, deps.http);
-    const { data: existing } = await db.from("ads_insights_daily").select("day").eq("account_id", account.id).limit(1);
-    const span = deps.days ?? ((existing as Row[] | null)?.length ? SYNC_DAYS.recent : SYNC_DAYS.first);
+    if (account.id !== config.accountId || account.currency !== "USD") throw new Error("Verify the configured Meta account and USD currency.");
+    const [cached] = await rows(db.from("ads_accounts").select("last_synced_at").eq("id", account.id).limit(1), "ads_accounts");
+    const previous = iso(cached?.last_synced_at);
+    const gap = previous ? Math.ceil((now.getTime() - Date.parse(previous)) / 86_400_000) : 0;
+    const span = deps.days ?? (previous ? SYNC_DAYS.recent + Math.max(0, gap - 1) : SYNC_DAYS.first);
     until = dayInZone(now, account.timeZone);
     since = addDays(until, -(Math.min(Math.max(span, 1), 400) - 1));
 
@@ -407,8 +414,10 @@ export async function runAdsSync(db: SupabaseClient, now: Date, deps: { http: Ht
       if (error) throw new Error(`ads_insights_daily: ${error.message}`);
     }
 
-    await db.from("ads_accounts").update({ last_synced_at: at }).eq("id", account.id);
-    await db.from("ads_sync_runs").insert({ account_id: account.id, ok: true, since, until, rows: values.length, error: null, by_handle: by });
+    const { error: markError } = await db.from("ads_accounts").update({ last_synced_at: at }).eq("id", account.id);
+    if (markError) throw new Error(`ads_accounts: ${markError.message}`);
+    const { error: logError } = await db.from("ads_sync_runs").insert({ account_id: account.id, ok: true, since, until, rows: values.length, error: null, by_handle: by });
+    if (logError) throw new Error(`ads_sync_runs: ${logError.message}`);
     await beat(db, now, { ok: true, rows: values.length });
     return { ok: true, since, until, rows: values.length };
   } catch (error) {

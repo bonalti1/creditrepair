@@ -13,6 +13,7 @@ import { loadStaffRows } from "../staff/load";
 import { sendableRound } from "../staff/stage";
 import type { StaffClient } from "../staff/types";
 import { availabilityFromEnv } from "./channels";
+import { contactOptedOut } from "./consent";
 import type { PlannedMessage } from "./followups";
 import { planDeliveries } from "./plan";
 import { roundPlanKey } from "./planKey";
@@ -133,7 +134,10 @@ async function claimAndSend(db: SupabaseClient, client: StaffClient, message: Pl
 
   let result: DeliveryResult;
   try {
-    result = await deliver(client, message);
+    // The snapshot may precede a STOP, including one sent before signup.
+    result = await contactOptedOut(db, { userId: client.id, phone: client.phone })
+      ? { ok: false, providerRef: null, note: "opted_out" }
+      : await deliver(client, message);
   } catch (error) {
     await reportError(error, { where: "autopilot:deliver", userId: client.id, extra: { dedupeKey: message.dedupeKey } });
     result = { ok: false, providerRef: null, note: (error as Error).message.slice(0, 200) };
@@ -169,6 +173,7 @@ export interface AutopilotRunSummary {
   clients: number;
   /** Rounds the system saw ready for the first time in this run. */
   newlyReady: number;
+  roundsSubmitted: Array<{ userId: string; roundNumber: number; letters: number }>;
   roundsSent: Array<{ userId: string; roundNumber: number; letters: number }>;
   roundsRefused: Array<{ userId: string; roundNumber: number; reason: string }>;
   roundsHeld: number;
@@ -208,6 +213,7 @@ export async function runAutopilot(db: SupabaseClient, now: Date = new Date(), d
     settings: { roundsEnabled: settings.roundsEnabled, followupsEnabled: settings.followupsEnabled, statusEnabled: settings.statusEnabled },
     clients: 0,
     newlyReady: 0,
+    roundsSubmitted: [],
     roundsSent: [],
     roundsRefused: [],
     roundsHeld: 0,
@@ -302,7 +308,7 @@ export async function runAutopilot(db: SupabaseClient, now: Date = new Date(), d
       result = { ok: false, status: 500, error: (error as Error).message.slice(0, 200) };
     }
     if (result.ok) {
-      summary.roundsSent.push({ userId: client.id, roundNumber: round.number, letters: result.letters.length });
+      (result.awaitingMail ? summary.roundsSubmitted : summary.roundsSent).push({ userId: client.id, roundNumber: round.number, letters: result.letters.length });
       await db.from("events").insert({ user_id: client.id, kind: result.awaitingMail ? "round_submitted_automatically" : "round_sent_automatically", payload: { roundNumber: round.number, planKey, readyAt: round.readyAt } });
     } else {
       summary.roundsRefused.push({ userId: client.id, roundNumber: round.number, reason: result.error });
@@ -318,7 +324,7 @@ export async function runAutopilot(db: SupabaseClient, now: Date = new Date(), d
   }
 
   // 2. Messages, on the records as they are now (the sends above queued theirs).
-  if (summary.roundsSent.length > 0 || summary.newlyReady > 0 || (summary.reviews?.asked ?? 0) > 0) clients = await loadClients(db);
+  if (summary.roundsSubmitted.length > 0 || summary.roundsSent.length > 0 || summary.newlyReady > 0 || (summary.reviews?.asked ?? 0) > 0) clients = await loadClients(db);
   for (const client of clients) {
     const plan = planDeliveries(client, now, env, deps.base);
     for (const { id, note } of plan.cancel) {

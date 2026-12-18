@@ -55,6 +55,8 @@ export async function loadTeam(db: SupabaseClient, options: { events?: boolean }
   for (const row of (invitations.data ?? []) as Row[]) {
     if (!isStaffRole(row.role)) continue;
     const handle = row.handle as string;
+    // A join between these two reads must not hide the accepted member.
+    if (records.has(handle)) continue;
     records.set(handle, { userId: null, invitationId: row.id as string });
     list.push({
       handle,
@@ -101,45 +103,13 @@ export async function loadTeam(db: SupabaseClient, options: { events?: boolean }
 }
 
 /**
- * Someone sales added by hand (prospects, migration 0012) just created their
- * account: the prospect row is marked converted and, when a teammate was
- * assigned to the prospect and the client has nobody yet, the client keeps that
- * teammate (client_assignments), with the record in team_audit. The phone is
- * the one Supabase Auth verified by text message, never one sent by the
- * browser. Service role; safe to repeat (only open prospects are converted).
+ * After a verified sign-in, link even a lead with no prospect. The service-only
+ * function locks the account and atomically carries over attribution, a valid
+ * case owner and the audit entry. Returns true only on a new conversion.
  */
 export async function convertProspect(db: SupabaseClient, userId: string, verifiedPhoneE164: string | null): Promise<boolean> {
-  if (!verifiedPhoneE164 || !/^\+1\d{10}$/.test(verifiedPhoneE164)) return false;
-  // An open prospect first; one sales closed (lost_at, migration 0017) only when there is no open one.
-  const { data: candidates, error } = await db
-    .from("prospects")
-    .select("id, assigned_to, partner_id, highlevel_contact_id, lost_at, created_at")
-    .eq("phone_e164", verifiedPhoneE164)
-    .is("converted_user_id", null)
-    .order("created_at", { ascending: false })
-    .limit(10);
-  const list = (candidates ?? []) as Array<Record<string, unknown>>;
-  const open = list.find((p) => !p.lost_at) ?? list[0];
-  if (error || !open) return false;
-  const now = new Date().toISOString();
-  const { error: convertError } = await db.from("prospects").update({ converted_user_id: userId, converted_at: now }).eq("id", open.id);
-  if (convertError) return false;
-  // The partner who referred them and their HighLevel contact carry over to the client (first touch: never overwritten).
-  if (open.partner_id || open.highlevel_contact_id) {
-    const { data: profile } = await db.from("profiles").select("referred_partner_id, highlevel_contact_id").eq("id", userId).maybeSingle();
-    const carry: Record<string, string> = {};
-    if (open.partner_id && !profile?.referred_partner_id) carry.referred_partner_id = open.partner_id as string;
-    if (open.highlevel_contact_id && !profile?.highlevel_contact_id) carry.highlevel_contact_id = open.highlevel_contact_id as string;
-    if (profile && Object.keys(carry).length > 0) await db.from("profiles").update(carry).eq("id", userId);
-  }
-  if (open.assigned_to) {
-    const { data: existing } = await db.from("client_assignments").select("user_id").eq("user_id", userId).maybeSingle();
-    if (!existing) {
-      const { error: assignError } = await db
-        .from("client_assignments")
-        .insert({ user_id: userId, staff_user_id: open.assigned_to, assigned_at: now, assigned_by: null, auto: true });
-      if (!assignError) await db.from("team_audit").insert({ actor: null, kind: "client_assigned", client_id: userId, member: open.assigned_to, detail: { auto: true, fromProspect: open.id } });
-    }
-  }
-  return true;
+  if (!verifiedPhoneE164 || !/^\+[1-9]\d{7,14}$/.test(verifiedPhoneE164)) return false;
+  const { data, error } = await db.rpc("link_verified_enrollment", { p_user: userId, p_phone: verifiedPhoneE164 });
+  if (error) throw new Error("The verified account could not be linked to its enrollment");
+  return data === true;
 }

@@ -11,7 +11,7 @@ import { signLobPayload } from "../../security/signatures";
 import { sendableRound, clientStage } from "../../staff/stage";
 import type { StaffClient } from "../../staff/types";
 import { startHarness, type Harness } from "./pg";
-import { addStaff, approveBuiltinLetters, DAY, signAgreement } from "./seed";
+import { addDocuments, addStaff, approveBuiltinLetters, DAY, signAgreement } from "./seed";
 
 // The whole path against the real migrations, through the real routes:
 //
@@ -157,12 +157,13 @@ describe("invite → sign → import → answers → round → send → tracking
     expect((await address.POST(call("/api/profile/address", { body: { line1: "1 Calle Falsa", city: "Houston", state: "TX", zip: "123" } }))).status).toBe(400);
     const ok = await json(await address.POST(call("/api/profile/address", { body: { line1: "4521 Westheimer Rd", line2: "Apt 12", city: "Houston", state: "Texas", zip: "77027" } })));
     expect(ok.body.addressLines).toEqual(["4521 Westheimer Rd", "Apt 12", "Houston, TX 77027"]);
-    // Documents: the client's own rows (IdentityDocs uploads, then records them under "own documents").
+    // Only server intake can record the checked upload and version.
     const docs = await client.from("identity_documents").insert([
       { user_id: CLIENT, kind: "government_id", storage_path: `${CLIENT}/id.jpg` },
       { user_id: CLIENT, kind: "proof_of_address", storage_path: `${CLIENT}/bill.jpg` },
     ]);
-    expect(docs.error).toBeNull();
+    expect(docs.error).not.toBeNull();
+    await addDocuments(h, CLIENT);
     await h.service.from("profiles").update({ full_name: "Rosa Martínez" }).eq("id", CLIENT);
     await signAgreement(h, CLIENT, { signedDaysAgo: 12, fee: "89.00" });
   });
@@ -262,7 +263,7 @@ describe("invite → sign → import → answers → round → send → tracking
     const classes = Object.fromEntries(roundLetters.map((l) => [l.id, "certified"]));
     const sent = await json(await rounds.POST(call("/api/staff/rounds", { body: { rounds: [{ clientId: CLIENT, roundNumber: 1 }], via: "mail", mailClasses: classes } })));
     expect(sent.status).toBe(200);
-    expect(sent.body.outcomes).toEqual([{ clientId: CLIENT, roundNumber: 1, sent: true, letters: roundLetters.length }]);
+    expect(sent.body.outcomes).toEqual([{ clientId: CLIENT, roundNumber: 1, sent: false, awaitingMail: true, letters: roundLetters.length }]);
 
     const letters = await h.sql<{ id: string; status: string; mail_class: string; mail_provider: string; lob_id: string; target_type: string }>(
       `select id, status, mail_class, mail_provider, lob_id, target_type from public.letters where user_id = $1`,

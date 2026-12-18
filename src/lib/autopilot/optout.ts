@@ -57,6 +57,6 @@ export function optReply(kind: OptKeyword["kind"], locale: MessageLocale): strin
  * recent record is an opt-out.
  */
 export function currentOptOut<T extends { kind: "opt_out" | "opt_in"; at: string }>(records: readonly T[]): T | null {
-  const last = [...records].sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  const last = [...records].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.kind.localeCompare(b.kind)).at(-1);
   return last && last.kind === "opt_out" ? last : null;
 }

@@ -1,17 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isStateOpen } from "../compliance/states";
+import { loadStateOpenings } from "../compliance/stateOpenings";
 import { auditEventFromRow } from "../audits/rows";
 import { clientTimeZone, isQuietHour } from "../autopilot/clock";
 import { currentOptOut } from "../autopilot/optout";
 import { storeMessage } from "../chat/history";
 import { sendWhatsAppTemplate, sendWhatsAppText } from "../integrations/whatsapp";
-import { chooseSalesperson } from "../highlevel/match";
+import { contactOptedOut, whatsappConsentAt } from "../autopilot/consent";
 import { checkLeadReply } from "./followUp";
 import { MAX_REPLY_CHARS, type ReplyProblem } from "../staff/conversation";
 import type { StaffMember } from "../staff/access";
 import type { StaffLocale } from "../staff/i18n/locale";
+import { readPages } from "../staff/pages";
 import { loadTeam } from "../staff/server";
 import type { ConversationProvider } from "./conversations";
-import { guessLanguage, isPersonStage, leadLanguage, whatsappWindow } from "./inbox";
+import { guessLanguage, isClosed, effectiveStage, isPersonStage, leadLanguage, whatsappWindow } from "./inbox";
 import { renderLeadTemplate, type LeadTemplate } from "./templates";
 import { funnelFromRow } from "../live/review";
 import {
@@ -63,18 +66,6 @@ async function rows(query: PromiseLike<{ data: unknown; error: { message: string
   return (data as Row[] | null) ?? [];
 }
 
-function prospectPermission(prospect?: Row | null): string | null {
-  const wording = str(prospect?.consent_text);
-  // Permission and the channel must be connected. A checkbox allowing email
-  // plus a WhatsApp disclaimer elsewhere on the form is not permission.
-  if (!wording) return null;
-  const statements = wording.split(/[.!?\n]/).filter((s) => /\bwhats\s*app\b/i.test(s));
-  if (statements.some((s) => /\b(?:do not|don['’]t|never|no|nunca|except|excepto|excluding|salvo|without|sin)\b/i.test(s))) return null;
-  if (!statements.some((s) => /\b(?:i (?:agree|consent|authorize)|acepto|autorizo|doy mi consentimiento)\b/i.test(s)
-    && /\b(?:contact\w*|message\w*|mensajes?|escrib\w*|notifi\w*)\b/i.test(s))) return null;
-  return iso(prospect?.consent_at);
-}
-
 export function leadFromRow(
   row: Row,
   extra: { optedOutAt?: string | null; prospect?: Row | null; partner?: Row | null; signup?: Row | null; handoff?: Lead["handoff"]; live?: Row | null } = {},
@@ -107,6 +98,7 @@ export function leadFromRow(
     assignedAt: iso(row.assigned_at),
     stage,
     stageAt: iso(row.stage_at),
+    reenteredAt: iso(row.reentered_at),
     invitedAt: iso(row.invited_at),
     signedAt: iso(row.signed_at),
     clientUserId: str(row.client_user_id),
@@ -125,7 +117,8 @@ export function leadFromRow(
         : null,
     createdAt: iso(row.created_at) ?? new Date(0).toISOString(),
     optedOutAt: extra.optedOutAt ?? null,
-    whatsappConsentAt: iso(extra.live?.consent_messages_at) ?? prospectPermission(extra.prospect),
+    whatsappConsentAt: whatsappConsentAt(extra.live?.consent_messages_text, extra.live?.consent_messages_at)
+      ?? whatsappConsentAt(extra.prospect?.consent_text, extra.prospect?.consent_at),
     highlevelContactId: extra.prospect ? str(extra.prospect.highlevel_contact_id) : null,
     goal: extra.prospect ? str(extra.prospect.goal) : extra.live ? str(extra.live.goal) : null,
     state: extra.prospect ? str(extra.prospect.state) : extra.live ? str(extra.live.state) : null,
@@ -136,7 +129,7 @@ export function leadFromRow(
   };
 }
 
-/** The newest opt-out of each number with no account. */
+/** The newest opt-out visible for each phone, including linked accounts. */
 function optOutsByPhone(list: Row[]): Map<string, string> {
   const byPhone = new Map<string, Array<{ kind: "opt_out" | "opt_in"; at: string }>>();
   for (const r of list) {
@@ -155,27 +148,43 @@ function optOutsByPhone(list: Row[]): Map<string, string> {
 const HANDOFF_REASONS: readonly HandoffReason[] = ["complaint", "billing", "legal", "wants_person", "results", "personal_data", "no_fact", "guardrails"];
 
 /** Every lead this member may see, with what the list shows. */
-export async function loadLeads(reader: SupabaseClient, options: { id?: string } = {}): Promise<Lead[]> {
-  const base = reader.from("leads").select("*");
-  const leadRows = await rows(options.id ? base.eq("id", options.id) : base.order("created_at", { ascending: false }).limit(2000), "leads");
-  if (leadRows.length === 0) return [];
+export async function loadLeads(reader: SupabaseClient, options: { id?: string; inboundSince?: string } = {}): Promise<Lead[]> {
+  // A lead created years ago can have today's most urgent message. Walk all
+  // visible IDs in stable order; bound every related IN list as well as the
+  // base query so we never exceed the HTTP request-line or server row limit.
+  const all: Lead[] = [];
+  let after: string | null = null;
+  const pageSize = 100;
+  for (;;) {
+    const base = reader.from("leads").select("*").order("id").limit(pageSize);
+    if (after) base.gt("id", after);
+    if (options.id) base.eq("id", options.id);
+    if (options.inboundSince) base.gte("last_inbound_at", options.inboundSince);
+    const page = await rows(base, "leads");
+    if (page.length) all.push(...await hydrateLeadPage(reader, page));
+    if (page.length < pageSize || options.id) break;
+    after = String(page[page.length - 1]!.id);
+  }
+  return all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+async function hydrateLeadPage(reader: SupabaseClient, leadRows: Row[]): Promise<Lead[]> {
   const ids = leadRows.map((r) => String(r.id));
   const phones = leadRows.map((r) => String(r.phone_e164));
   const prospectIds = leadRows.map((r) => str(r.prospect_id)).filter((v): v is string => Boolean(v));
   const partnerIds = [...new Set(leadRows.map((r) => str(r.partner_id) ?? str((r.first_touch as Row | null)?.partnerId)).filter((v): v is string => Boolean(v)))];
   const caseRefs = leadRows.map((r) => str(r.signup_case_ref)).filter((v): v is string => Boolean(v));
   const [optOuts, prospects, partners, signups, handoffs, lives] = await Promise.all([
-    rows(reader.from("message_opt_outs").select("phone_e164, kind, at").is("user_id", null).in("phone_e164", phones), "message_opt_outs"),
+    readPages(reader.from("message_opt_outs").select("phone_e164, kind, at").in("phone_e164", phones), "message_opt_outs"),
     prospectIds.length ? rows(reader.from("prospects").select("id, goal, state, highlevel_contact_id, consent_at, consent_text").in("id", prospectIds), "prospects") : Promise.resolve([]),
     partnerIds.length ? rows(reader.from("partners").select("id, name, referral_code").in("id", partnerIds), "partners") : Promise.resolve([]),
     caseRefs.length ? rows(reader.from("signup_cases").select("case_ref, step, wants_person").in("case_ref", caseRefs), "signup_cases") : Promise.resolve([]),
-    rows(reader.from("lead_auto_messages").select("lead_id, reason, created_at").eq("kind", "handoff").in("lead_id", ids).order("created_at", { ascending: false }), "lead_auto_messages"),
-    // The live funnel's facts (no credit data). A database before 0043 has no table: no funnel line.
-    reader
+    readPages(reader.from("lead_auto_messages").select("lead_id, reason, created_at").eq("kind", "handoff").in("lead_id", ids).order("created_at", { ascending: false }), "lead_auto_messages"),
+    // The live funnel's facts (no credit data).
+    rows(reader
       .from("live_leads")
-      .select("lead_id, tag, platform, keyword, campaign, goal, state, consent_messages_at, form_at, report_at, ready_at, video_sent_at, video_opened_at, video_watched_at, started_at")
-      .in("lead_id", ids)
-      .then((r) => ((r.error ? [] : r.data) as Row[] | null) ?? []),
+      .select("lead_id, tag, platform, keyword, campaign, goal, state, consent_messages_at, consent_messages_text, form_at, report_at, ready_at, video_sent_at, video_opened_at, video_watched_at, started_at")
+      .in("lead_id", ids), "live_leads"),
   ]);
   const liveOf = new Map(lives.map((l) => [String(l.lead_id), l]));
   const opted = optOutsByPhone(optOuts);
@@ -337,7 +346,7 @@ export async function replyToLead(
   const w = WORDS[input.locale];
   const text = input.text.trim().slice(0, MAX_REPLY_CHARS);
   if (!text) return { ok: false, status: 400, code: "empty", message: w.empty };
-  if (input.lead.optedOutAt) return { ok: false, status: 409, code: "opted_out", message: w.optedOut };
+  if (input.lead.optedOutAt || await contactOptedOut(db, { phone: input.lead.phone, userId: input.lead.clientUserId })) return { ok: false, status: 409, code: "opted_out", message: w.optedOut };
   if (whatsappWindow(input.lead.lastInboundAt, input.now).state === "closed") return { ok: false, status: 409, code: "window_closed", message: w.windowClosed };
   const problems = checkLeadReply(text, input.locale);
   if (problems.length > 0) return { ok: false, status: 422, code: "rules", message: problems.map((p) => p.why).join(" "), problems };
@@ -359,7 +368,7 @@ export async function sendLeadTemplate(
   deps: LeadSendDeps = LIVE_SEND,
 ): Promise<LeadActionResult> {
   const w = WORDS[input.locale];
-  if (input.lead.optedOutAt) return { ok: false, status: 409, code: "opted_out", message: w.optedOut };
+  if (input.lead.optedOutAt || await contactOptedOut(db, { phone: input.lead.phone, userId: input.lead.clientUserId })) return { ok: false, status: 409, code: "opted_out", message: w.optedOut };
   if (whatsappWindow(input.lead.lastInboundAt, input.now).state === "open") return { ok: false, status: 409, code: "window_open", message: w.windowOpen };
   if (!input.lead.whatsappConsentAt) return { ok: false, status: 409, code: "no_consent", message: w.noConsent };
   if (!input.approved) return { ok: false, status: 409, code: "not_approved", message: w.notApproved };
@@ -417,12 +426,44 @@ export async function assignLead(
   return { ok: true };
 }
 
-/** "Invited" is set when the invitation goes out from the invite page (a lead with no prospect row). */
-export async function markLeadInvited(db: SupabaseClient, lead: Lead, now: Date): Promise<LeadActionResult> {
-  if (lead.invitedAt) return { ok: true, detail: { invitedAt: lead.invitedAt } };
-  const { error } = await db.from("leads").update({ invited_at: now.toISOString() }).eq("id", lead.id).is("invited_at", null);
-  if (error) throw new Error(`leads invited: ${error.message}`);
-  return { ok: true, detail: { invitedAt: now.toISOString() } };
+/** Check again on confirmation. An invitation is a factual staff record,
+ * never a side effect of a preview, clipboard action or opening a chat. */
+export async function checkInvitation(db: SupabaseClient, lead: Lead, state?: string): Promise<LeadActionResult> {
+  if (lead.optedOutAt || await contactOptedOut(db, { phone: lead.phone, userId: lead.clientUserId })) {
+    return { ok: false, status: 409, code: "opted_out", message: WORDS.en.optedOut };
+  }
+  if (isClosed(effectiveStage(lead))) return { ok: false, status: 409, code: "closed", message: "This lead is closed." };
+  if (lead.state || state) {
+    const opened = (await loadStateOpenings(db)).filter((s) => s.opened).map((s) => s.state);
+    if ((lead.state && state && state !== lead.state) || !isStateOpen(lead.state ?? state, opened)) {
+      return { ok: false, status: 409, code: "state", message: "Confirm an open state before inviting." };
+    }
+  }
+  return { ok: true };
+}
+
+export async function markLeadInvited(db: SupabaseClient, lead: Lead, now: Date, state: string, member: StaffMember): Promise<LeadActionResult> {
+  const checked = await checkInvitation(db, lead, state);
+  if (!checked.ok) return checked;
+  if (lead.invitedAt) return { ok: true, detail: { recorded: false, invitedAt: lead.invitedAt } };
+  const at = now.toISOString();
+  // The prospect trigger updates the lead in the same transaction. When
+  // there is no prospect, the lead alone supplies the event for HighLevel.
+  const query = lead.prospectId
+    ? db.from("prospects").update({ invited_at: at }).eq("id", lead.prospectId).is("lost_at", null).is("converted_user_id", null)
+    : db.from("leads").update({ invited_at: at }).eq("id", lead.id).is("signed_at", null).is("prospect_id", null);
+  if (lead.salesperson) query.eq("salesperson", lead.salesperson);
+  else if (!lead.prospectId) query.is("salesperson", null);
+  const { data, error } = await query.is("invited_at", null).select("id").maybeSingle();
+  if (error) throw new Error("Could not save the invitation");
+  if (!data) return { ok: false, status: 409, code: "changed", message: "Refresh this lead before recording an invitation." };
+  if (lead.prospectId) {
+    const { error: auditError } = await db.from("team_audit").insert({
+      actor: member.userId, kind: "prospect_invited", prospect_id: lead.prospectId, member_handle: member.handle,
+    });
+    if (auditError) throw new Error("Could not record the invitation audit");
+  }
+  return { ok: true, detail: { recorded: true, invitedAt: at } };
 }
 
 /**
@@ -430,25 +471,9 @@ export async function markLeadInvited(db: SupabaseClient, lead: Lead, now: Date)
  * HighLevel webhook uses: team_settings.last_sales_assigned). Run by the cron.
  */
 export async function assignWaitingLeads(db: SupabaseClient, now: Date): Promise<number> {
-  const open = await rows(db.from("leads").select("id, prospect_id").is("salesperson", null).is("signed_at", null).neq("stage", "archived").limit(200), "leads");
-  if (open.length === 0) return 0;
-  const { state, records } = await loadTeam(db);
-  const handleOf = new Map([...records.entries()].filter(([, r]) => r.userId).map(([h, r]) => [r.userId as string, h]));
-  let assigned = 0;
-  for (const row of open) {
-    const { data: settings } = await db.from("team_settings").select("last_sales_assigned").eq("id", true).maybeSingle();
-    const lastSales = settings?.last_sales_assigned ? (handleOf.get(settings.last_sales_assigned as string) ?? null) : null;
-    const choice = chooseSalesperson(state.members, { hint: null, partnerSalesperson: null, lastSales });
-    if (!choice.handle) break;
-    const { data: claimed, error } = await db.from("leads").update({ salesperson: choice.handle, assigned_at: now.toISOString() }).eq("id", row.id).is("salesperson", null).select("id").maybeSingle();
-    if (error) continue;
-    if (!claimed) continue;
-    assigned += 1;
-    const userId = records.get(choice.handle)?.userId;
-    if (choice.how === "round_robin" && userId) await db.from("team_settings").update({ last_sales_assigned: userId }).eq("id", true);
-    await db.from("team_audit").insert({ actor: null, kind: "client_assigned", prospect_id: str(row.prospect_id), member_handle: choice.handle, detail: { lead: row.id, auto: true, how: choice.how } });
-  }
-  return assigned;
+  const { data, error } = await db.rpc("route_waiting_leads", { p_at: now.toISOString() });
+  if (error || typeof data !== "number") throw new Error("Could not route unassigned leads");
+  return data;
 }
 
 // ── The lead autopilot's settings ───────────────────────────────────────

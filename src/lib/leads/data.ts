@@ -45,7 +45,7 @@ export interface LeadData {
   note(id: string, text: string): Promise<LeadActionOutcome>;
   move(id: string, to: PersonStage): Promise<LeadActionOutcome>;
   assign(id: string, to: string | null): Promise<LeadActionOutcome>;
-  invited(id: string): Promise<void>;
+  invited(id: string, state: string): Promise<LeadActionOutcome>;
   suggest(id: string): Promise<LeadDraftOutcome & { demoDraft?: boolean }>;
   autopilot(): Promise<AutopilotView>;
   saveAutopilot(patch: Partial<LeadAutopilotSettings>): Promise<LeadActionOutcome>;
@@ -245,6 +245,7 @@ export function createDemoLeadData(viewer: Viewer | null, locale: StaffLocale): 
       save((a) => {
         a.invited[id] ??= now().toISOString();
       });
+      return { ok: true };
     },
     async suggest(id) {
       try {
@@ -308,9 +309,7 @@ export function createDatabaseLeadData(locale: StaffLocale): LeadData {
     note: (id, text) => act({ action: "note", id, text }),
     move: (id, to) => act({ action: "stage", id, to }),
     assign: (id, to) => act({ action: "assign", id, to }),
-    async invited(id) {
-      await call("/api/staff/leads", { action: "invited", id, locale });
-    },
+    invited: (id, state) => act({ action: "invited", id, state, confirmed: true }),
     async suggest(id) {
       const answer = await call("/api/staff/leads", { action: "suggest", id, locale });
       return answer.data as unknown as LeadDraftOutcome;

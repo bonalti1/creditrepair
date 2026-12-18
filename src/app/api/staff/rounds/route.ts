@@ -39,6 +39,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, outcomes });
   } catch (error) {
     await reportError(error, { where: "api/staff/rounds", userId: member.userId });
-    return NextResponse.json({ error: "The send stopped. Letters that went out are recorded; send again to continue." }, { status: 500 });
+    return NextResponse.json({ error: "Submission stopped. Check each letter with the provider before retrying." }, { status: 500 });
   }
 }

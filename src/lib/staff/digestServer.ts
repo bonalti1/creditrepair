@@ -1,3 +1,7 @@
+import { loadLeads } from "../leads/inboxServer";
+import { loadContentSummary, loadVideoSummary, openEscalations, waitingPartners } from "../control/server";
+import { loadWebinarOperations } from "../webinars/operations";
+import { can } from "./permissions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { availabilityFromEnv } from "../autopilot/channels";
 import { loadAutopilotSettings } from "../autopilot/store";
@@ -142,10 +146,23 @@ export async function runStaffDigests(db: SupabaseClient, now: Date = new Date()
   const { data: bookRows } = await db.from("furnishers").select("*");
   const furnishers = ((bookRows as Row[] | null) ?? []).map(furnisherFromRow);
 
+  const salesDue = due.some(({member}) => member.role === "sales" || member.role === "admin");
+  const contentDue = due.some(({member}) => member.role !== "sales");
+  // Read shared sources once. morningSummary scopes the records again per viewer.
+  // A failed core read must not produce an all-clear or claim the day.
+  const [leads, escalations, partnerNotes, webinars, content, video] = await Promise.all([
+    salesDue ? loadLeads(db) : null, due.some(({member}) => member.role === "admin") ? openEscalations(db) : [],
+    waitingPartners(db), salesDue ? loadWebinarOperations(db, now) : null,
+    contentDue ? loadContentSummary(db, now) : null, contentDue ? loadVideoSummary(db) : null,
+  ]);
   for (const { member, prefs, day } of due) {
     const viewer = { handle: member.handle, name: member.name, role: member.role as "admin" | "specialist" | "sales" };
     // In the member's language: their saved choice, else English (the cron has no browser to ask).
-    const text = morningSummary(viewer, clients, now, { furnishers, autopilot: { settings, channels } }, base, prefs.locale ?? DEFAULT_STAFF_LOCALE);
+    const editor = { approve: can(viewer.role, "content.approve"), edit: can(viewer.role, "content.edit"), handle: viewer.handle };
+    const text = morningSummary(viewer, clients, now, { furnishers, autopilot: { settings, channels } }, base, prefs.locale ?? DEFAULT_STAFF_LOCALE, {
+      leads, escalations, partnerNotes, webinars, content: content ? { summary: content, viewer: editor } : null,
+      video: video ? { summary: video, viewer: editor } : null,
+    });
     const choice = digestChannel(prefs.digestChannel, member, channels, now);
     if (!choice.channel) {
       summary.noChannel += 1;

@@ -101,6 +101,18 @@ export interface SyncRun {
 
 /** Everything the Ads Manager knows about the account, as cached in the database (or the demo's sample). */
 export interface AdsSnapshot {
+  /** Aggregates for this lead cohort only. No charge IDs or client amounts. */
+  acquisition?: {
+    since: string;
+    until: string;
+    firstPayments: number;
+    netCents: number;
+    awaiting: number;
+    byAd: Record<string, { netCents: number; awaiting: number; atRisk: boolean }>;
+  };
+  /** Reference clock, including when looking at a historical window. */
+  asOf?: string;
+  disconnected?: boolean;
   platform: "meta";
   account: AdAccount | null;
   campaigns: AdCampaign[];
@@ -158,6 +170,7 @@ export type Platform = (typeof PLATFORMS)[number];
 
 /** A video brief made from an ad copy draft (ads_briefs), for Video Studio. */
 export interface AdBrief {
+  aiDraft?: boolean;
   /** Older browser-only briefs kept the title alone. */
   copy?: import("./copy").AdCopyOutput;
   id: string;

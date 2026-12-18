@@ -485,6 +485,15 @@ describe("HighLevel's Conversations API: behind a switch, off by default", () =>
     expect(conversationProvider({})).toBeNull();
   });
 
+  it("shows an unavailable connection for a wrong contact, location or unexpected provider body", async () => {
+    for (const body of [{}, { conversations: [{ id: "wrong", contactId: "other" }] }, { conversations: [{ id: "wrong", locationId: "other" }] }]) {
+      const fetcher = vi.fn(async () => Response.json(body));
+      const provider = highlevelConversations({ HIGHLEVEL_API_TOKEN: "test", HIGHLEVEL_LOCATION_ID: "location" }, fetcher);
+      expect((await provider.messages("hlDemo0152")).ok).toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("reads (never sends) with a mocked HighLevel", async () => {
     const fetcher = vi.fn(async (url: string) =>
       new Response(

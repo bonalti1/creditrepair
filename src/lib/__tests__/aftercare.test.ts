@@ -389,13 +389,20 @@ describe("ITIN clients", () => {
 
 describe("graduation", () => {
   it("is offered as 'done' only when nothing the client marked is still waiting", () => {
-    expect(graduationStatus({ facts: facts(), markedStillReported: 0, graduation: null, now: NOW }).kind).toBe("ready");
+    const resolved = facts({ latestReconciledReportAt: ago(3), review: { total: 7, reviewed: 7, confirmed: 0, finishedAt: ago(50) } });
+    const status = (extra: Partial<CaseFacts>) => graduationStatus({ facts: { ...resolved, ...extra }, markedStillReported: 0, graduation: null, now: NOW }).kind;
+    expect(status({})).toBe("ready");
+    expect(status({ review: facts().review })).toBe("can_choose");
+    expect(status({ latestReconciledReportAt: null })).toBe("can_choose");
+    expect(status({ latestReconciledReportAt: ago(10) })).toBe("can_choose");
+    expect(status({ openRound: true })).toBe("can_choose");
+    expect(status({ review: { total: 0, reviewed: 0, confirmed: 0, finishedAt: null } })).toBe("ready");
     expect(graduationStatus({ facts: facts(), markedStillReported: 2, graduation: null, now: NOW }).kind).toBe("can_choose");
     // Inside the response window the round is still being answered.
     const fresh = facts({ rounds: [{ number: 1, preparedAt: ago(7), mailedAt: ago(5), letters: [], answers: [] }] });
     expect(graduationStatus({ facts: fresh, markedStillReported: 0, graduation: null, now: NOW }).kind).toBe("can_choose");
     // Nothing marked at all: nothing to dispute.
-    expect(graduationStatus({ facts: facts({ rounds: [], review: { total: 4, reviewed: 4, confirmed: 0, finishedAt: ago(40) } }), markedStillReported: 0, graduation: null, now: NOW }).kind).toBe("ready");
+    expect(graduationStatus({ facts: facts({ rounds: [], latestReconciledReportAt: ago(56), review: { total: 4, reviewed: 4, confirmed: 0, finishedAt: ago(40) } }), markedStillReported: 0, graduation: null, now: NOW }).kind).toBe("ready");
     // Inside the cancellation window the client cancels instead.
     const inWindow: AgreementRecord = { ...SIGNED, signedAt: ago(1), disclosureAcknowledgedAt: ago(1), cancellationDeadline: new Date(NOW.getTime() + 2 * DAY).toISOString() };
     expect(graduationStatus({ facts: facts({ agreement: inWindow }), markedStillReported: 0, graduation: null, now: NOW }).kind).toBe("not_available");

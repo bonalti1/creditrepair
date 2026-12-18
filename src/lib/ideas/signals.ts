@@ -1,3 +1,4 @@
+import { adSnapshot } from "../control/acquisition";
 import type { AdsSummary } from "../ads/report";
 import type { ContentSummary } from "../control/content";
 import type { SeoSummary } from "../control/marketing";
@@ -233,6 +234,7 @@ const ADS: SignalSource = {
     ads_signed_week: { unit: "count", window: "7d", better: "up" },
     ads_cost_per_lead: { unit: "cents", window: "7d", better: "down" },
     ads_signed_rate: { unit: "percent", window: "7d", better: "up" },
+    ads_first_payments: { unit: "count", window: "7d", better: "up" },
     ads_to_turn_off: { unit: "count", window: "now", better: "down" },
   },
   labels: {
@@ -241,6 +243,7 @@ const ADS: SignalSource = {
       ads_signed_week: "Clients who signed from ads this week",
       ads_cost_per_lead: "Cost per lead from ads (Credalti's count)",
       ads_signed_rate: "Ad leads who signed",
+      ads_first_payments: "First Complete payments this week from paid Meta leads of any age",
       ads_to_turn_off: "Ads to turn off that still spend",
     },
     es: {
@@ -248,18 +251,20 @@ const ADS: SignalSource = {
       ads_signed_week: "Clientes de anuncios que firmaron esta semana",
       ads_cost_per_lead: "Costo por prospecto de anuncios (cuenta de Credalti)",
       ads_signed_rate: "Prospectos de anuncios que firmaron",
+      ads_first_payments: "Primeros pagos de Complete esta semana de prospectos de anuncios de Meta de cualquier fecha",
       ads_to_turn_off: "Anuncios por apagar que siguen gastando",
     },
   },
-  collect({ extra }) {
+  collect({ extra, now }) {
     const ads = extra?.[ADS_SIGNAL_ID] as AdsSignalInput | null | undefined;
-    if (!ads || ads.sample || ads.spend7dCents === null) return {};
+    if (!ads || adSnapshot(ads, now, false) !== "current") return {};
     const leads = ads.leads7d;
     return {
       ads_leads_week: leads,
       ads_signed_week: ads.signed7d,
       ads_cost_per_lead: ads.costPerLead7dCents,
       ads_signed_rate: leads && ads.signed7d !== null ? ads.signed7d / leads : null,
+      ads_first_payments: ads.firstPayments7d ?? null,
       ads_to_turn_off: ads.turnOff,
     };
   },

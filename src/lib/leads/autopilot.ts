@@ -195,6 +195,8 @@ export function decideAutoReply(input: DecisionInput): AutoDecision {
   if (!last) return { action: "skip", reason: "no_message" };
   if (last.role !== "user") return { action: "skip", reason: "answered" };
   const inboundAt = last.at;
+  // A returning form is for staff review only. Never resume an old chat.
+  if (lead.reenteredAt && inboundAt <= lead.reenteredAt) return { action: "skip", reason: "person" };
   if (!settings.enabledAt || inboundAt < settings.enabledAt) return { action: "skip", reason: "before_on" };
   if (now.getTime() - Date.parse(inboundAt) < settings.replyDelaySeconds * 1000) return { action: "skip", reason: "too_soon" };
   const dedupeKey = autoDedupeKey(lead.id, inboundAt);

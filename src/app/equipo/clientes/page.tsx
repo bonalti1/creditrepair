@@ -64,7 +64,7 @@ function ClientList() {
   const stageParam = params.get("etapa") ?? "";
   const stage = (STAGE_ORDER as readonly string[]).includes(stageParam) ? (stageParam as Stage) : "";
   const noticeParam = params.get("aviso") ?? "";
-  const noticeFilter = noticeParam === "alguno" ? "any" : (EXCEPTION_KINDS as readonly string[]).includes(noticeParam) ? noticeParam : "";
+  const noticeFilter = noticeParam === "pagos" && can("billing.view") ? "payments" : noticeParam === "alguno" ? "any" : (EXCEPTION_KINDS as readonly string[]).includes(noticeParam) ? noticeParam : "";
   const filters = {
     mine: seesAll && mine,
     query,
@@ -100,7 +100,8 @@ function ClientList() {
 
   if (!ready || !viewer) return null;
 
-  const shown = filterRows(rows, filters, viewer).filter((r) => !optionFilter || clientOption(r.client) === optionFilter);
+  const activeOnly = params.get("activos") === "1" && filters.assigned === "none";
+  const shown = filterRows(rows, filters, viewer).filter(({client:c}) => !activeOnly || (c.signedUpAt && c.agreementSignedAt && !c.agreementCancelledAt && !c.serviceEndRequestedAt && !c.graduation)).filter((r) => !optionFilter || clientOption(r.client) === optionFilter);
   const base = filterRows(rows, { mine: filters.mine }, viewer);
   const chosen = shown.filter((r) => selected.has(r.client.id));
   const canAssign = can("clients.assign");
@@ -248,8 +249,10 @@ function ClientList() {
             <option key={o} value={o === "diy" ? "diy" : "complete"}>{OPTION_NAME[o][locale]}</option>
           ))}
         </select>
+        {activeOnly && <button type="button" className={control} onClick={() => setParam("activos","")}>{t("Solo activos ×","Active only ×")}</button>}
         <select aria-label={t("Avisos", "Notices")} className={control} value={noticeParam} onChange={(e) => setParam("aviso", e.target.value)}>
           <option value="">{t("Con o sin avisos", "With or without notices")}</option>
+          {can("billing.view") && <option value="pagos">{t("Avisos de pago", "Payment notices")}</option>}
           <option value="alguno">{t("Necesita una persona", "Needs a person")}</option>
           {EXCEPTION_KINDS.map((k) => (
             <option key={k} value={k}>{EXCEPTION_LABEL[k]}</option>

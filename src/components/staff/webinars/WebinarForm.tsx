@@ -27,7 +27,7 @@ export function slugify(text: string): string {
 }
 
 function initial(w: Webinar | null): WebinarInputForm {
-  if (!w) return { id: null, slug: "", titleEn: "", titleEs: "", host: "", day: "", time: "19:00", durationMinutes: 60, language: "es", topic: "", campaignTag: null, keyword: "CREDIT", links: {}, replayUrl: null, campaignId: null, liveRoom: true, recordClass: true };
+  if (!w) return { id: null, slug: "", titleEn: "", titleEs: "", host: "", day: "", time: "19:00", durationMinutes: 60, language: "es", topic: "", campaignTag: null, keyword: "CREDIT", links: {}, replayUrl: null, campaignId: null, liveRoom: true, recordClass: false };
   const { day, time } = isoToTexas(w.startsAt);
   return { id: w.id, slug: w.slug, titleEn: w.title.en, titleEs: w.title.es, host: w.host, day, time, durationMinutes: w.durationMinutes, language: w.language, topic: w.topic, campaignTag: w.campaignTag, keyword: w.keyword, links: { ...w.links }, replayUrl: w.replayUrl, campaignId: w.campaignId, liveRoom: w.liveRoom, recordClass: w.recordClass };
 }
@@ -130,8 +130,8 @@ export default function WebinarForm({ data, webinar, campaigns, onSaved, onCance
             <input type="checkbox" className="mt-1 h-5 w-5" checked={form.recordClass} onChange={(e) => set({ recordClass: e.target.checked })} data-testid="record-class" />
             <span className="text-[14px] text-slate-700">
               {t(
-                "Grabar la clase. Todos ven el aviso «Esta clase se graba». Se puede apagar también durante la clase, desde el estudio.",
-                "Record the class. Everyone sees the notice \"This class is recorded\". It can also be switched off during the class, from the studio.",
+                "Grabar la clase. Antes de activarlo, confirma el aviso, los permisos y cómo se conservará la grabación. Verifica el archivo en Daily.",
+                "Record this class. Confirm notice, permissions and retention before enabling. Verify the recording in Daily.",
               )}
             </span>
           </label>

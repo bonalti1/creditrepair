@@ -428,6 +428,11 @@ describe("webinars: the live funnel's tags, read generically", () => {
     const base: FunnelLead = { id: "l1", name: "Rosa M.", phone: null, createdAt: new Date(S + 10 * 60_000).toISOString(), source: "webinar", keyword: "CREDIT", campaign: null, webinarId: null, utmSource: null, utmCampaign: null, adCampaignId: null, fromMeta: false, clientUserId: null, signupStarted: false, signedAt: null, lastMessage: null };
     const w = webinar();
     expect(leadFromWebinar(base, w, new Set())).toBe(true);
+    const repeated = { ...base, phone: "+17135550142" };
+    const prior = new Set(["+17135550142"]);
+    expect(leadFromWebinar({ ...repeated, webinarId: "other" }, w, prior)).toBe(false);
+    expect(leadFromWebinar({ ...repeated, campaign: "different-event" }, w, prior)).toBe(false);
+    expect(leadFromWebinar({ ...repeated, createdAt: new Date(S + 4 * DAY).toISOString() }, w, prior)).toBe(false);
     expect(leadFromWebinar({ ...base, createdAt: new Date(S - 3 * DAY).toISOString() }, w, new Set())).toBe(false);
     expect(leadFromWebinar({ ...base, keyword: null, source: "whatsapp", phone: "+17135550142", createdAt: new Date(S - 3 * DAY).toISOString() }, w, new Set(["+17135550142"]))).toBe(true);
     expect(leadFromWebinar({ ...base, keyword: null, source: "whatsapp", campaign: "WEBINAR-TEST-1" }, w, new Set())).toBe(true);

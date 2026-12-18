@@ -42,7 +42,8 @@ export interface AdRow {
   verdict: VerdictResult;
   /** What Meta's results mean for this ad (its ad set's goal). */
   resultKind: ResultKind;
-  /** On in Meta and spent on the last day of data or the day before. */
+  netCents: number | null;
+  /** Active, recently synced and spent today or yesterday. */
   stillSpending: boolean;
   /** "Turn off" and still spending: a person should look today. */
   needsYou: boolean;
@@ -77,7 +78,9 @@ export type NextInsight =
 
 export interface AdsReport {
   window: AdWindow;
-  /** The last day with any Meta data (the sync's "until"). */
+  current: boolean;
+  acquisition?: AdsSnapshot["acquisition"];
+  /** The last day with any Meta row, which can precede the last successful sync. */
   dataUntil: string | null;
   totals: Metrics & { metaUnknownLeads: number; metaUnknownSigned: number };
   campaigns: CampaignRow[];
@@ -139,7 +142,15 @@ export function buildReport(snapshot: AdsSnapshot, leads: readonly AdLead[], win
   const index = attributionIndex(snapshot);
   const credited = creditLeads(leads, index, (l) => inWindow(dayInZone(l.createdAt, tz), window));
   const dataUntil = snapshot.days.reduce<string | null>((max, d) => (max === null || d.day > max ? d.day : max), null);
-  const recent = dataUntil ? addDays(dataUntil, -1) : null;
+  const today = snapshot.asOf ? dayInZone(snapshot.asOf, tz) : window.until;
+  const recent = addDays(today, -1);
+  const syncTime = Date.parse(snapshot.syncedAt ?? "");
+  const referenceTime = snapshot.asOf ? Date.parse(snapshot.asOf) : Date.parse(today + "T23:59:59Z");
+  const age = referenceTime - syncTime;
+  const current = !snapshot.disconnected && snapshot.account?.currency === "USD"
+    && age >= -60_000 && age <= 86_400_000 && snapshot.lastRun?.ok === true
+    && !!snapshot.lastRun.until && snapshot.lastRun.until >= recent;
+  const acquisition = snapshot.acquisition?.since === window.since && snapshot.acquisition.until === window.until ? snapshot.acquisition : undefined;
 
   const windowDays = snapshot.days.filter((d) => inWindow(d.day, window));
   const byAd = new Map<string, AdDay[]>();
@@ -160,16 +171,23 @@ export function buildReport(snapshot: AdsSnapshot, leads: readonly AdLead[], win
     const adset = adsets.get(ad.adsetId) ?? null;
     const resultKind = adset?.resultKind ?? "results";
     // Meta's results judge an ad only when they are leads or conversations; clicks and page views are not leads.
-    const verdict = adVerdict({ spendCents: metrics.spendCents, results: LEAD_LIKE.includes(resultKind) ? metrics.results : null, leads: metrics.leads, signed: metrics.signed, payers: metrics.payers, daysWithSpend: metrics.daysWithSpend }, rules);
+    const cash = acquisition?.byAd[ad.id];
+    const verdict = adVerdict({
+      ...metrics, results: LEAD_LIKE.includes(resultKind) ? metrics.results : null,
+      netCents: cash?.netCents, awaiting: cash?.awaiting ?? Math.max(0, metrics.signed - metrics.payers),
+      atRisk: cash?.atRisk, unavailable: !current,
+    }, rules);
     const campaign = campaigns.get(ad.campaignId) ?? null;
     const last = lastSpend.get(ad.id) ?? null;
     const delivering = ON(ad.status) && (!adset || ON(adset.status)) && (!campaign || ON(campaign.status));
-    const stillSpending = delivering && last !== null && recent !== null && last >= recent;
+    const stillSpending = current && window.until === today && snapshot.account?.status === "active" &&
+      delivering && last !== null && last >= recent && last <= today;
     rows.push({
       ad,
       adset,
       campaign,
       metrics,
+      netCents: cash?.netCents ?? null,
       verdict,
       resultKind,
       stillSpending,
@@ -181,7 +199,10 @@ export function buildReport(snapshot: AdsSnapshot, leads: readonly AdLead[], win
   rows.sort(
     (a, b) =>
       VERDICT_RANK[a.verdict.verdict] - VERDICT_RANK[b.verdict.verdict] ||
-      (a.metrics.costPerPayerCents ?? Number.MAX_SAFE_INTEGER) - (b.metrics.costPerPayerCents ?? Number.MAX_SAFE_INTEGER) ||
+      (a.metrics.payers && b.metrics.payers
+        ? a.metrics.spendCents * b.metrics.payers - b.metrics.spendCents * a.metrics.payers
+        : b.metrics.payers - a.metrics.payers) ||
+      b.metrics.payers - a.metrics.payers ||
       (a.verdict.costPerResultCents ?? Number.MAX_SAFE_INTEGER) - (b.verdict.costPerResultCents ?? Number.MAX_SAFE_INTEGER) ||
       b.metrics.signed - a.metrics.signed ||
       b.metrics.spendCents - a.metrics.spendCents,
@@ -217,6 +238,8 @@ export function buildReport(snapshot: AdsSnapshot, leads: readonly AdLead[], win
   const winners = rows.filter((r) => r.verdict.verdict === "winner").slice(0, 6);
   return {
     window,
+    current,
+    acquisition,
     dataUntil,
     totals: { ...totals, metaUnknownLeads: credited.metaUnknown.leads, metaUnknownSigned: credited.metaUnknown.signed },
     campaigns: tree,
@@ -329,6 +352,10 @@ export interface AdsSummary {
   leads7d: number | null;
   signed7d: number | null;
   payers7d: number | null;
+  firstPayments7d?: number | null;
+  awaiting7d?: number | null;
+  cohortNetCents?: number | null;
+  fresh?: boolean;
   costPerPayer7dCents: number | null;
   costPerLead7dCents: number | null;
   /** Ads marked "Turn off" that are still spending. */
@@ -344,8 +371,12 @@ export function adsSummary(report: AdsReport | null, input: { connected: boolean
     leads7d: report.totals.leads,
     signed7d: report.totals.signed,
     payers7d: report.totals.payers,
+    firstPayments7d: report.acquisition?.firstPayments ?? null,
+    awaiting7d: report.acquisition?.awaiting ?? null,
+    cohortNetCents: report.acquisition?.netCents ?? null,
+    fresh: report.current,
     costPerPayer7dCents: report.totals.costPerPayerCents,
     costPerLead7dCents: report.totals.costPerLeadCents,
-    turnOff: report.needsYou.length,
+    turnOff: report.current ? report.needsYou.length : null,
   };
 }

@@ -1,3 +1,4 @@
+import { readPages } from "@/lib/staff/pages";
 import { NextResponse } from "next/server";
 import { safeBeat } from "@/lib/control/heartbeat";
 import { reportSource } from "@/lib/monitoring";
@@ -30,14 +31,13 @@ export async function POST(req: Request) {
   const db = getAdminClient();
   if (!db) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
 
-  const { data: dueRounds, error } = await db
+  const dueRounds = await readPages(db
     .from("attack_rounds")
     .select("id, user_id, round_number")
     .eq("status", "mailed")
     .lte("next_round_due_at", new Date().toISOString())
-    .order("next_round_due_at")
-    .limit(50);
-  if (error) {
+    .order("next_round_due_at"), "attack_rounds").catch(() => null) as {id: string; user_id: string; round_number: number}[] | null;
+  if (!dueRounds) {
     await safeBeat(db, "rounds", new Date(), { ok: false, error: "rounds_read_failed" });
     return NextResponse.json({ error: "rounds_read_failed" }, { status: 500 });
   }
@@ -93,7 +93,7 @@ export async function POST(req: Request) {
       const result = await importReportForUser(db, round.user_id, raw, expected);
 
       const { data: completed, error: completeError } = await db.from("attack_rounds")
-        .update({ status: "complete" }).eq("id", round.id).eq("status", "mailed").select("id").maybeSingle();
+        .update({ status: "complete", responded_at: new Date().toISOString() }).eq("id", round.id).eq("status", "mailed").select("id").maybeSingle();
       if (completeError || !completed) throw new Error("Could not close the round.");
 
       // The client hears about the new report from the import itself: a factual

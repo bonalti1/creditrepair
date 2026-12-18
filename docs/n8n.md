@@ -148,14 +148,12 @@ Launch readiness marks a required one as missing (never ran), late (no good
 run in three of its intervals) or failing (the last run failed). The
 Overview's Tech health card keeps reading the leads job's own heartbeat.
 
-## Workflow 2 (optional): notification relays
+## Retired workflow 2
 
-For ad-hoc messages (e.g. manual "attack ready" nudges), call
-(these go straight to WhatsApp, outside the autopilot's outbound log, so they
-do not check opt-outs or quiet hours: prefer the autopilot for anything
-recurring),
-`POST {APP_URL}/api/webhooks/n8n` with the same secret header and body
-`{ "action": "attack_ready" | "day40_reengage", "userId": "...", ... }`.
+Remove calls to `/api/webhooks/n8n`. The legacy manual notification relay
+returns HTTP 410 for authenticated callers. Verified report and round events
+already enter the normal outbound queue. The autopilot checks opt-outs, quiet
+hours, daily limits and channel permissions before sending them.
 
 ## Inbound WhatsApp
 

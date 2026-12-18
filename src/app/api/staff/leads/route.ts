@@ -51,7 +51,7 @@ const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("note"), id, text: z.string().min(2).max(2000), locale }).strict(),
   z.object({ action: z.literal("stage"), id, to: z.enum(PERSON_STAGES), locale }).strict(),
   z.object({ action: z.literal("assign"), id, to: z.string().regex(/^[a-z0-9-]{2,30}$/).nullable(), locale }).strict(),
-  z.object({ action: z.literal("invited"), id, locale }).strict(),
+  z.object({ action: z.literal("invited"), id, state: z.string().regex(/^[A-Z]{2}$/), confirmed: z.literal(true), locale }).strict(),
   z.object({ action: z.literal("suggest"), id, locale, viewAs: z.enum(["admin", "specialist", "sales"]).optional() }).strict(),
 ]);
 
@@ -129,7 +129,7 @@ export async function POST(req: Request) {
         result = await assignLead(db, { lead, member, to: input.to, canAssignOthers: can(member.role, "clients.assign"), locale: lang, now });
         break;
       case "invited":
-        result = await markLeadInvited(db, lead, now);
+        result = await markLeadInvited(db, lead, now, input.state, member);
         break;
       case "suggest": {
         const reader = await getServerSupabase();

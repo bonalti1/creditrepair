@@ -239,7 +239,10 @@ export function planNextRound(input: RoundPlanInput): NextRoundPlan | null {
     const mailed = Date.parse(String(letter.mailed_at));
     if (!Number.isFinite(mailed) || mailed < (latest.get(fp) ?? 0)) continue;
     latest.set(fp, mailed);
-    const verified = link.outcome === "verified" && Date.parse(String(link.outcome_at)) >= mailed
+    const replied = String(link.outcome_replied_on ?? "").slice(0, 10);
+    const verified = link.outcome === "verified" && !!link.outcome_intake_id && !!link.outcome_reviewed_by
+      && /^\d{4}-\d{2}-\d{2}$/.test(replied) && replied >= new Date(mailed).toISOString().slice(0, 10)
+      && Date.parse(String(link.outcome_at)) >= mailed && Date.parse(replied) <= Date.parse(String(link.outcome_at))
       && letter.mail_status !== "returned" && letter.mail_status !== "undeliverable";
     evidence.set(fp, { verified });
   }

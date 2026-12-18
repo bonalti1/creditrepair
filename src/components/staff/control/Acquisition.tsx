@@ -68,16 +68,22 @@ export default function Acquisition({ demo, launch, leads, extras, now }: Props)
           )}
         </div>
         <div className={pane}>
-          <h3 className={title}>{t("3. Prospectos de Meta · 7 días", "3. Meta leads · Last 7 days")}</h3>
+          <h3 className={title}>{t("3. Anuncios de Meta · 7 días", "3. Paid Meta · Last 7 days")}</h3>
           {ads && (status === "current" || status === "sample") ? (
             <p className="mt-1 tabular-nums">
-              {t(`${ads.leads7d} prospectos · ${ads.signed7d} firmaron · ${ads.payers7d} pagaron`, `${ads.leads7d} leads · ${ads.signed7d} signed · ${ads.payers7d} paid`)}
+              {t(`${ads.leads7d} prospectos nuevos · ${ads.signed7d} firmaron · ${ads.payers7d} pagaron`, `${ads.leads7d} new leads · ${ads.signed7d} signed · ${ads.payers7d} paid`)}
+              {!!ads.awaiting7d && <span className="block">{t(`${ads.awaiting7d} firmas recientes sin primer pago`, `${ads.awaiting7d} recent signers awaiting first payment`)}</span>}
+              {ads.cohortNetCents != null && <span className="block">{t("Cobros netos de este grupo", "Net collected from these leads")} · {money(ads.cohortNetCents)}</span>}
               {ads.costPerPayer7dCents != null && !!ads.payers7d && <span className="block">{money(ads.costPerPayer7dCents)} {t("por cliente que pagó", "per paying client")}</span>}
+              {ads.firstPayments7d != null && <span className="mt-2 block font-medium text-slate-800">{t(`${ads.firstPayments7d} primeros pagos en 7 días, incluidos prospectos anteriores`, `${ads.firstPayments7d} first payments in 7 days, including older leads`)}</span>}
             </p>
           ) : (
             <p className="mt-1">{status === "stale" ? t("Datos desactualizados. Actualiza Meta antes de decidir.", "Refresh the Meta data before making a decision.") : status === "disconnected" ? t("Sin conexión a Meta Ads.", "Meta Ads is disconnected.") : missing}</p>
           )}
-          <Link href="/equipo/anuncios" className={`mt-auto ${action}`}>{t("Ver resultados", "See results")} ›</Link>
+          <div className="mt-auto flex flex-wrap gap-x-4">
+            <Link href="/equipo/anuncios?dias=30" className={action}>{t("Ver 30 días", "See 30 days")} ›</Link>
+            <Link href="/equipo/anuncios?dias=90" className={action}>{t("Ver 90 días", "See 90 days")} ›</Link>
+          </div>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-3 bg-slate-50 px-4 py-1 sm:px-5">

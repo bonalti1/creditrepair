@@ -502,7 +502,7 @@ describe("intake: bureau letters (optional)", () => {
     expect(decideLetter({ nope: 1 }, items, NOW).status).toBe("read");
   });
 
-  it("only 'more information' or 'frivolous' needs a person", () => {
+  it("prioritizes requests while routing all unmatched replies to a person", () => {
     const more = decideLetter(letter({ items: [{ ...letter().items[0]!, outcome: "more_info_requested" }] }), items, NOW);
     expect(more.status).toBe("needs_person");
     expect(decideLetter(letter({ generalNotice: "frivolous" }), items, NOW).status).toBe("needs_person");
@@ -511,7 +511,7 @@ describe("intake: bureau letters (optional)", () => {
       { id: "a", kind: "bureau_letter", at: NOW.toISOString(), status: "read", simulated: false, reasons: ["x"] },
       { id: "b", kind: "bureau_letter", at: NOW.toISOString(), status: "needs_person", simulated: false, reasons: ["piden más"] },
     ];
-    expect(intakeExceptions(records, "c1").map((e) => e.key)).toEqual(["bureau_letter_needs_person:b"]);
+    expect(intakeExceptions(records, "c1").map((e) => e.key)).toEqual(["bureau_letter_needs_person:a", "bureau_letter_needs_person:b"]);
   });
 
   it("an SSN in the reading throws it away", () => {

@@ -22,6 +22,8 @@ export interface TodayActions {
 }
 
 const KIND_TONE: Record<TodayItem["kind"], string> = {
+  webinar: "bg-amber-100 text-blue-900",
+  fulfillment: "bg-blue-50 text-blue-700",
   escalation: "bg-red-50 text-red-700",
   lead_handoff: "bg-red-50 text-red-700",
   lead_waiting: "bg-amber-100 text-blue-900",
@@ -46,6 +48,8 @@ function Row({ item, index, now, actions }: { item: TodayItem; index: number; no
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const kindLabel: Record<TodayItem["kind"], string> = {
+    webinar: "Webinar",
+    fulfillment: t("Servicio", "Fulfillment"),
     escalation: t("Para el dueño", "For the owner"),
     lead_handoff: t("Prospecto · una persona", "Lead · needs a person"),
     lead_waiting: t("Prospecto esperando", "Lead waiting"),
@@ -174,6 +178,7 @@ function Row({ item, index, now, actions }: { item: TodayItem; index: number; no
 
 export default function TodayList({ items, now, actions }: { items: TodayItem[]; now: Date; actions: TodayActions }) {
   const t = useTx();
+  const [shown, setShown] = useState(30);
   if (items.length === 0) {
     return (
       <div className="card" data-testid="today-empty">
@@ -184,12 +189,15 @@ export default function TodayList({ items, now, actions }: { items: TodayItem[];
     );
   }
   return (
-    <ol className="card overflow-hidden" data-testid="today-list">
-      {items.map((item, i) => (
+    <><ol className="card overflow-hidden" data-testid="today-list">
+      {items.slice(0, shown).map((item, i) => (
         <SafeBoundary key={item.key}>
           <Row item={item} index={i} now={now} actions={actions} />
         </SafeBoundary>
       ))}
     </ol>
+    {items.length > shown && <button type="button" className={SECONDARY_BUTTON_COMPACT + " mt-3"} onClick={() => setShown(s => s + 30)}>
+      {t("Ver más", "Show more")} · {items.length - shown}
+    </button>}</>
   );
 }

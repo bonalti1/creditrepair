@@ -251,7 +251,11 @@ export function applyVideoAction(projects: readonly VideoProject[], action: Vide
         if (patch.language !== "en" && patch.language !== "es") return fail("bad_input");
         next.language = patch.language;
       }
-      if (patch.brief !== undefined) next.brief = cleanBrief({ ...current.brief, ...patch.brief }, current.title);
+      // A project from Ads must keep the ad checks through every edit.
+      if (patch.brief !== undefined) {
+        const { source, ref } = current.brief;
+        next.brief = cleanBrief({ ...current.brief, ...patch.brief, source, ref }, current.title);
+      }
       if (patch.plan !== undefined) {
         next.plan = cleanPlan(patch.plan, current.plan);
         // Once a person edits Alti's script or shots, they are the person's.
@@ -354,6 +358,7 @@ export function applyVideoAction(projects: readonly VideoProject[], action: Vide
         ...current,
         id,
         title: clip(`${current.title} (2)`, 120),
+        brief: { ...current.brief, ref: null },
         status: current.edit.clips.length > 0 ? "editing" : "planned",
         checklist: {},
         exports: [],

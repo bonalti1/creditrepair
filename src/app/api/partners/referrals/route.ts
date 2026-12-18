@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { ALL_STATES } from "@/lib/compliance/states";
+import { loadStateOpenings } from "@/lib/compliance/stateOpenings";
+import { ALL_STATES, stateStatus } from "@/lib/compliance/states";
 import { stripForbiddenFields } from "@/lib/highlevel/lead";
 import { receiveLead } from "@/lib/leads/server";
 import { reportError } from "@/lib/observability/errors";
@@ -26,7 +27,7 @@ const bodySchema = z.object({
   firstName: z.string().max(80),
   lastName: z.string().max(80),
   phone: z.string().max(40),
-  state: z.string().max(4).optional().nullable(),
+  state: z.string().trim().length(2),
   goal: z.string().max(20).optional().nullable(),
   consent: z.literal(true),
 });
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
   const firstName = cleanPersonName(parsed.data.firstName, 40);
   const lastName = cleanPersonName(parsed.data.lastName, 40);
   const phone = normalizePhone(parsed.data.phone);
-  const state = (parsed.data.state ?? member.partner.state ?? "TX").toUpperCase();
+  const state = parsed.data.state.toUpperCase();
   const problems = {
     ...(firstName ? {} : { firstName: "invalid" }),
     ...(lastName ? {} : { lastName: "invalid" }),
@@ -58,6 +59,11 @@ export async function POST(req: Request) {
   const goal: GoalKey = GOALS.some((g) => g.key === parsed.data.goal) ? (parsed.data.goal as GoalKey) : "general";
 
   try {
+    const openings = await loadStateOpenings(db);
+    if (stateStatus(state, openings.filter((r) => r.opened).map((r) => r.state)) !== "open") {
+      // A partner cannot consent to the consumer joining a waiting list.
+      return NextResponse.json({ error: "State unavailable", problems: { state: "not_open" } }, { status: 422 });
+    }
     const now = new Date();
     await receiveLead(
       db,

@@ -95,13 +95,18 @@ export function leadTags(source: string, firstTouch: unknown): { keyword: string
 }
 
 /** True when the lead came from this webinar: its id, its keyword or campaign tag during it, or a registrant's phone. */
-export function leadFromWebinar(lead: FunnelLead, webinar: Pick<Webinar, "id" | "keyword" | "campaignTag" | "startsAt">, registrantPhones: ReadonlySet<string>): boolean {
-  if (lead.webinarId === webinar.id) return true;
+export function leadFromWebinar(lead: FunnelLead, webinar: Pick<Webinar, "id" | "keyword" | "campaignTag" | "startsAt"> & Partial<Pick<Webinar, "durationMinutes" | "slug">>, registrantPhones: ReadonlySet<string>): boolean {
+  // An explicit event ID always outranks a repeated phone, tag or keyword.
+  if (lead.webinarId) return lead.webinarId === webinar.id;
+  const elapsed = Date.parse(lead.createdAt) - Date.parse(webinar.startsAt);
+  if (!Number.isFinite(elapsed) || elapsed > (webinar.durationMinutes ?? 60) * 60_000 + 24 * 3_600_000) return false;
+  const tag = webinar.campaignTag ?? webinar.slug;
+  if (lead.campaign && tag && lead.campaign.toLowerCase() !== tag.toLowerCase()) return false;
   if (lead.phone && registrantPhones.has(lead.phone)) return true;
   const sinceDayBefore = Date.parse(lead.createdAt) >= Date.parse(webinar.startsAt) - 24 * 3_600_000;
   if (!sinceDayBefore) return false;
   if (lead.keyword && lead.keyword === webinar.keyword.toUpperCase() && (lead.source === "webinar" || lead.fromWebinar)) return true;
-  return Boolean(webinar.campaignTag && lead.campaign && lead.campaign.toLowerCase() === webinar.campaignTag.toLowerCase());
+  return Boolean(tag && lead.campaign && lead.campaign.toLowerCase() === tag.toLowerCase());
 }
 
 export interface LiveCounters {

@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ALL_STATES } from "@/lib/compliance/states";
+import { useOpenStates } from "@/lib/compliance/useOpenStates";
 import { useLocale } from "@/lib/i18n";
 import { partnerRules, PARTNER_COPY } from "@/lib/partners/copy";
 import { demoProgram } from "@/lib/partners/data";
@@ -225,7 +227,9 @@ export default function PortalContent() {
   const [state, setState] = useState<"loading" | "ready" | "not_approved" | "error">("loading");
   const [origin, setOrigin] = useState("");
   const [now, setNow] = useState<Date>(() => new Date());
-  const [form, setForm] = useState({ firstName: "", lastName: "", phone: "" });
+  const [form, setForm] = useState({ firstName: "", lastName: "", phone: "", state: "" });
+  const openings = useOpenStates();
+  const eligible = openings.ready && openings.status(form.state) === "open";
   const [consent, setConsent] = useState(false);
   const [send, setSend] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [settingsNote, setSettingsNote] = useState<string | null>(null);
@@ -334,7 +338,7 @@ export default function PortalContent() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!consent || send === "sending") return;
+    if (!eligible || !consent || send === "sending") return;
     setSend("sending");
     if (demo) {
       const referral: PartnerReferral = {
@@ -363,7 +367,7 @@ export default function PortalContent() {
         return;
       }
     }
-    setForm({ firstName: "", lastName: "", phone: "" });
+    setForm({ firstName: "", lastName: "", phone: "", state: "" });
     setConsent(false);
     setSend("sent");
     await load();
@@ -454,13 +458,28 @@ export default function PortalContent() {
                     <label className={label} htmlFor="r-phone">{c.phone}</label>
                     <input id="r-phone" className={field} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} inputMode="tel" placeholder="(713) 555-1234" autoComplete="off" required />
                   </div>
+                  <div>
+                    <label className={label} htmlFor="r-state">{locale === "es" ? "Estado donde vive la persona" : "Their state of residence"}</label>
+                    <select id="r-state" className={field} value={form.state} required onChange={(e) => {
+                      setForm({ ...form, state: e.target.value });
+                      setSend("idle");
+                    }}>
+                      <option value="">{locale === "es" ? "Elige el estado" : "Choose their state"}</option>
+                      {ALL_STATES.map((code) => <option key={code} value={code}>{code}</option>)}
+                    </select>
+                    {form.state && openings.ready && !eligible && (
+                      <p role="status" className="mt-2 text-[14px] text-amber-900">
+                        {locale === "es" ? "No recibimos referidos de este estado. No se guardaron los datos." : "We cannot take referrals from this state. No details were saved."}
+                      </p>
+                    )}
+                  </div>
                   <label className="flex cursor-pointer items-start gap-3 text-[14px] leading-snug text-slate-700">
                     <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-blue-700" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
                     <span>{c.consent}</span>
                   </label>
                   <button
                     type="submit"
-                    disabled={!consent || send === "sending"}
+                    disabled={!eligible || !consent || send === "sending"}
                     className="pressable flex h-12 w-full items-center justify-center rounded-full bg-blue-900 text-[16px] font-semibold text-white disabled:bg-slate-200 disabled:text-slate-500"
                   >
                     {send === "sending" ? c.sending : c.submit}

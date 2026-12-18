@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { blockingVideoIssues, checkVideo } from "./check";
+import { acceptsVideo, blockingVideoIssues, checkVideo } from "./check";
 import { VIDEO_BUCKET } from "./files";
 import { loadPiece } from "../content/server";
 import { currentExport, projectHash } from "./hash";
@@ -173,13 +173,16 @@ export async function applyVideoOnServer(db: SupabaseClient, actor: Actor, actio
   if (!result.ok) return result;
   const project = result.project;
 
-  if (action.action === "publish") {
+  if (action.action === "publish" || (action.action === "link_piece" && project.brief.source === "ads")) {
     // Here "published" means handed off for Content review, never a live social post.
     const piece = (await loadPiece(db, action.pieceId))?.piece;
+    if (!piece || !acceptsVideo(project, piece)) {
+      return { ok: false, code: "blocked", message: { en: "Use a Content ad in the video’s language.", es: "Elige un anuncio de Contenido en el idioma del video." } };
+    }
     const record = currentExport(project);
-    if (!piece || piece.status !== "review" || !record || !piece.assets.some((a) =>
+    if (action.action === "publish" && (piece.status !== "review" || !record || !piece.assets.some((a) =>
       a.kind === "upload" && a.mediaType === "video/mp4" && a.bytes === record.bytes && a.name.endsWith(`-${record.id}.mp4`)
-    )) {
+    ))) {
       return { ok: false, code: "blocked", message: { en: "Attach the approved MP4 and send the Content piece for review first.", es: "Adjunta el MP4 aprobado y envía la pieza de Contenido a revisión primero." } };
     }
   }

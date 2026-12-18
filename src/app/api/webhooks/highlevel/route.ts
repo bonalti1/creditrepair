@@ -7,7 +7,7 @@ import { REFERRAL_CODE } from "@/lib/partners/rules";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { safeEqual } from "@/lib/security/signatures";
 import { getAdminClient } from "@/lib/supabase/admin";
-import { loadOpenStates } from "@/lib/compliance/stateOpenings";
+import { loadStateOpenings } from "@/lib/compliance/stateOpenings";
 import { stateStatus } from "@/lib/compliance/states";
 
 // A lead from a HighLevel workflow (docs/HIGHLEVEL.md). HighLevel captures the
@@ -97,7 +97,7 @@ export async function POST(req: Request) {
       );
       if (error) throw new Error("Could not record lead delivery");
     }
-    const status = parsed.ok ? stateStatus(parsed.lead.state, await loadOpenStates(db)) : null;
+    const status = parsed.ok ? stateStatus(parsed.lead.state, (await loadStateOpenings(db)).filter((r) => r.opened).map((r) => r.state)) : null;
     if (!parsed.ok || status === "blocked") {
       await receipt("rejected", null);
       return NextResponse.json({ error: "Invalid lead", problems: parsed.ok ? { state: "state_blocked" } : parsed.problems, dropped: parsed.dropped }, { status: 422 });
@@ -106,15 +106,10 @@ export async function POST(req: Request) {
     const { lead } = parsed;
     // A lead from a state we have not opened (/equipo/estados) goes on the waitlist, not to sales: no
     // prospect, no invitation (compliance/states.ts). HighLevel sees "waitlisted".
-    if (status === "waitlist") {
-      const { error: waitError } = await db.from("waitlist").insert({ email: lead.email, phone_e164: lead.phone, state: lead.state, locale: "en", source: "highlevel" });
-      if (waitError) throw new Error(`waitlist: ${waitError.message}`);
-      await receipt("waitlisted", null);
-      return NextResponse.json({ ok: true, outcome: "waitlisted", prospectId: null, dropped: parsed.dropped });
-    }
     let partner: { id: string; salesperson: string | null } | null = null;
-    if (lead.partnerCode && REFERRAL_CODE.test(lead.partnerCode)) {
-      const { data } = await db.from("partners").select("id, salesperson").eq("referral_code", lead.partnerCode).eq("status", "approved").maybeSingle();
+    if (status !== "waitlist" && lead.partnerCode && REFERRAL_CODE.test(lead.partnerCode)) {
+      const { data, error } = await db.from("partners").select("id, salesperson").eq("referral_code", lead.partnerCode).eq("status", "approved").maybeSingle();
+      if (error) throw new Error("Could not verify partner attribution");
       if (data) partner = { id: String(data.id), salesperson: (data.salesperson as string | null) ?? null };
     }
     const result = await receiveLead(
@@ -137,15 +132,17 @@ export async function POST(req: Request) {
         partner,
       },
       now,
+      { deliveryKey, dropped: parsed.dropped, waitlist: status === "waitlist" },
     );
-    const prospectId = result.outcome === "existing_client" ? null : result.prospectId;
-    // A concurrent redelivery may have written the receipt first: the unique key keeps one.
-    await receipt(result.outcome, prospectId);
+    if (result.outcome === "identity_conflict") {
+      return NextResponse.json({ error: "Verify the contact ID and phone before resubmitting.", code: "identity_conflict" }, { status: 409 });
+    }
     return NextResponse.json({
       ok: true,
       outcome: result.outcome,
-      prospectId,
-      ...(result.outcome === "existing_client" ? {} : { salesperson: result.salesperson }),
+      prospectId: result.prospectId,
+      ...(result.duplicate ? { duplicate: true } : {}),
+      ...(result.salesperson ? { salesperson: result.salesperson } : {}),
       dropped: parsed.dropped,
     });
   } catch (error) {

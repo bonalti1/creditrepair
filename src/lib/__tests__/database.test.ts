@@ -78,6 +78,10 @@ function baseRows(over: Partial<StaffRows> = {}): StaffRows {
       { user_id: C, kind: "government_id", uploaded_at: ago(13) },
       { user_id: C, kind: "proof_of_address", uploaded_at: ago(13) },
     ],
+    intake: ["government_id", "proof_of_address"].map((kind) => ({
+      id: `check-${kind}`, user_id: C, kind, created_at: ago(13), status: "accepted",
+      result: { documentUploadedAt: ago(13) },
+    })),
     pulls: [{ id: "pull-1", user_id: C, pulled_at: raw.pulledAt, created_at: ago(3), imported_by_name: "marta", reader_key: "credalti_json", import_summary: { itemCount: report.items.length, removed: 0, added: 0, changed: 0, closedRound: null } }],
     newestRaw: { "pull-1": raw },
     items,
@@ -160,6 +164,8 @@ describe("staff/fromRows: database rows → StaffClient", () => {
     const [client] = clientsFromRows(rows);
     expect(client!.rounds).toEqual([]);
     expect(client!.awaitingMailConfirmation).toBe(true);
+    expect(clientStage(client!, NOW)).toBe("mail_pending");
+    expect(client!.pendingLetters).toMatchObject([{ state: mail.status === "queued" ? "pending" : "review" }]);
   });
 
   it("a mailed round: its letters, items, mail record and tracking; no next round until it is answered", () => {
@@ -348,7 +354,8 @@ describe("rounds/plan: the next round, the same for the console and the send", (
       letterItemRows: [...base.letterItemRows, { letter_id: "l3", item_id: "a", escalation_stage: "dispute" }],
     };
     expect(planNextRound(next)?.plan.letters).toEqual([]);
-    const withAnswer = (at: string) => ({ ...next, letterItemRows: [base.letterItemRows[0]!, { ...next.letterItemRows[1]!, outcome: "verified", outcome_at: at }] });
+    const withAnswer = (at: string, reviewed = true) => ({ ...next, letterItemRows: [base.letterItemRows[0]!, { ...next.letterItemRows[1]!, outcome: "verified", outcome_at: at, ...(reviewed ? { outcome_intake_id: "doc", outcome_reviewed_by: "staff", outcome_replied_on: at.slice(0, 10) } : {}) }] });
+    expect(planNextRound(withAnswer(ago(20), false))?.plan.letters).toEqual([]);
     expect(planNextRound(withAnswer(ago(46)))?.plan.letters).toEqual([]);
     expect(planNextRound(withAnswer(ago(20)))?.plan.letters.map((l) => l.templateKey)).toEqual(["mov_request"]);
     expect(nextRoundNumber([{ round_number: 3, status: "approved" }], false)).toBeNull();

@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clientTimeZone, isQuietHour } from "../autopilot/clock";
-import { currentOptOut } from "../autopilot/optout";
+import { contactOptedOut, emailConsentAt, whatsappConsentAt } from "../autopilot/consent";
+import { allPages, inBatches } from "./paging";
 import { storeMessage } from "../chat/history";
 import { loadOpenStates } from "../compliance/stateOpenings";
 import { stateStatus } from "../compliance/states";
@@ -93,7 +94,8 @@ export interface EnsureLeadInput {
  */
 export async function ensureFunnelLead(db: SupabaseClient, input: EnsureLeadInput): Promise<{ leadId: string; created: boolean }> {
   const at = input.now.toISOString();
-  const { data: existing } = await db.from("leads").select("id, display_name, locale").eq("phone_e164", input.phone).maybeSingle();
+  const { data: existing, error: lookupError } = await db.from("leads").select("id, display_name, locale").eq("phone_e164", input.phone).maybeSingle();
+  if (lookupError) throw new Error("Could not read the live lead");
   let leadId = str((existing as Row | null)?.id);
   let created = false;
   if (!leadId) {
@@ -120,6 +122,7 @@ export async function ensureFunnelLead(db: SupabaseClient, input: EnsureLeadInpu
       .select("id")
       .single();
     if (error || !data) {
+      if (error?.code !== "23505") throw new Error("Could not save the live lead");
       // Another delivery created it at the same moment: read it again.
       const { data: again } = await db.from("leads").select("id").eq("phone_e164", input.phone).maybeSingle();
       leadId = str((again as Row | null)?.id);
@@ -128,13 +131,14 @@ export async function ensureFunnelLead(db: SupabaseClient, input: EnsureLeadInpu
       leadId = String((data as Row).id);
       created = true;
     }
-  } else {
+  } else if (input.channel !== "comment") {
     const patch: Row = {};
     if (!str((existing as Row).display_name) && input.name?.trim()) patch.display_name = input.name.trim().slice(0, 80);
     if (!str((existing as Row).locale) && input.locale) patch.locale = input.locale;
-    if (Object.keys(patch).length) await db.from("leads").update(patch).eq("id", leadId);
+    if (Object.keys(patch).length) await rows(db.from("leads").update(patch).eq("id", leadId), "leads");
   }
-  const { data: live } = await db.from("live_leads").select("lead_id").eq("lead_id", leadId).maybeSingle();
+  const { data: live, error: funnelError } = await db.from("live_leads").select("lead_id").eq("lead_id", leadId).maybeSingle();
+  if (funnelError) throw new Error("Could not read funnel details");
   if (!live) {
     const { error } = await db.from("live_leads").insert({
       lead_id: leadId,
@@ -147,20 +151,20 @@ export async function ensureFunnelLead(db: SupabaseClient, input: EnsureLeadInpu
       last_at: at,
     });
     // A concurrent insert won: the first touch is theirs.
-    if (error && !/duplicate|unique/i.test(error.message)) throw new Error(`live_leads insert: ${error.message}`);
-  } else {
-    await db.from("live_leads").update({ last_at: at, platform: input.origin.platform, keyword: input.origin.keyword, campaign: input.origin.campaign, src: input.origin.src }).eq("lead_id", leadId);
+    if (error && error.code !== "23505") throw new Error(`live_leads insert: ${error.message}`);
+  } else if (input.channel !== "comment") {
+    await rows(db.from("live_leads").update({ last_at: at, platform: input.origin.platform, keyword: input.origin.keyword, campaign: input.origin.campaign, src: input.origin.src }).eq("lead_id", leadId), "live_leads");
   }
   return { leadId, created };
 }
 
-/** The newest opt-out of a number with no account (WhatsApp's BAJA/STOP), and for SMS its own STOP too. */
+/** Shared opt-out across account and phone. SMS additionally honors its own STOP. */
 export async function optedOut(db: SupabaseClient, phone: string, channel: ReplyChannel): Promise<boolean> {
-  const wa = await rows(db.from("message_opt_outs").select("kind, at").eq("phone_e164", phone), "message_opt_outs");
-  if (currentOptOut(wa.map((r) => ({ kind: r.kind === "opt_in" ? ("opt_in" as const) : ("opt_out" as const), at: String(iso(r.at) ?? r.at) })))) return true;
-  if (channel === "whatsapp") return false;
-  const sms = await rows(db.from("live_sms_opt_outs").select("kind, at").eq("phone_e164", phone), "live_sms_opt_outs");
-  return Boolean(currentOptOut(sms.map((r) => ({ kind: r.kind === "opt_in" ? ("opt_in" as const) : ("opt_out" as const), at: String(iso(r.at) ?? r.at) }))));
+  if (await contactOptedOut(db, { phone })) return true;
+  if (channel !== "sms") return false;
+  const [last] = await rows(db.from("live_sms_opt_outs").select("kind, at").eq("phone_e164", phone)
+    .order("at", { ascending: false }).order("kind", { ascending: false }).limit(1), "live_sms_opt_outs");
+  return last?.kind === "opt_out";
 }
 
 // ── Step 2: the automatic keyword reply ────────────────────────────────
@@ -200,8 +204,9 @@ export async function replyToKeyword(
   const origin: FunnelOrigin = { tag: "webinar", platform: input.channel, keyword: match.keyword.word, campaign: match.campaign, src: input.channel };
   if (input.isClient) return { matched: true, sent: false, skipped: "client", leadId: null };
   const { leadId } = await ensureFunnelLead(db, { phone: input.phone, channel: input.channel, origin, locale: match.keyword.locale ?? input.savedLocale, now: input.now });
-  const { data: live } = await db.from("live_leads").select("state, locale").eq("lead_id", leadId).maybeSingle();
-  if (input.channel === "sms") await db.from("live_leads").update({ sms_keyword_at: input.now.toISOString() }).eq("lead_id", leadId);
+  const { data: live, error: liveError } = await db.from("live_leads").select("state, locale").eq("lead_id", leadId).maybeSingle();
+  if (liveError || !live) throw new Error("Could not verify keyword lead");
+  if (input.channel === "sms") await rows(db.from("live_leads").update({ sms_keyword_at: input.now.toISOString() }).eq("lead_id", leadId), "live_leads");
   const locale = match.keyword.locale ?? (str((live as Row | null)?.locale) as "en" | "es" | null) ?? input.savedLocale ?? "en";
   const [last] = await rows(
     db.from("live_replies").select("created_at, status").eq("phone_e164", input.phone).eq("keyword", match.keyword.word).neq("status", "failed").order("created_at", { ascending: false }).limit(1),
@@ -225,7 +230,8 @@ export async function replyToKeyword(
     .insert({ lead_id: leadId, phone_e164: input.phone, channel: input.channel, keyword: match.keyword.word, campaign: match.campaign, inbound_ref: `${input.channel}:${input.inboundRef}`.slice(0, 200), status: "claimed", body: decision.body })
     .select("id")
     .single();
-  if (claimError || !claim) return { matched: true, sent: false, skipped: "duplicate", leadId };
+  if (claimError?.code === "23505") return { matched: true, sent: false, skipped: "duplicate", leadId };
+  if (claimError || !claim) throw new Error("Could not reserve live reply");
   const id = String((claim as Row).id);
   try {
     const result = await deps.send(input.phone, decision.body);
@@ -273,7 +279,8 @@ export async function submitForm(db: SupabaseClient, input: FormInput, env: Reco
   const status = stateStatus(input.state, await loadOpenStates(db));
   if (status === "blocked") return { ok: false, status: 403, code: "state_blocked" };
   if (status !== "open") return { ok: false, status: 409, code: "state_not_open" };
-  const { data: profile } = await db.from("profiles").select("id").eq("phone_e164", input.phone).maybeSingle();
+  const { data: profile, error: profileError } = await db.from("profiles").select("id").eq("phone_e164", input.phone).maybeSingle();
+  if (profileError) throw new Error("Could not verify form recipient");
   if (profile) return { ok: false, status: 409, code: "client" };
   const origin = input.origin.platform ? input.origin : { ...input.origin, platform: "web" as FunnelPlatform };
   const { leadId } = await ensureFunnelLead(db, { phone: input.phone, channel: "web", origin, name: input.firstName, locale: input.locale, utm: input.utm, ad: input.ad, now: input.now });
@@ -326,10 +333,11 @@ export async function receiveReport(db: SupabaseClient, input: { token: string; 
   const leadId = String(row.lead_id);
   const at = input.now.toISOString();
 
-  const [open] = await rows(db.from("live_reviews").select("id, file_count").eq("lead_id", leadId).is("deleted_at", null).is("imported_at", null).limit(1), "live_reviews");
+  const [open] = await rows(db.from("live_reviews").select("id, file_count, purge_requested_at").eq("lead_id", leadId).is("deleted_at", null).is("imported_at", null).limit(1), "live_reviews");
   let reviewId: string;
   let count = 0;
   if (open) {
+    if (open.purge_requested_at) return { ok: false, status: 401, code: "token" };
     reviewId = String(open.id);
     count = Number(open.file_count ?? 0);
     if (count + input.files.length > MAX_REPORT_FILES) return { ok: false, status: 400, code: "too_many" };
@@ -360,7 +368,7 @@ export async function receiveReport(db: SupabaseClient, input: { token: string; 
  * imported into a case.
  */
 export async function readReview(db: SupabaseClient, reviewId: string, now: Date, options: { simulate?: boolean } = {}): Promise<{ status: "ready" | "failed" | "missing" }> {
-  const { data: review } = await db.from("live_reviews").select("id, lead_id, deleted_at").eq("id", reviewId).maybeSingle();
+  const { data: review } = await db.from("live_reviews").select("id, lead_id, deleted_at").eq("id", reviewId).is("purge_requested_at", null).is("imported_at", null).maybeSingle();
   if (!review || (review as Row).deleted_at) return { status: "missing" };
   const files = await rows(db.from("live_report_files").select("*").eq("review_id", reviewId).order("created_at", { ascending: true }), "live_report_files");
   for (const file of files.filter((f) => f.status === "received")) {
@@ -432,7 +440,7 @@ export function sniffVideo(bytes: Uint8Array): "video/webm" | "video/mp4" | null
 
 export async function videoUploadUrl(db: SupabaseClient, input: { reviewId: string; mediaType: "video/webm" | "video/mp4"; bytes: number }): Promise<{ ok: true; videoId: string; path: string; signedUrl: string; token: string } | { ok: false; status: 404 | 413; code: string }> {
   if (input.bytes <= 0 || input.bytes > MAX_VIDEO_BYTES) return { ok: false, status: 413, code: "too_large" };
-  const { data: review } = await db.from("live_reviews").select("id, status, deleted_at").eq("id", input.reviewId).maybeSingle();
+  const { data: review } = await db.from("live_reviews").select("id, status, deleted_at").eq("id", input.reviewId).is("purge_requested_at", null).is("imported_at", null).maybeSingle();
   if (!review || (review as Row).deleted_at || (review as Row).status !== "ready") return { ok: false, status: 404, code: "not_ready" };
   const videoId = randomUUID();
   const path = `${input.reviewId}/${videoId}.${input.mediaType === "video/mp4" ? "mp4" : "webm"}`;
@@ -448,7 +456,7 @@ export async function confirmVideo(
   now: Date,
 ): Promise<{ ok: true; videoId: string } | { ok: false; status: 400 | 404 | 415; code: string }> {
   if (input.path !== `${input.reviewId}/${input.videoId}.webm` && input.path !== `${input.reviewId}/${input.videoId}.mp4`) return { ok: false, status: 400, code: "bad_input" };
-  const { data: review } = await db.from("live_reviews").select("id, lead_id, deleted_at").eq("id", input.reviewId).maybeSingle();
+  const { data: review } = await db.from("live_reviews").select("id, lead_id, deleted_at").eq("id", input.reviewId).is("purge_requested_at", null).is("imported_at", null).maybeSingle();
   if (!review || (review as Row).deleted_at) return { ok: false, status: 404, code: "not_found" };
   const { data: blob } = await db.storage.from(LIVE_VIDEOS_BUCKET).download(input.path);
   if (!blob) return { ok: false, status: 400, code: "empty" };
@@ -531,6 +539,7 @@ export async function sendVideo(
 
   if (input.channel === "whatsapp") {
     if (options.whatsapp === "window_closed") return { ok: false, status: 409, code: "window_closed" };
+    if (options.whatsapp === "template" && isQuietHour(input.now, clientTimeZone(str(live.state)), FUNNEL_QUIET)) return { ok: false, status: 409, code: "quiet_hours" };
     await rotate(db, input.videoId, token, input.now);
     if (options.whatsapp === "text") {
       sent = (await deps.sendText(phone.slice(1), message, "whatsapp:live-video")).sent;
@@ -578,9 +587,16 @@ async function rotate(db: SupabaseClient, videoId: string, token: string, now: D
   if (error) throw new Error(`live_videos link: ${error.message}`);
 }
 
+/** A manual deletion revokes access even during a retry of storage cleanup. */
+export async function reviewAvailable(db: SupabaseClient, reviewId: string): Promise<boolean> {
+  const { data, error } = await db.from("live_reviews").select("id").eq("id", reviewId)
+    .is("deleted_at", null).is("purge_requested_at", null).is("imported_at", null).maybeSingle();
+  return !error && Boolean(data);
+}
+
 export async function loadSendContext(db: SupabaseClient, videoId: string, now: Date, env: Record<string, string | undefined> = process.env): Promise<{ lead: Row; live: Row; options: SendOptions; locale: "en" | "es" } | null> {
-  const { data: video } = await db.from("live_videos").select("id, lead_id, deleted_at").eq("id", videoId).maybeSingle();
-  if (!video || (video as Row).deleted_at) return null;
+  const { data: video } = await db.from("live_videos").select("id, lead_id, review_id, deleted_at").eq("id", videoId).maybeSingle();
+  if (!video || (video as Row).deleted_at || !(await reviewAvailable(db, String((video as Row).review_id)))) return null;
   const leadId = String((video as Row).lead_id);
   const [{ data: lead }, { data: live }] = await Promise.all([db.from("leads").select("*").eq("id", leadId).maybeSingle(), db.from("live_leads").select("*").eq("lead_id", leadId).maybeSingle()]);
   if (!lead || !live) return null;
@@ -594,7 +610,7 @@ export async function sendOptions(db: SupabaseClient, lead: Row, live: Row, now:
   const channels = availabilityFromEnv(env);
   const whatsapp: SendOptions["whatsapp"] = waOut
     ? "opted_out"
-    : !live.consent_messages_at
+    : !whatsappConsentAt(live.consent_messages_text, live.consent_messages_at)
       ? "no_consent"
       : insideWhatsAppWindow(iso(lead.last_inbound_at), now)
       ? "text"
@@ -610,7 +626,7 @@ export async function sendOptions(db: SupabaseClient, lead: Row, live: Row, now:
         : isQuietHour(now, clientTimeZone(str(live.state)), FUNNEL_QUIET)
           ? "quiet_hours"
           : "ready";
-  return { whatsapp, sms, email: Boolean(str(live.email) && live.consent_messages_at && !waOut) };
+  return { whatsapp, sms, email: Boolean(str(live.email) && emailConsentAt(live.consent_messages_text, live.consent_messages_at) && !waOut) };
 }
 
 // ── The video page (/v/[token]) ─────────────────────────────────────────
@@ -632,7 +648,7 @@ export async function videoForToken(db: SupabaseClient, token: string, now: Date
   if (!video) return { state: "gone", locale: "en" };
   const [{ data: live }, { data: lead }] = await Promise.all([db.from("live_leads").select("first_name, goal, state, locale").eq("lead_id", video.lead_id).maybeSingle(), db.from("leads").select("salesperson, locale").eq("id", video.lead_id).maybeSingle()]);
   const locale = (str((live as Row | null)?.locale) ?? str((lead as Row | null)?.locale) ?? "en") as "en" | "es";
-  if (video.deleted_at) return { state: "gone", locale };
+  if (video.deleted_at || !(await reviewAvailable(db, String(video.review_id)))) return { state: "gone", locale };
   if (Date.parse(String(video.expires_at)) < now.getTime()) return { state: "expired", locale };
   const { data: signed } = await db.storage.from(LIVE_VIDEOS_BUCKET).createSignedUrl(String(video.storage_path), 60 * 60);
   if (!signed?.signedUrl) return { state: "gone", locale };
@@ -668,16 +684,20 @@ const REVIEW_STATUSES = ["receiving", "reading", "ready", "failed", "deleted", "
 
 /** The queue, read through the member's own connection (administrators and specialists). */
 export async function loadReviews(reader: SupabaseClient, options: { includeClosed?: boolean } = {}): Promise<ReviewItem[]> {
-  const base = reader.from("live_reviews").select("*").order("created_at", { ascending: false }).limit(300);
-  const reviews = await rows(options.includeClosed ? base : base.is("deleted_at", null), "live_reviews");
+  const reviews = await allPages("id", (after, limit) => {
+    const base = reader.from("live_reviews").select("id, lead_id, status, simulated, created_at, ready_at, delete_after, file_count, problems, overview, imported_at").order("id").limit(limit);
+    if (after) base.gt("id", after);
+    return rows(options.includeClosed ? base : base.is("deleted_at", null).is("purge_requested_at", null), "live_reviews");
+  });
+  reviews.sort((a, b) => Date.parse(String(b.created_at)) - Date.parse(String(a.created_at)));
   if (reviews.length === 0) return [];
   const leadIds = [...new Set(reviews.map((r) => String(r.lead_id)))];
   const ids = reviews.map((r) => String(r.id));
   const [lives, videos, leads] = await Promise.all([
-    rows(reader.from("live_leads").select("*").in("lead_id", leadIds), "live_leads"),
-    rows(reader.from("live_videos").select("*").in("review_id", ids).order("created_at", { ascending: false }), "live_videos"),
+    inBatches(leadIds, (ids) => rows(reader.from("live_leads").select("*").in("lead_id", ids), "live_leads")),
+    inBatches(ids, (batch) => rows(reader.from("live_videos").select("*").in("review_id", batch).order("created_at", { ascending: false }), "live_videos")),
     // Signed or not is read with the service role by the route when the reader may not see the lead (a specialist): see attachLeadFacts.
-    rows(reader.from("leads").select("id, signed_at, client_user_id, locale").in("id", leadIds), "leads"),
+    inBatches(leadIds, (ids) => rows(reader.from("leads").select("id, signed_at, client_user_id, locale").in("id", ids), "leads")),
   ]);
   const liveOf = new Map(lives.map((l) => [String(l.lead_id), l]));
   const leadOf = new Map(leads.map((l) => [String(l.id), l]));
@@ -727,7 +747,7 @@ export async function loadReviews(reader: SupabaseClient, options: { includeClos
 export async function attachLeadFacts(db: SupabaseClient, items: ReviewItem[]): Promise<ReviewItem[]> {
   const missing = items.filter((i) => i.clientUserId === null && !i.signed).map((i) => i.leadId);
   if (missing.length === 0) return items;
-  const leads = await rows(db.from("leads").select("id, signed_at, client_user_id").in("id", [...new Set(missing)]), "leads");
+  const leads = await inBatches([...new Set(missing)], (ids) => rows(db.from("leads").select("id, signed_at, client_user_id").in("id", ids), "leads"));
   const of = new Map(leads.map((l) => [String(l.id), l]));
   return items.map((i) => {
     const l = of.get(i.leadId);
@@ -739,7 +759,7 @@ export async function attachLeadFacts(db: SupabaseClient, items: ReviewItem[]): 
 
 /** Signed: the review becomes the case's first report, through the same import as any report (reports.import). */
 export async function importReview(db: SupabaseClient, reader: SupabaseClient, member: StaffMember, reviewId: string, now: Date): Promise<{ ok: true; pullId: string } | { ok: false; status: number; code: string; message?: string; problems?: string[] }> {
-  const { data } = await db.from("live_reviews").select("*").eq("id", reviewId).maybeSingle();
+  const { data } = await db.from("live_reviews").select("*").eq("id", reviewId).is("purge_requested_at", null).is("imported_at", null).maybeSingle();
   const review = data as Row | null;
   if (!review || review.deleted_at || review.imported_at || !review.raw) return { ok: false, status: 404, code: "not_found" };
   if (review.simulated) return { ok: false, status: 409, code: "simulated" };
@@ -748,7 +768,7 @@ export async function importReview(db: SupabaseClient, reader: SupabaseClient, m
   if (!clientId || !(lead as Row).signed_at) return { ok: false, status: 409, code: "not_signed" };
   const result = await importStaffReport(db, reader, member, { clientId, readerKey: "credalti_json", source: JSON.stringify(review.raw) }, now);
   if (!result.ok) return { ok: false, status: result.status, code: result.code ?? "import_failed", message: result.message, problems: (result.problems ?? []).map((p) => (typeof p === "string" ? p : p.why)) };
-  await db.from("live_reviews").update({ imported_at: now.toISOString(), imported_user_id: clientId, imported_pull_id: result.pullId, status: "imported" }).eq("id", reviewId);
+  await rows(db.from("live_reviews").update({ imported_at: now.toISOString(), imported_user_id: clientId, imported_pull_id: result.pullId, status: "imported" }).eq("id", reviewId), "live_reviews");
   // The case has it now: the funnel's own copy goes.
   await purgeReview(db, reviewId, now, "imported");
   return { ok: true, pullId: result.pullId };
@@ -758,6 +778,9 @@ export async function importReview(db: SupabaseClient, reader: SupabaseClient, m
 
 /** Deletes a review's files (reports and videos) and its data; keeps the bare record for the funnel's counts. */
 export async function purgeReview(db: SupabaseClient, reviewId: string, now: Date, status: "deleted" | "imported" = "deleted"): Promise<void> {
+  if (status === "deleted") {
+    await rows(db.from("live_reviews").update({ purge_requested_at: now.toISOString() }).eq("id", reviewId).is("deleted_at", null), "live_reviews");
+  }
   const [files, videos] = await Promise.all([
     rows(db.from("live_report_files").select("id, storage_path, deleted_at").eq("review_id", reviewId), "live_report_files"),
     rows(db.from("live_videos").select("id, storage_path, deleted_at").eq("review_id", reviewId), "live_videos"),
@@ -772,16 +795,8 @@ export async function purgeReview(db: SupabaseClient, reviewId: string, now: Dat
     const { error } = await db.storage.from(LIVE_VIDEOS_BUCKET).remove(videoPaths);
     if (error) throw new Error(`storage ${LIVE_VIDEOS_BUCKET} remove: ${error.message}`);
   }
-  const at = now.toISOString();
-  await db.from("live_report_files").update({ status: "deleted", envelope: null, reasons: [], deleted_at: at }).eq("review_id", reviewId).is("deleted_at", null);
-  await db.from("live_videos").update({ deleted_at: at }).eq("review_id", reviewId).is("deleted_at", null);
-  const { data: review } = await db.from("live_reviews").update({ raw: null, overview: null, scores: null, problems: [], deleted_at: at, ...(status === "deleted" ? { status: "deleted" } : {}) }).eq("id", reviewId).select("lead_id").single();
-  if (review) {
-    await db.from("live_leads").update({ report_deleted_at: at }).eq("lead_id", (review as Row).lead_id);
-    // The Lead Audits made from it go too (migration 0051): content and link deleted, the bare record kept.
-    // Imported: the case has the report now, and a client's own audit is made from the case.
-    await db.from("lead_audits").update({ snapshot: null, token_hash: null, deleted_at: at }).eq("review_id", reviewId).is("deleted_at", null);
-  }
+  const { error } = await db.rpc("finish_live_purge", { p_review: reviewId, p_at: now.toISOString() });
+  if (error) throw new Error("Could not finish deleting the review. The next sweep will retry.");
 }
 
 export interface RetentionResult {
@@ -799,27 +814,38 @@ export interface RetentionResult {
  */
 export async function runRetention(db: SupabaseClient, now: Date, options: { read?: (reviewId: string) => Promise<unknown> } = {}): Promise<RetentionResult> {
   const result: RetentionResult = { deleted: 0, waitingImport: 0, reread: 0, expiredTokens: 0 };
-  const due = await rows(db.from("live_reviews").select("id, lead_id, delete_after").is("deleted_at", null).is("imported_at", null).lt("delete_after", now.toISOString()).limit(500), "live_reviews");
+  const due = await allPages("id", (after, limit) => {
+    const query = db.from("live_reviews").select("id, lead_id, delete_after, imported_at, purge_requested_at").is("deleted_at", null)
+      .or(`delete_after.lt.${now.toISOString()},imported_at.gt.1970-01-01,purge_requested_at.gt.1970-01-01`).order("id").limit(limit);
+    return rows(after ? query.gt("id", after) : query, "live_reviews");
+  });
+  let failures = 0;
   if (due.length > 0) {
-    const leads = await rows(db.from("leads").select("id, signed_at").in("id", [...new Set(due.map((d) => String(d.lead_id)))]), "leads");
+    const leads = await inBatches([...new Set(due.map((d) => String(d.lead_id)))], (ids) => rows(db.from("leads").select("id, signed_at").in("id", ids), "leads"));
     const signed = new Map(leads.map((l) => [String(l.id), iso(l.signed_at)]));
     for (const review of due) {
       const graceOver = Date.parse(String(review.delete_after)) + SIGNED_GRACE_DAYS * DAY < now.getTime();
-      if (signed.get(String(review.lead_id)) && !graceOver) {
+      if (!review.imported_at && !review.purge_requested_at && signed.get(String(review.lead_id)) && !graceOver) {
         result.waitingImport += 1;
         continue;
       }
-      await purgeReview(db, String(review.id), now);
-      result.deleted += 1;
+      try {
+        await purgeReview(db, String(review.id), now, review.imported_at ? "imported" : "deleted");
+        result.deleted += 1;
+      } catch {
+        // A broken object should not stall deletion of everyone else's reports.
+        failures += 1;
+      }
     }
   }
-  const stuck = await rows(db.from("live_reviews").select("id, created_at").in("status", ["receiving", "reading"]).is("deleted_at", null).lt("created_at", new Date(now.getTime() - 10 * 60_000).toISOString()).limit(3), "live_reviews");
+  const stuck = await rows(db.from("live_reviews").select("id, created_at").in("status", ["receiving", "reading"]).is("deleted_at", null).is("purge_requested_at", null).lt("created_at", new Date(now.getTime() - 10 * 60_000).toISOString()).limit(3), "live_reviews");
   for (const review of stuck) {
     await (options.read ?? ((id: string) => readReview(db, id, now)))(String(review.id));
     result.reread += 1;
   }
-  const { data: tokens } = await db.from("live_leads").update({ upload_token_hash: null, upload_token_expires_at: null }).lt("upload_token_expires_at", now.toISOString()).select("lead_id");
-  result.expiredTokens = ((tokens as Row[] | null) ?? []).length;
+  const tokens = await rows(db.from("live_leads").update({ upload_token_hash: null, upload_token_expires_at: null }).lt("upload_token_expires_at", now.toISOString()).select("lead_id"), "live_leads");
+  if (failures) throw new Error(`${failures} review deletions remain pending. The next sweep will retry.`);
+  result.expiredTokens = tokens.length;
   return result;
 }
 
@@ -827,9 +853,12 @@ export async function runRetention(db: SupabaseClient, now: Date, options: { rea
 
 /** Every funnel lead's facts (no names, no phones, no credit data), with the lead's signed date. */
 export async function loadFunnelRows(db: SupabaseClient): Promise<FunnelRow[]> {
-  const lives = await rows(db.from("live_leads").select("lead_id, tag, keyword, campaign, form_at, report_at, ready_at, video_sent_at, video_opened_at, video_watched_at, started_at").limit(10_000), "live_leads");
+  const lives = await allPages("lead_id", (after, limit) => {
+    const query = db.from("live_leads").select("lead_id, tag, keyword, campaign, form_at, report_at, ready_at, video_sent_at, video_opened_at, video_watched_at, started_at").order("lead_id").limit(limit);
+    return rows(after ? query.gt("lead_id", after) : query, "live_leads");
+  });
   if (lives.length === 0) return [];
-  const leads = await rows(db.from("leads").select("id, signed_at").in("id", lives.map((l) => String(l.lead_id))), "leads");
+  const leads = await inBatches(lives.map((l) => String(l.lead_id)), (ids) => rows(db.from("leads").select("id, signed_at").in("id", ids), "leads"));
   const signed = new Map(leads.map((l) => [String(l.id), iso(l.signed_at)]));
   return lives.map((l) => ({
     tag: String(l.tag) as FunnelTag,

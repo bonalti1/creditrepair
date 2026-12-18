@@ -182,7 +182,7 @@ the factual "report_changes" status message). Billing's decline and
 missing-method notices now go through the outbound log too (migration 0022),
 as status messages with the «Actualizar mi tarjeta» link; the in-app line is
 written at once, as before.
-`/api/webhooks/n8n` (manual relays) still sends directly.
+Remove the retired manual relay `/api/webhooks/n8n` from n8n. It returns HTTP 410 and sends nothing.
 
 ## Channels
 

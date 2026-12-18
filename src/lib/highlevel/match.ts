@@ -35,6 +35,7 @@ export interface KnownClient {
 }
 
 export type LeadMatch =
+  | { action: "identity_conflict" }
   | { action: "create" }
   | { action: "update"; prospectId: string; by: "contact_id" | "phone" }
   /** An open prospect with this phone is older than DEDUPE_DAYS: close it and start a new one. */
@@ -50,6 +51,9 @@ export function matchLead(
 ): LeadMatch {
   const open = known.prospects.filter((p) => !p.convertedUserId && !p.lostAt);
   if (lead.contactId) {
+    if ([...known.prospects, ...known.clients].some((p) => p.highlevelContactId === lead.contactId && p.phone !== lead.phone)) {
+      return { action: "identity_conflict" };
+    }
     const byContact = open.find((p) => p.highlevelContactId === lead.contactId);
     if (byContact) return { action: "update", prospectId: byContact.id, by: "contact_id" };
     const converted = known.prospects.find((p) => p.convertedUserId && p.highlevelContactId === lead.contactId);
@@ -79,7 +83,7 @@ export function memberFromHint(members: TeamMember[], hint: string | null | unde
   if (!hint) return null;
   const folded = fold(hint);
   const slug = toRefSlug(hint);
-  const candidates = members.filter((m) => m.active && (m.role === "sales" || m.role === "admin"));
+  const candidates = members.filter((m) => m.active && !m.pending && (m.role === "sales" || m.role === "admin"));
   return (
     candidates.find((m) => m.handle === slug) ??
     candidates.find((m) => m.email !== null && m.email === folded) ??
@@ -104,12 +108,12 @@ export function chooseSalesperson(
 ): SalespersonChoice {
   const named = memberFromHint(members, input.hint);
   if (named) return { handle: named.handle, how: "highlevel" };
-  const partner = input.partnerSalesperson ? members.find((m) => m.handle === input.partnerSalesperson && m.active && m.role !== "specialist") : null;
+  const partner = input.partnerSalesperson ? members.find((m) => m.handle === input.partnerSalesperson && m.active && !m.pending && m.role !== "specialist") : null;
   if (partner) return { handle: partner.handle, how: "partner" };
   const next = roundRobinNext(members, input.lastSales, "sales");
   if (next) return { handle: next, how: "round_robin" };
   const admin = members
-    .filter((m) => m.active && m.role === "admin")
+    .filter((m) => m.active && !m.pending && m.role === "admin")
     .sort((a, b) => a.invitedAt.localeCompare(b.invitedAt))[0];
   return admin ? { handle: admin.handle, how: "admin_fallback" } : { handle: null, how: "nobody" };
 }

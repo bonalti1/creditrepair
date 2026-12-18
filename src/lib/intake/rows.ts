@@ -13,7 +13,7 @@ export function intakeRecordFromRow(row: Row): IntakeRecord | null {
   const kind = String(row.kind) as IntakeKind;
   const status = String(row.status) as IntakeStatus;
   if (!KINDS.includes(kind) || !STATUSES.includes(status)) return null;
-  const result = (row.result ?? null) as { letter?: BureauLetterSummary | null } | null;
+  const result = (row.result ?? null) as { letter?: BureauLetterSummary | null; documentUploadedAt?: unknown } | null;
   return {
     id: String(row.id),
     kind,
@@ -21,6 +21,7 @@ export function intakeRecordFromRow(row: Row): IntakeRecord | null {
     status,
     simulated: row.simulated === true,
     reasons: Array.isArray(row.reasons) ? (row.reasons as unknown[]).map(String) : [],
+    ...(typeof result?.documentUploadedAt === "string" ? { documentUploadedAt: result.documentUploadedAt } : {}),
     ...(kind === "bureau_letter" ? { letter: result?.letter ?? null } : {}),
     costUsd: Number(row.cost_usd ?? 0),
   };

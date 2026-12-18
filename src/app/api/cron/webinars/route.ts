@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   if (!db) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
   try {
     const summary = await runWebinarReminders(db, new Date());
-    await safeBeat(db, "webinars", new Date(), { ok: true, detail: { ...summary } });
+    await safeBeat(db, "webinars", new Date(), { ok: summary.failed === 0, error: "Webinar reminder delivery failed", detail: { ...summary } });
     return NextResponse.json(summary);
   } catch (error) {
     await reportError(error, { where: "api/cron/webinars" });

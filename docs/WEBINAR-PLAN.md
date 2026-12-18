@@ -205,7 +205,7 @@ refused without the box).
 - **Sizes (from Daily's docs, to re-check in step 0):** up to 200 per call by default and up to 1,000 on request
   to Daily support; above that, Daily's interactive live streaming (up to 100,000 viewers, 25 on camera) is a
   different setup and price. The first classes are expected well under 200.
-- **Recording is on by default, with a switch** (D-6, decided). Each class has "Record the class" (on by default,
+- **Recording is off by default for new classes** (pilot revision to D-6). Each class has "Record the class" (opt-in,
   in the webinar form and in the studio's header); every viewer's screen shows REC while it records. The video
   room's own recording starts with the video (step F).
 - New dependency: `@daily-co/daily-js` (free library; needs the owner's OK, D-2).
@@ -243,7 +243,7 @@ real class.
 - **Follow-up:** the existing replay message and the day 2 and day 5 follow-ups, unchanged. HighLevel receives
   stage events only (registered, attended, next step tapped) through the existing outbox: never a report, a
   score or the text of a question.
-- **Replay:** the existing replay link field, and the room's recording once the video is wired (step F; D-6 decided: on by default).
+- **Replay:** the existing replay link field, and the room's recording once the video is wired (step F; D-6 revised for the pilot, off by default).
 
 ## 9. Costs to approve
 
@@ -298,7 +298,7 @@ into `main` without the owner's word.
    room on STB Live's existing Daily account.
 5. **D-5** Approve step 0 Level B: 15 minutes, up to 50 test viewers, on staging; and say which staging site
    and Supabase project to use.
-6. **D-6 — decided:** recording on by default, with an on/off switch per class (studio header and webinar
+6. **D-6 — pilot revision.** New classes start with recording off, with an on/off switch per class (studio header and webinar
    form). Alti's answers are approved by the team during the first class; an administrator turns on Alti's
    autopilot once the team is happy with them (`docs/WEBINAR-STEP2.md`).
 7. **D-7** How long chat and Q&A are kept, and who can read them (recommended: administrators and sales, as

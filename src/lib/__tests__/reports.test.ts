@@ -431,9 +431,9 @@ describe("report import: a new report over an old one", () => {
     // Past the 30 days but before the round's re-pull date (rounds/timing.ts): nothing is late yet.
     expect(clientExceptions(early, NOW).map((e) => e.kind)).toEqual([]);
     expect(nextStep(early, NOW)).toMatchObject({ actor: "system", text: "Re-importar el reporte el 10 de diciembre" });
-    // Past the re-pull date with no new report: the client is asked to check their monitoring.
+    // A manual refresh belongs to staff unless monitoring cancellation is documented.
     expect(clientExceptions(mailedClient(41, 46), NOW).map((e) => e.kind)).toEqual(["response_overdue"]);
-    expect(nextStep(mailedClient(41, 46), NOW)).toMatchObject({ actor: "client" });
+    expect(nextStep(mailedClient(41, 46), NOW)).toMatchObject({ actor: "staff" });
 
     expect(mergeReport(early, reimport(0), META).rounds[0]!.status).toBe("mailed");
     const before = mailedClient(40, 44);

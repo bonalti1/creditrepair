@@ -1,3 +1,4 @@
+import { stageWebhookUrl } from "@/lib/highlevel/stages";
 import { NextResponse } from "next/server";
 import { BRAND } from "@/lib/brand";
 import { agreementReadiness } from "@/lib/agreement/readiness";
@@ -153,10 +154,12 @@ export async function GET(req: Request) {
   add("Team alerts", set("TEAM_WEBHOOK_URL") || set("SALES_WEBHOOK_URL"), "recommended", "TEAM_WEBHOOK_URL tells the team when a client cancels or asks to end the service.");
   add("Error alerts", set("ERROR_WEBHOOK_URL"), "recommended", "ERROR_WEBHOOK_URL sends failures to Slack or n8n.");
   add("New-lead alerts", set("SALES_WEBHOOK_URL"), "recommended", "SALES_WEBHOOK_URL pings sales when a lead writes in.");
+  add("Live comment intake", set("LIVE_FUNNEL_WEBHOOK_SECRET"), "recommended", "Check a signed handoff from the comment workflow before broadcasting.");
+  add("Webinar video", set("DAILY_API_KEY"), "recommended", "Rehearse in a private class with a host and a second device. A configured key alone does not confirm a connection.");
   add("HighLevel leads", set("HIGHLEVEL_WEBHOOK_SECRET"), "recommended", "HIGHLEVEL_WEBHOOK_SECRET lets HighLevel workflows hand leads to /api/webhooks/highlevel (docs/HIGHLEVEL.md).");
   add("HighLevel WhatsApp (class reminders)", set("HIGHLEVEL_WHATSAPP_WEBHOOK_URL"), "recommended", "HIGHLEVEL_WHATSAPP_WEBHOOK_URL hands each class reminder to the HighLevel workflow that sends it on WhatsApp (docs/HIGHLEVEL.md §6).");
   add("Live class video (Daily)", set("DAILY_API_KEY"), "recommended", "DAILY_API_KEY gives each class in Credalti's room its private video room, passes and recording (docs/WEBINAR-STEP3.md).");
-  add("HighLevel stages", set("HIGHLEVEL_INBOUND_WEBHOOK_URL") || set("SALES_WEBHOOK_URL"), "recommended", "HIGHLEVEL_INBOUND_WEBHOOK_URL receives stage changes from /api/cron/highlevel.");
+  add("HighLevel stages", Boolean(stageWebhookUrl()), "recommended", "HIGHLEVEL_INBOUND_WEBHOOK_URL receives stage changes from /api/cron/highlevel.");
 
   const blocking = checks.filter((c) => !c.ok && c.needed === "required").map((c) => c.name);
   return NextResponse.json({ ok: true, readyForCustomers: blocking.length === 0, blocking, checks }, { headers: { "cache-control": "no-store" } });

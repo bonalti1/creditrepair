@@ -15,6 +15,9 @@ export interface WebinarSummary {
   attended: number;
   outOfState: number;
   reminders: number;
+  entered?: number;
+  joined?: number;
+  failed?: number;
 }
 
 export interface RegistrantView {

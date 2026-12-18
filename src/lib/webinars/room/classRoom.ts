@@ -232,7 +232,13 @@ export function staffView(
 
   const needsBy = new Map<string, NeedsPersonItem>();
   const privateLines = messages.filter((m) => m.channel === "private" && m.entryId).sort(byTime);
+  const threads = new Map<string, ClassMessageRow[]>();
   for (const m of privateLines) {
+    if (m.status !== "skipped") {
+      const lines = threads.get(m.entryId!) ?? [];
+      lines.push(m);
+      threads.set(m.entryId!, lines);
+    }
     if (m.author !== "person" || !m.handoff || m.handledAt) continue;
     const item = needsBy.get(m.entryId!) ?? { entryId: m.entryId!, name: m.displayName, reason: m.handoff, thread: [], openIds: [], at: m.createdAt };
     item.reason = m.handoff;
@@ -241,8 +247,7 @@ export function staffView(
     needsBy.set(m.entryId!, item);
   }
   for (const item of needsBy.values()) {
-    item.thread = privateLines
-      .filter((m) => m.entryId === item.entryId && m.status !== "skipped")
+    item.thread = (threads.get(item.entryId) ?? [])
       .slice(-12)
       .map((m) => ({ id: m.id, author: m.author, name: m.author === "alti" ? "Alti" : m.displayName, text: m.text, status: m.status, at: m.createdAt }));
   }

@@ -112,6 +112,7 @@ beforeAll(async () => {
     ),
   );
   expect(saved.status).toBe(200);
+  expect(saved.body.webinar).toMatchObject({recordClass: false});
   webinarId = String((saved.body.webinar as { id: string }).id);
   startsAt = new Date(String((saved.body.webinar as { startsAt: string }).startsAt));
 }, 60_000);
@@ -122,6 +123,21 @@ afterAll(() => {
 });
 
 describe("webinars: creating and publishing (webinars.manage)", () => {
+  it("keeps the producer's recording choice when a client edits other fields", async () => {
+    const route = await import("@/app/api/staff/webinars/route");
+    as(h.as(admin.userId));
+    const edit = async (options: {recordClass?: boolean}) => json(await route.POST(request("/api/staff/webinars", {
+      id: webinarId, action: "save_webinar", slug: "reporte-explicado", titleEn: "Your credit report, explained",
+      titleEs: "Tu reporte de crédito, explicado", host: "Daniela Ruiz",
+      day: startsAt.toLocaleDateString("en-CA", {timeZone:"America/Chicago"}), time: "19:00",
+      durationMinutes: 45, language: "es", topic: "Your rights, in plain words", campaignTag: "webinar-test-1",
+      keyword: "credit", links: { zoom: "https://zoom.us/j/1" }, replayUrl: null, ...options,
+    })));
+    expect((await edit({ recordClass: true })).body.webinar).toMatchObject({recordClass:true});
+    expect((await edit({})).body.webinar).toMatchObject({recordClass:true});
+    expect((await edit({ recordClass: false })).body.webinar).toMatchObject({recordClass:false});
+  });
+
   it("saves a draft with the keyword in capitals; refuses words that break a rule; only an administrator", async () => {
     const [row] = await h.sql<{ status: string; keyword: string }>(`select status, keyword from public.webinars where id = $1`, [webinarId]);
     expect(row).toEqual({ status: "draft", keyword: "CREDIT" });

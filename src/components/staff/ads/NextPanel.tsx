@@ -70,10 +70,11 @@ export function RulesCard() {
     text.rules.noResult(formatCents(r.noResultCutCents)),
     text.rules.testDays(r.testDays),
     text.rules.signed(r.winPaid, formatCents(r.winPaidCostCents)),
+    text.rules.pending,
+    text.rules.good(formatCents(r.winPaidCostCents)),
     text.rules.expensive(formatCents(r.okCostCents), formatCents(r.judgeAfterCents)),
     text.rules.testResults(r.testResults),
     text.rules.noSigned,
-    text.rules.good(formatCents(r.okCostCents)),
   ];
   return (
     <section className="card px-5 py-4" aria-labelledby="rules-title" data-testid="ads-rules">

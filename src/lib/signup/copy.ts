@@ -309,7 +309,7 @@ export const stateName = (code: string | null) => (code ? (stateLaw(code)?.name 
  * language switch and survives a reload). The question on screen now is the
  * last Alti line; the widget to answer it is drawn under it.
  */
-export function transcript(p: SignupProgress, locale: L, extra: { demo: boolean; monitoring: { provider: string | null; price: string }; /** Credalti DIY is offered to the public: the option step is in the chat. */ diy?: boolean }): ChatLine[] {
+export function transcript(p: SignupProgress, locale: L, extra: { demo: boolean; linked?: boolean; monitoring: { provider: string | null; price: string }; /** Credalti DIY is offered to the public: the option step is in the chat. */ diy?: boolean }): ChatLine[] {
   const c = SIGNUP_COPY[locale];
   const a = p.answers;
   const out: ChatLine[] = [];
@@ -319,7 +319,7 @@ export function transcript(p: SignupProgress, locale: L, extra: { demo: boolean;
 
   alti("hello", c.alti.hello);
   alti("how", c.alti.helloHow);
-  alti("ref", extra.demo ? c.sampleRef(p.caseRef) : !p.token ? c.localRef(p.caseRef) : c.alti.caseRef(p.caseRef));
+  alti("ref", extra.demo ? c.sampleRef(p.caseRef) : !p.token && !extra.linked ? c.localRef(p.caseRef) : c.alti.caseRef(p.caseRef));
   alti("q-first", c.alti.askFirstName);
   if (!a.firstName) return out;
   you("a-first", a.firstName);

@@ -1,28 +1,22 @@
 import { firstWorkingDay } from "../agreement/businessDays";
 import { deadlineOf } from "../agreement/gate";
-import { FRESH_REPORT_DAYS } from "../monitoring/subscription";
 import {
   addDays,
   clientAgreement,
   clientBillingOutlook,
   documentNames,
   identityTheftItemsWithoutReport,
-  latestRound,
   missingDocuments,
   openAddressCheck,
-  overdueResponseRound,
   reviewProgress,
-  roundRepullAt,
   workStartsAt,
   type ExceptionKind,
 } from "../staff/stage";
 import type { DocumentKind, StaffClient } from "../staff/types";
-import { responseWindowStart } from "../mail/tracking";
 import { DOCUMENT_NAME, failuresSinceAccepted, reuploadRequest } from "../intake/reupload";
-import { RESPONSE_WINDOW_DAYS } from "../ux/journey";
 import { channelsFor, settingsOf } from "../fulfillment/notifications";
 import { dueText, earlyMonitoringReminder } from "../fulfillment/monitoring";
-import { latestRejectionAt } from "../fulfillment/documents";
+import { currentReview, latestRejectionAt } from "../fulfillment/documents";
 import { chooseChannel, type ChannelChoice } from "./channels";
 import { appLink, EXTRA_FOLLOWUP_TEMPLATES, FOLLOWUP_TEMPLATES, MONITORING_BEFORE_DUE_TEMPLATE, renderTemplate, type MessageTemplate } from "./templates";
 import { FOLLOWUP_KINDS, type AutopilotEnv, type FollowupKind, type MessageLocale, type OutboundMessage } from "./types";
@@ -112,7 +106,7 @@ export const FOLLOWUP_SCHEDULES: Record<FollowupKind, FollowupSchedule> = {
   monitoring_inactive: {
     kind: "monitoring_inactive",
     label: "Monitoreo sin reporte nuevo",
-    description: `Su reporte tiene más de ${FRESH_REPORT_DAYS} días, o pasaron los ${RESPONSE_WINDOW_DAYS} días de respuesta de los burós sin reporte nuevo.`,
+    description: "El equipo confirmó que el monitoreo se canceló y hace falta un reporte pronto.",
     stepDays: [0, 3, 7],
     personAfterDays: 9,
     personFromStart: false,
@@ -172,7 +166,7 @@ export const FOLLOWUP_TEXT_EN: Record<FollowupKind, { label: string; description
   review_unfinished: { label: "Review not finished", description: "Hasn't finished reviewing their report. Counts from their last answer: if they make progress, it starts over." },
   monitoring_inactive: {
     label: "Monitoring with no new report",
-    description: `Their report is more than ${FRESH_REPORT_DAYS} days old, or the bureaus' ${RESPONSE_WINDOW_DAYS} days to answer passed with no new report.`,
+    description: "The team confirmed monitoring was cancelled and a report is due soon.",
   },
   payment_method_missing: {
     label: "No payment method",
@@ -247,7 +241,7 @@ export function clientStoppedService(client: StaffClient): boolean {
 
 /** Every situation the client is in now, oldest first. */
 export function openSituations(client: StaffClient, now: Date): Situation[] {
-  if (!client.signedUpAt || clientStoppedService(client)) return [];
+  if (!client.signedUpAt || clientStoppedService(client) || client.graduation || workStartsAt(client, now)) return [];
   const found: Situation[] = [];
   const add = (kind: FollowupKind, startedAt: string, key: string, values: Record<MessageLocale, string[]> = { es: [], en: [] }) =>
     found.push({ kind, key: `${kind}:${key}`, startedAt, values });
@@ -287,24 +281,10 @@ export function openSituations(client: StaffClient, now: Date): Situation[] {
       });
     }
 
-    const reportAge = (now.getTime() - new Date(client.report.pulledAt).getTime()) / (24 * HOUR_MS);
-    const overdue = overdueResponseRound(client, now);
-    // The team found the monitoring cancelled and a report is due soon (fulfillment/monitoring.ts):
-    // the same series, under the same key, starts early and says when the report is due.
-    const early = earlyMonitoringReminder(client, now);
-    const addMonitoring = (start: string, key: string) => {
-      const sooner = early && early.key === key && early.startAt < start ? early : null;
-      add("monitoring_inactive", sooner ? sooner.startAt : start, key);
-      if (sooner) Object.assign(found[found.length - 1]!, { dueAt: sooner.dueAt, dueText: dueText(sooner.dueAt) });
-    };
-    if (overdue?.mailedAt) {
-      // From the system's own re-pull date (rounds/timing.ts): before it, no new report is expected.
-      const start = (roundRepullAt(overdue) ?? addDays(responseWindowStart(overdue) ?? overdue.mailedAt, RESPONSE_WINDOW_DAYS)).toISOString();
-      addMonitoring(start, `r${overdue.number}`);
-    } else if (Math.floor(reportAge) > FRESH_REPORT_DAYS && latestRound(client)?.status !== "mailed") {
-      const start = addDays(client.report.pulledAt, FRESH_REPORT_DAYS).toISOString();
-      addMonitoring(start, day(client.report.pulledAt));
-    } else if (early) {
+    // A late or manual import is work for staff. Ask the client only if a
+    // current monitoring check confirms cancellation.
+    const early = !client.awaitingMailConfirmation && earlyMonitoringReminder(client, now);
+    if (early) {
       add("monitoring_inactive", early.startAt, early.key);
       Object.assign(found[found.length - 1]!, { dueAt: early.dueAt, dueText: dueText(early.dueAt) });
     }
@@ -333,9 +313,12 @@ export function openSituations(client: StaffClient, now: Date): Situation[] {
   // A document the automatic check did not accept, for reasons the client can
   // fix: the first time only. A second failure goes to a person.
   for (const kind of ["government_id", "proof_of_address"] as const) {
+    if (currentReview(client, kind)) continue;
     const failures = failuresSinceAccepted(client.intake ?? [], kind);
     const newest = failures[0];
     if (!newest || failures.length > 1) continue;
+    const uploaded = client.documentUploadedAt?.[kind];
+    if (uploaded && newest.documentUploadedAt !== uploaded) continue;
     const request = reuploadRequest(newest);
     if (!request) continue;
     add("document_reupload", newest.at, `${kind}:${newest.id}`, {
@@ -350,9 +333,11 @@ export function openSituations(client: StaffClient, now: Date): Situation[] {
 
 // ── Where each situation stands ─────────────────────────────────────────
 
-export type FollowupBlock = "disabled" | "opted_out" | "reminders_off" | "held" | "no_channel" | "template_not_approved";
+export type FollowupBlock = "delivery_failed" | "delivery_unknown" | "disabled" | "opted_out" | "reminders_off" | "held" | "no_channel" | "template_not_approved";
 
 export const BLOCK_TEXT: Record<FollowupBlock, string> = {
+  delivery_failed: "El envío falló. Revisa el canal y el permiso antes de otro intento.",
+  delivery_unknown: "No se confirmó el envío. Comprueba el registro del proveedor antes de volver a contactar.",
   disabled: "Los recordatorios automáticos de esto están apagados.",
   opted_out: "Pidió no recibir mensajes automáticos.",
   reminders_off: "Apagó los recordatorios en sus avisos: una persona le escribe o le llama.",
@@ -363,6 +348,8 @@ export const BLOCK_TEXT: Record<FollowupBlock, string> = {
 
 /** The same, for the staff console in English. */
 export const BLOCK_TEXT_EN: Record<FollowupBlock, string> = {
+  delivery_failed: "Delivery failed. Check the channel and consent before trying again.",
+  delivery_unknown: "Delivery is unconfirmed. Verify the provider log before contacting again.",
   disabled: "Automatic reminders for this are turned off.",
   opted_out: "Asked not to get automatic messages.",
   reminders_off: "Turned reminders off in their notification settings: a person writes or calls instead.",
@@ -374,7 +361,7 @@ export const BLOCK_TEXT_EN: Record<FollowupBlock, string> = {
 export interface FollowupState {
   situation: Situation;
   schedule: FollowupSchedule;
-  /** What the system already sent for this situation, by step (failed attempts included). */
+  /** Confirmed sends by step. Failed attempts do not advance the schedule. */
   sent: OutboundMessage[];
   /** The next message and when it is due; null when all three went. */
   next: { step: number; dueAt: string } | null;
@@ -427,12 +414,18 @@ export function followupStates(client: StaffClient, now: Date, env: AutopilotEnv
   return openSituations(client, now).map((situation) => {
     const schedule = FOLLOWUP_SCHEDULES[situation.kind];
     const prefix = `followup:${client.id}:${situation.key}:`;
-    const sent = log.filter((m) => m.dedupeKey.startsWith(prefix) && m.status !== "cancelled" && m.status !== "queued").sort((a, b) => (a.step ?? 0) - (b.step ?? 0));
+    const attempts = log.filter((m) => m.dedupeKey.startsWith(prefix));
+    const sent = attempts.filter((m) => m.status === "sent" || (env.channels.simulated && m.status === "simulated"))
+      .sort((a, b) => (a.step ?? 0) - (b.step ?? 0));
+    // A claimed delivery has an unknown result. Never replay it automatically.
+    const failed = attempts.find((m) => m.status === "failed");
+    const inFlight = attempts.find((m) => m.status === "sending");
+    const timedOut = inFlight && now.getTime() - Date.parse(inFlight.queuedAt) >= HOUR_MS;
     const start = new Date(situation.startedAt);
     const lastAt = sent.length > 0 ? new Date(sent[sent.length - 1]!.sentAt ?? sent[sent.length - 1]!.queuedAt) : null;
 
     let next: FollowupState["next"] = null;
-    if (sent.length < schedule.stepDays.length) {
+    if (!failed && !inFlight && sent.length < schedule.stepDays.length) {
       const step = sent.length + 1;
       const byDay = addDays(situation.startedAt, schedule.stepDays[step - 1]!).getTime();
       const byGap = lastAt ? lastAt.getTime() + MIN_GAP_HOURS * HOUR_MS : 0;
@@ -442,13 +435,15 @@ export function followupStates(client: StaffClient, now: Date, env: AutopilotEnv
     const personAt = schedule.personFromStart
       ? start.getTime()
       : Math.max(addDays(situation.startedAt, schedule.personAfterDays).getTime(), lastAt ? lastAt.getTime() + GRACE_AFTER_LAST_HOURS * HOUR_MS : 0);
-    const exhausted = !schedule.personFromStart && next === null && now.getTime() >= personAt;
+    const exhausted = !schedule.personFromStart && sent.length >= schedule.stepDays.length && now.getTime() >= personAt;
 
     let block: FollowupBlock | null = null;
     if (!env.settings.followupsEnabled || !env.settings.followups[situation.kind]) block = "disabled";
     else if (client.optOut) block = "opted_out";
     else if (!settingsOf(client).reminders) block = "reminders_off";
     else if (openHold(client)) block = "held";
+    else if (failed) block = "delivery_failed";
+    else if (timedOut) block = "delivery_unknown";
     else if (next) {
       const choice = clientChannel(client, followupTemplateFor(situation, next.step, now).name, env, now);
       if (choice.channel === null) block = choice.reason;

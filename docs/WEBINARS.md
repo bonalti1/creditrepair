@@ -3,18 +3,84 @@
 **January launch.** Offer Credalti Complete only. Use the same explanation
 in the live class, moderator chat, replay, reminders and private review.
 
-> Plan for Credalti's own live video classes (stage, Q&A, next-step card, text reminders on request):
-> `docs/WEBINAR-PLAN.md`. Draft for the owner's approval; nothing in it is built yet.
+## Run a class in Credalti’s room
+
+New classes start with recording off. Migration 0059 preserves existing event settings, so check the switch before starting every session. This pilot default replaces the earlier D-6 plan. Confirm the approved recording and retention procedure before enabling it.
+
+Use migration `0059_webinar_operations.sql` after migration 0056 for the
+shared opt-out check. The earlier step reports document prototype behavior.
+The procedure here applies to the current room.
+
+1. **Before publishing**, confirm the event time, the unique slug and the
+   campaign tag. With a staff account that can work leads, open
+   `/equipo/webinars?vista=seguimiento` for room warnings and follow-up.
+   The dashboard covers published events through 24 hours after they end.
+   For an external stream, check the saved watch link. For an internal room
+   configure `DAILY_API_KEY` and `UNSUBSCRIBE_SECRET` on the server. A key
+   in the environment does not verify permission, account limits or media.
+2. **Rehearse on staging** with test identities. Use a phone and a separate
+   host device. Join as the host with the camera and microphone. Verify the
+   link, room, sound, screen share, chat, reconnect, and recording status in
+   Daily. Confirm the provider returns a team member’s ID in room presence.
+   The studio refuses to start unless the room is open and Daily reports
+   an active staff member there. A recording request alone proves no file
+   was saved. Check the actual file and approved consent procedure.
+3. **Plan for capacity** before driving traffic. The app requests a maximum
+   of 200 participants including team members. Registration is not a seat
+   reservation. Confirm the actual Daily plan and leave room for staff.
+   Schedule additional sessions or use a tested external stream for overflow.
+4. **During the class**, distinguish registrations, unique entries and
+   browsers receiving team media. A failed pass, SDK error or missing media
+   can appear under unresolved video failures. Reconnection with playable
+   media clears the flag. A dropped connection may prevent any signal, so
+   also compare entries with media received. Chat polling alone does not
+   count as attendance. Active playback sends a browser signal every 30
+   seconds. The server counts adjacent signals up to 90 seconds apart and
+   marks a matched registration attended after five measured minutes.
+   This is a browser-based estimate. Keep manual and imported attendance
+   for independent evidence. Existing attendance is preserved.
+5. **After the scheduled end**, admins and sales can claim consented
+   walk-ins for this class until seven days after the scheduled start.
+   The first 50 available tasks are shown. Claims can be taken over after
+   an hour. Late registration, cancellation and current opt-outs remove
+   eligibility. Open WhatsApp only after checking the existing conversation,
+   template approval, contact hours and permission. Limit outreach to the
+   promised slides and class follow-ups (three messages maximum). The task
+   opens a conversation and sends nothing automatically. Record a manual
+   send, close without sending or release it. A manual record is a staff
+   attestation. No delivery receipt is implied. Validate consent and STOP
+   on the connected inbox before any real use.
+6. **Check reminders** after each run. At most four deliveries are attempted
+   concurrently per run. A claimed send with no saved outcome requires a
+   provider-side check before any retry. Never resend solely because a
+   delivery receipt was missing.
+
+The server uses the event ID ahead of a phone or keyword when crediting a
+lead. Use event-specific links and unique campaign tags. Without an event
+ID, matches by phone, tag and keyword are estimates. The room’s report
+review link carries the event ID to `/live`.
+
+### Repeat the local volume check
+
+Run `node_modules/.bin/vitest run src/lib/__tests__/db/webinarOperations.test.ts --maxWorkers=1 --hookTimeout=60000 --silent=false --reporter=verbose`.
+This inserts 1,250 synthetic registrations in one SQL statement, then makes
+1,300 room-entry calls in batches, including 50 simultaneous rejoins for
+one registration. It checks all counts, attendance, claim ownership, STOP,
+and 200 distinct passes from a mock Daily adapter. The timings exclude
+database startup. No hosted REST latency, public traffic, provider quotas,
+media quality, WhatsApp delivery or real video capacity are measured.
+
+## Staff screens
 
 «Webinars» (`/equipo/webinars`, section 2 «Marketing», after Ads and before
 SEO) runs the live classes end to end, and, for the owner, answers the two
 questions the go-to-market is for: **what does a client really cost (CAC)**
 and **what is a client worth**, including what they buy later.
 
-The plan it is built for: the owner's sister hosts live classes (Zoom,
-Facebook, YouTube, Instagram, TikTok), the owner moderates, his brother
-answers the messages; about $1,000 of Meta ads invite people to the class;
-organic posts do the same. English first, Spanish one tap away; Texas only.
+The credit lead hosts, the event producer moderates and the sales lead
+works private inquiries. The business approves the campaign and any budget
+separately. See the [shift plan](CONTROL-PLAYBOOK.md). Use English and
+Spanish for the Texas pilot.
 
 | What | Where | Who |
 | --- | --- | --- |
@@ -56,8 +122,8 @@ Database: `supabase/migrations/0044_webinars.sql` and
 
 - **The owner (administrator)** creates and publishes the webinar, moderates
   from the live console, imports the attendance and reads the scorecard.
-- **The host (the owner's sister)** needs only the script page (any role).
-- **The brother (sales)** answers the keyword messages in Lead Manager
+- **The credit lead (host)** needs only the script page (any role).
+- **The sales lead** answers the keyword messages in Lead Manager
   («Prospectos») and the live chats; he sees registrants with their
   contact details, never money.
 - **A specialist** can moderate (console, scripts) and sees registrants as
@@ -226,7 +292,7 @@ phone):
   members who work leads).
 
 Nothing in the console sends anything: the moderator pastes the messages in
-the stream's chat, and the brother answers the leads in Lead Manager. The one
+the stream's chat, and the sales lead answers the leads in Lead Manager. The one
 thing it changes for viewers is «Show the offer now».
 
 ### The «Request my private report review» button

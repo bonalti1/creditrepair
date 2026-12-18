@@ -34,8 +34,8 @@ export async function POST(req: Request) {
   const resolution = getPaymentGateway();
   const db = getAdminClient();
   if (!resolution.configured) {
-    // The clock is working even with nothing to charge: the heartbeat says so (Launch readiness lists the processor apart).
-    if (db) await safeBeat(db, "billing", new Date(), { ok: true, detail: { gateway: "not_configured" } });
+    // A blocked attempt must never advance the last successful billing run.
+    if (db) await safeBeat(db, "billing", new Date(), { ok: false, error: "Payment gateway is not configured", detail: { gateway: "not_configured" } });
     return NextResponse.json({ error: resolution.message, code: "gateway_not_configured", charged: 0 }, { status: 503 });
   }
   if (!db) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });

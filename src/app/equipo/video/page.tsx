@@ -75,9 +75,9 @@ function Board() {
   const mayCreate = can(studio.role, "content.edit");
   const existingFromBrief = incoming?.brief.ref ? studio.projects.find((p) => p.brief.ref === incoming.brief.ref && p.status !== "archived") : undefined;
 
-  const create = async (input: { title: string; language: "en" | "es"; brief: IncomingBrief["brief"] | { title: string; goal: string; hook: string; script: string; format: VideoFormat; source: "studio"; ref: null } }) => {
+  const create = async (input: { plan?: IncomingBrief["plan"]; title: string; language: "en" | "es"; brief: IncomingBrief["brief"] | { title: string; goal: string; hook: string; script: string; format: VideoFormat; source: "studio"; ref: null } }) => {
     setBusy(true);
-    const result = await studio.act({ action: "create", title: input.title, language: input.language, brief: input.brief });
+    const result = await studio.act({ action: "create", title: input.title, language: input.language, brief: input.brief, plan: input.plan });
     setBusy(false);
     if (!result.ok || !result.project) return setMessage({ text: result.ok ? t("No se pudo crear.", "It could not be created.") : result.message[locale], tone: "error" });
     router.push(`/equipo/video/${result.project.id}`);
@@ -123,6 +123,8 @@ function Board() {
             {incoming.brief.hook ? <BriefRow label={t("Gancho", "Hook")} value={incoming.brief.hook} /> : null}
             <BriefRow label={t("Formato", "Format")} value={text.format[incoming.brief.format]} />
             <BriefRow label={t("Idioma", "Language")} value={incoming.language === "es" ? "Español" : "English"} />
+            {incoming.plan ? <BriefRow label={t("Texto del anuncio", "Ad caption")} value={incoming.plan.postCaption} wide /> : null}
+            {incoming.plan ? <BriefRow label={t("Botón", "Button")} value={incoming.plan.cta} /> : null}
             {incoming.brief.script ? <BriefRow label={t("Guion o notas", "Script or notes")} value={incoming.brief.script} wide /> : null}
           </dl>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -131,7 +133,7 @@ function Board() {
                 {t("Abrir el video de este brief", "Open the video made from this brief")}
               </button>
             ) : mayCreate ? (
-              <button type="button" disabled={busy} onClick={() => create({ title: incoming.brief.title, language: incoming.language, brief: incoming.brief })} className={`${PRIMARY_BUTTON_COMPACT} px-5`} data-testid="create-from-brief">
+              <button type="button" disabled={busy} onClick={() => create({ title: incoming.brief.title, language: incoming.language, brief: incoming.brief, plan: incoming.plan })} className={`${PRIMARY_BUTTON_COMPACT} px-5`} data-testid="create-from-brief">
                 {t("Crear el video de este brief", "Create the video from this brief")}
               </button>
             ) : null}

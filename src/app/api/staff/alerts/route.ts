@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ALERT_TOPICS, DEFAULT_WAITING_MINUTES, topicsFor, WAITING_MINUTES_RANGE } from "@/lib/control/alerts";
-import { deliverAlerts, loadAlertMembers, loadAlertPrefs, saveAlertPref, takePendingAlerts } from "@/lib/control/alertsServer";
+import { acknowledgeAlerts, ALERT_PAGE, deliverAlerts, loadAlertMembers, loadAlertPrefs, pendingAlerts, saveAlertPref, visibleAlerts } from "@/lib/control/alertsServer";
 import { reportError } from "@/lib/observability/errors";
 import { allowedEndpoint, pushConfig } from "@/lib/push/webPush";
 import { readJsonBody } from "@/lib/security/body";
@@ -16,7 +16,7 @@ import { getServerSupabase } from "@/lib/supabase/server";
 //
 // GET: their topics, whether push is configured (the VAPID public key the
 // browser subscribes with), their recent alerts. GET ?pending=1: what the
-// service worker shows after a push (and marks shown).
+// service worker should show after a push. It confirms display by POST.
 // POST: a topic on or off, a browser subscribed or removed, a test alert.
 
 const bodySchema = z.discriminatedUnion("action", [
@@ -36,30 +36,37 @@ const bodySchema = z.discriminatedUnion("action", [
     })
     .strict(),
   z.object({ action: z.literal("unsubscribe"), endpoint: z.string().max(1000) }).strict(),
+  z.object({ action: z.literal("shown"), ids: z.array(z.uuid()).min(1).max(ALERT_PAGE) }).strict(),
   z.object({ action: z.literal("test") }).strict(),
 ]);
 
 export async function GET(req: Request) {
   const allowed = await requireCapability("clients.followup");
   if (!allowed.ok) return allowed.response;
-  const { member, db } = allowed;
+  const { member } = allowed;
   const reader = await getServerSupabase();
   if (!reader) return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
   try {
     const now = new Date();
-    if (new URL(req.url).searchParams.get("pending") === "1") return NextResponse.json({ alerts: await takePendingAlerts(db, member.userId, now) });
+    const params = new URL(req.url).searchParams;
+    if (params.get("pending") === "1") {
+      const after = z.uuid().nullable().safeParse(params.get("after"));
+      if (!after.success) return NextResponse.json({ error: "Invalid cursor" }, { status: 400 });
+      return NextResponse.json(await pendingAlerts(reader, member, now, after.data), { headers: { "Cache-Control": "private, no-store" } });
+    }
     const [prefs, recent, subs] = await Promise.all([
       loadAlertPrefs(reader, member.userId),
       reader.from("staff_alerts").select("id, topic, title, body, url, created_at, pushed_at").eq("user_id", member.userId).order("created_at", { ascending: false }).limit(20),
       reader.from("staff_push_subscriptions").select("id").eq("user_id", member.userId).is("revoked_at", null),
     ]);
+    if (recent.error || subs.error) throw new Error("Could not load staff alerts");
     const config = pushConfig();
     return NextResponse.json({
       prefs,
       topics: topicsFor(member.role),
       push: { configured: Boolean(config), publicKey: config?.publicKey ?? null, devices: (subs.data ?? []).length },
-      recent: recent.data ?? [],
-    });
+      recent: await visibleAlerts(reader, member, recent.data ?? []),
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     await reportError(error, { where: "api/staff/alerts:get", userId: member.userId });
     return NextResponse.json({ error: "Could not read your alerts." }, { status: 500 });
@@ -80,6 +87,10 @@ export async function POST(req: Request) {
   const now = new Date();
   try {
     switch (input.action) {
+      case "shown": {
+        await acknowledgeAlerts(db, member.userId, input.ids, now);
+        return NextResponse.json({ ok: true });
+      }
       case "topic": {
         if (!topicsFor(member.role).includes(input.topic)) return NextResponse.json({ error: "Not a topic for your role" }, { status: 403 });
         await saveAlertPref(db, member.userId, input.topic, { enabled: input.enabled, waitingMinutes: input.waitingMinutes ?? DEFAULT_WAITING_MINUTES }, now);

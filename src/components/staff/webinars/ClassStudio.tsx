@@ -119,6 +119,14 @@ export default function ClassStudio() {
 
   const problem = (code: string): string => {
     switch (code) {
+      case "closed":
+        return t("Publica la clase y empieza cuando abra la sala.", "Publish the class and start when the room opens.");
+      case "no_pass":
+        return t("Configura la clave de acceso de la sala.", "Configure the room signing secret.");
+      case "video_offline":
+        return t("No se pudo verificar la sala de Daily. Revisa la configuración y vuelve a intentar.", "Could not verify the Daily room. Check setup and retry.");
+      case "no_host":
+        return t("Primero entra con cámara y micrófono. Espera unos segundos y vuelve a empezar.", "Join with camera and mic first. Wait a few seconds and try starting again.");
       case "edit_refused":
         return t("Ese texto rompe una regla (una promesa, datos personales o hablar de puntaje). Cámbialo.", "Those words break a rule (a promise, a personal detail or score talk). Change them.");
       case "personal":
@@ -143,15 +151,20 @@ export default function ClassStudio() {
         return true;
       }
       const res = await fetch(`/api/staff/webinars/${id}/class`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(a) });
-      const out = (await res.json().catch(() => ({}))) as { code?: string };
+      const out = (await res.json().catch(() => ({}))) as { code?: string; recording?: string };
       if (!res.ok) {
         setNote({ text: problem(String(out.code ?? "")), tone: "error" });
         return false;
       }
-      if (done) setNote({ text: done, tone: "ok" });
+      if (out.recording && !["started", "stopped", "already"].includes(out.recording)) {
+        setNote({ text: t("Cambio guardado. Daily no confirmó la grabación. Revisa el panel de video.", "Change saved. Daily did not confirm recording status. Check the video panel."), tone: "error" });
+      } else if (done) setNote({ text: done, tone: "ok" });
       tag.current = "";
       await load();
       return true;
+    } catch {
+      setNote({ text: t("No se pudo confirmar el cambio. Actualiza antes de reintentar.", "Could not confirm this change. Refresh before retrying."), tone: "error" });
+      return false;
     } finally {
       setBusy(false);
     }
@@ -199,13 +212,13 @@ export default function ClassStudio() {
             <span className="rounded-full bg-white/10 px-2.5 py-1 text-[12px] font-semibold tracking-wide text-slate-200">{ended ? t("TERMINÓ", "ENDED") : t("SIN EMPEZAR", "NOT STARTED")}</span>
           )}
           <span className="text-[13.5px] text-slate-300">
-            <strong className="font-semibold text-white">{view.viewers}</strong> {t("viendo", "watching")} · <strong className="font-semibold text-white">{onStage.length}</strong> {t("en escenario", "on stage")} · <strong className="font-semibold text-white">{view.counts.people}</strong> {t("escribieron", "wrote")}
+            <strong className="font-semibold text-white">{view.viewers}</strong> {t("en esta sala de chat", "in this chat")} · <strong className="font-semibold text-white">{onStage.length}</strong> {t("en escenario", "on stage")} · <strong className="font-semibold text-white">{view.counts.people}</strong> {t("escribieron", "wrote")}
           </span>
           <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
             <label className="flex items-center gap-2 text-[13.5px]">
-              {view.state.recording && <span className="rounded bg-red-500/90 px-1.5 text-[11px] font-semibold" data-testid="studio-rec">REC</span>}
+              {view.state.recording && <span className="rounded bg-red-500/90 px-1.5 text-[11px] font-semibold" data-testid="studio-rec">{t("Solicitada", "Requested")}</span>}
               {t("Grabar la clase", "Record the class")}
-              <DarkSwitch on={view.recordClass} label={t("Grabar la clase", "Record the class")} disabled={busy || ended} onChange={(on) => void act({ action: "record_class", on }, on ? t("La clase se graba.", "The class is recorded.") : t("Grabación apagada.", "Recording off."))} testId="studio-record" />
+              <DarkSwitch on={view.recordClass} label={t("Grabar la clase", "Record the class")} disabled={busy || ended} onChange={(on) => void act({ action: "record_class", on }, on ? t("Se solicitó la grabación.", "Recording requested.") : t("Grabación apagada.", "Recording off."))} testId="studio-record" />
             </label>
             <label className="flex items-center gap-2 text-[13.5px]" title={admin ? undefined : t("Solo un administrador lo cambia.", "Only an administrator changes it.")}>
               {t("Alti en piloto automático", "Alti on autopilot")}

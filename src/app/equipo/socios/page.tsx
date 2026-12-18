@@ -157,7 +157,7 @@ export default function SociosStaff() {
   const others = book.partners.filter((p) => p.status !== "pending").sort((a, b) => (a.status === "approved" ? 0 : 1) - (b.status === "approved" ? 0 : 1) || a.name.localeCompare(b.name, "es"));
   const statusLabel = locale === "es" ? PARTNER_STATUS_LABEL : PARTNER_STATUS_LABEL_EN;
   const basisLabel = locale === "es" ? COMMISSION_BASIS_LABEL : COMMISSION_BASIS_LABEL_EN;
-  const sellers = members.filter((m) => m.active && m.role !== "specialist");
+  const sellers = members.filter((m) => m.active && !m.pending && m.role !== "specialist");
   const fees = book.program.commissionsEnabled;
   const partnerName = (id: string) => book.partners.find((p) => p.id === id)?.name ?? "—";
   const logos = book.partners.filter((p) => p.logoStatus === "pending" && p.logo);

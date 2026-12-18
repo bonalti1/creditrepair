@@ -21,7 +21,7 @@ export default function Winners({ rows, onOpen }: { rows: AdRow[]; onOpen: (row:
       {rows.length === 0 ? (
         <div className="card">
           <EmptyState pose="thinking" title={t("Todavía no hay ganadores en estas fechas", "No winners in these dates yet")}>
-            {t("Se requieren pagos verificados. Amplía las fechas para incluir a los clientes que ya pagaron.", "Winners need verified payments. Try a longer window to include leads who have had time to pay.")}
+            {t("Se necesitan al menos dos clientes que pagaron y cobros netos que cubran la publicidad. Revisa también los periodos de 30 y 90 días.", "Winners need at least two payers and net collections that cover ad spend. Check the 30- and 90-day views for older leads.")}
           </EmptyState>
         </div>
       ) : (

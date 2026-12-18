@@ -13,6 +13,13 @@ import { addStaff } from "./seed";
 // as many screens as they like. Made-up people only; Alti is a stand-in here
 // (nothing is sent to any model).
 
+const mockPresence = vi.hoisted(() => vi.fn());
+vi.mock("../../webinars/daily", async (load) => ({
+  ...await load<typeof import("../../webinars/daily")>(),
+  roomPresence: mockPresence,
+  dailyConfigured: () => false, // no external recording calls
+}));
+
 const session = vi.hoisted(() => ({ reader: null as unknown, admin: null as unknown }));
 vi.mock("@/lib/supabase/server", () => {
   const user = async () => {
@@ -223,10 +230,18 @@ describe("Alti in the class", () => {
 });
 
 describe("the team runs the class", () => {
-  it("start: recording follows the class's switch (on by default), and the host can switch it off during the class", async () => {
+  it("starts with recording off until the host requests it and supports turning it back off", async () => {
+    mockPresence.mockResolvedValueOnce({ ok: false, code: "unreachable" });
+    expect((await asStaff(itzel, { action: "start" })).status).toBe(503);
+    mockPresence.mockResolvedValueOnce({ ok: true, value: { count: 1, ids: [rosa] } });
+    expect((await asStaff(itzel, { action: "start" })).status).toBe(409);
+    expect((await asViewer(rosa)).body).toMatchObject({ started: false });
+    mockPresence.mockResolvedValue({ ok: true, value: { count: 1, ids: [admin.userId] } });
     expect((await asStaff(itzel, { action: "start" })).status).toBe(200);
     let snap = (await asViewer(rosa)).body!;
-    expect(snap).toMatchObject({ started: true, recording: true, step: 1 });
+    expect(snap).toMatchObject({ started: true, recording: false, step: 1 });
+    expect((await asStaff(itzel, { action: "record_class", on: true })).status).toBe(200);
+    expect((await asViewer(rosa)).body!.recording).toBe(true);
     expect((await asStaff(itzel, { action: "record_class", on: false })).status).toBe(200);
     snap = (await asViewer(rosa)).body!;
     expect(snap.recording).toBe(false);

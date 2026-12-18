@@ -174,7 +174,9 @@ describe("reminders on WhatsApp through HighLevel (owner's decision: no text mes
     expect(highLevelWhatsAppUrl({ HIGHLEVEL_WHATSAPP_WEBHOOK_URL: " https://hooks.example.test/x " })).toBe("https://hooks.example.test/x");
     const none = { whatsapp: false, email: false, approvedTemplates: [] as string[], simulated: false };
     expect(reminderChannels(none, {}).whatsapp).toBe(false);
-    expect(reminderChannels(none, { HIGHLEVEL_WHATSAPP_WEBHOOK_URL: "https://hooks.example.test/x" }).whatsapp).toBe(true);
+    expect(reminderChannels(none, { HIGHLEVEL_WHATSAPP_WEBHOOK_URL: "https://hooks.example.test/x" }).whatsapp).toBe(false);
+    expect(reminderChannels(none, { HIGHLEVEL_WEBHOOK_SECRET:"test", HIGHLEVEL_WHATSAPP_WEBHOOK_URL: "https://hooks.example.test/x" }).whatsapp).toBe(true);
+    expect(reminderChannels({...none, whatsapp:true}, { HIGHLEVEL_WEBHOOK_SECRET:"test", HIGHLEVEL_WHATSAPP_WEBHOOK_URL: "invalid" }).whatsapp).toBe(false);
   });
 
   it("a room class's reminders before and during it carry the person's own room link; the replay keeps the page", async () => {

@@ -7,6 +7,7 @@ import { REMINDERS_CONSENT } from "@/lib/webinars/publicCopy";
 import { TEXT_CONSENT } from "@/lib/webinars/room/door";
 import { cleanRegistration, registerBodySchema } from "@/lib/webinars/register";
 import { loadPublicWebinar, registerForWebinar } from "@/lib/webinars/server";
+import { isDemoMode } from "@/lib/supabase/config";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { liveGoalOf, phoneLast4, REGISTRANT_COOKIE } from "@/lib/webinars/offer";
 import { demoRegistrantToken, registrantCookieOptions, registrantSecret, registrantToken } from "@/lib/webinars/offerToken";
@@ -40,6 +41,7 @@ export async function POST(req: Request) {
   if (!clean.ok) return NextResponse.json({ error: "Some answers need a fix.", code: clean.problems.includes("georgia") ? "georgia" : "invalid", problems: clean.problems }, { status: 422 });
   const db = getAdminClient();
   const secure = new URL(req.url).protocol === "https:";
+  if (!db && !isDemoMode()) return NextResponse.json({ error: "Registration unavailable" }, { status: 503 });
   if (!db) {
     // The demo: the token carries the sample's own details (first name, last 4 digits), signed, accepted only without a database.
     const v = clean.value;

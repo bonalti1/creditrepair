@@ -79,12 +79,19 @@ export async function signAgreement(h: Harness, clientId: string, options: { sig
   if (error) throw new Error(error.message);
 }
 
-export async function addDocuments(h: Harness, clientId: string): Promise<void> {
-  const { error } = await h.service.from("identity_documents").insert([
-    { user_id: clientId, kind: "government_id", storage_path: `${clientId}/id.jpg` },
-    { user_id: clientId, kind: "proof_of_address", storage_path: `${clientId}/address.jpg` },
-  ]);
+export async function addDocuments(h: Harness, clientId: string, checked = true): Promise<void> {
+  const uploadedAt = new Date().toISOString();
+  const docs = [
+    { user_id: clientId, kind: "government_id", storage_path: `${clientId}/id.jpg`, uploaded_at: uploadedAt },
+    { user_id: clientId, kind: "proof_of_address", storage_path: `${clientId}/address.jpg`, uploaded_at: uploadedAt },
+  ];
+  const { error } = await h.service.from("identity_documents").insert(docs);
   if (error) throw new Error(error.message);
+  if (!checked) return;
+  const checks = await h.service.from("intake_documents").insert(docs.map(({ kind }) => ({
+    user_id: clientId, kind, status: "accepted", uploaded_by_role: "client", result: { documentUploadedAt: uploadedAt },
+  })));
+  if (checks.error) throw new Error(checks.error.message);
 }
 
 /** The app's sample report, dated `daysAgo` days ago, in the app's own JSON format (what staff paste). */

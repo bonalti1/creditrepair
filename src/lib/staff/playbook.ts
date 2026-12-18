@@ -80,22 +80,21 @@ export const PLAYBOOK: Record<ExceptionKind, PlaybookCard> = {
   report_stale: {
     title: EXCEPTION_LABEL.report_stale,
     steps: [
-      `Su reporte tiene más de ${FRESH_REPORT_DAYS} días. Mientras sea así no sale ninguna carta: es una regla y no se salta.`,
-      "Casi siempre su monitoreo de crédito se canceló o tiene un problema de pago con el servicio de monitoreo. Escríbele con el botón para que lo revise.",
-      "Cuando su monitoreo tenga un reporte nuevo, impórtalo desde su caso («Importar reporte») si el sistema no lo hizo solo.",
-      "Marca «Atendido» cuando le hayas escrito.",
+      `Con un reporte de más de ${FRESH_REPORT_DAYS} días no sale ninguna carta.`,
+      "Revisa la fuente y el último control de monitoreo. Contacta al cliente solo si confirmas un problema que puede resolver.",
+      "Importa un reporte completo y más reciente en el expediente. Compara cada buró.",
+      "Revisa aparte las respuestas que se hayan subido. El reporte por sí solo no confirma la respuesta de un buró.",
     ],
-    doneWhen: `Hay un reporte de menos de ${FRESH_REPORT_DAYS} días en su caso.`,
+    doneWhen: "El reporte nuevo está en archivo y toda ronda vencida tiene sus resultados.",
   },
   response_overdue: {
     title: EXCEPTION_LABEL.response_overdue,
     steps: [
-      `Pasaron los ${RESPONSE_WINDOW_DAYS} días de respuesta de los burós y no llegó un reporte nuevo, así que no se sabe qué respondieron.`,
-      "Escríbele con el botón para que revise que su monitoreo siga activo.",
-      "Si subió cartas de los burós, léelas en «Documentos»; son opcionales: el resultado de la ronda sale del reporte nuevo.",
-      "Cuando haya reporte nuevo, impórtalo desde su caso si el sistema no lo hizo solo. Marca «Atendido».",
+      "Revisa la fuente y el último control de monitoreo. Contacta al cliente solo si confirmas un problema que puede resolver.",
+      "Importa un reporte completo y más reciente en el expediente. Compara cada buró.",
+      "Revisa aparte las respuestas que se hayan subido. El reporte por sí solo no confirma la respuesta de un buró.",
     ],
-    doneWhen: "Se importó un reporte nuevo: la ronda queda con sus resultados y el sistema prepara la siguiente.",
+    doneWhen: "El reporte nuevo está en archivo y toda ronda vencida tiene sus resultados.",
   },
   payment_past_due: {
     title: EXCEPTION_LABEL.payment_past_due,
@@ -246,22 +245,21 @@ const PLAYBOOK_EN: Record<ExceptionKind, PlaybookCard> = {
   report_stale: {
     title: EXCEPTION_LABEL_EN.report_stale,
     steps: [
-      `Their report is more than ${FRESH_REPORT_DAYS} days old. While that's true, no letter goes out: it's a rule and it isn't skipped.`,
-      "Almost always their credit monitoring was cancelled or has a payment problem with the monitoring service. Message them with the button so they check it.",
-      "Once their monitoring has a new report, import it from their case (“Import report”) if the system didn't do it on its own.",
-      "Mark it “Handled” once you've messaged them.",
+      `No letters go out on a report older than ${FRESH_REPORT_DAYS} days.`,
+      "Check the report source and last monitoring check. Only contact the client for a confirmed problem they can fix.",
+      "Import a complete, newer report from the client file and compare each bureau.",
+      "Review any uploaded replies separately. A report alone cannot establish a bureau response.",
     ],
-    doneWhen: `There's a report less than ${FRESH_REPORT_DAYS} days old in their case.`,
+    doneWhen: "The new report is on file and any due round has its results.",
   },
   response_overdue: {
     title: EXCEPTION_LABEL_EN.response_overdue,
     steps: [
-      `The bureaus' ${RESPONSE_WINDOW_DAYS} days to answer are up and no new report came in, so we don't know what they answered.`,
-      "Message them with the button so they check that their monitoring is still active.",
-      "If they uploaded letters from the bureaus, read them under “Documents”; they're optional: the round's result comes from the new report.",
-      "Once there's a new report, import it from their case if the system didn't do it on its own. Mark it “Handled”.",
+      "Check the report source and last monitoring check. Only contact the client for a confirmed problem they can fix.",
+      "Import a complete, newer report from the client file and compare each bureau.",
+      "Review any uploaded replies separately. A report alone cannot establish a bureau response.",
     ],
-    doneWhen: "A new report was imported: the round gets its results and the system prepares the next one.",
+    doneWhen: "The new report is on file and any due round has its results.",
   },
   payment_past_due: {
     title: EXCEPTION_LABEL_EN.payment_past_due,

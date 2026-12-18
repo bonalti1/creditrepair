@@ -11,7 +11,7 @@ import { helpForPath } from "../staff/playbook";
 import { currentBadges, publishBadges, resetBadges } from "../staff/navBadges";
 import { checkVideoDraft, draftVideoPlan, templateVideoDraft, type VideoAssistOutput } from "../video/assist";
 import { briefLink, formatFrom, fromAdBrief, parseBriefParam } from "../video/brief";
-import { asContentPiece, blockingVideoIssues, checkVideo, videoApprovalBlockers, videoChecklist } from "../video/check";
+import { acceptsVideo, asContentPiece, blockingVideoIssues, checkVideo, videoApprovalBlockers, videoChecklist } from "../video/check";
 import { buildDemoVideos, SAMPLE_MEDIA, SAMPLE_TRACK } from "../video/demo";
 import { FFMPEG_CORE_VERSION } from "../video/ffmpegClient";
 import { checkStudioFile, looksLikeMp4, sniffStudioFile } from "../video/files";
@@ -636,7 +636,27 @@ describe("video: Alti's script and shots (mocked model)", () => {
       id: "ad-7", title: "Video", format: "1:1", language: "es", createdAt: "", by: "team", sourceAdId: null, goal: "Review", status: "draft",
       copy: { hooks: [field], script: { ...field, es: "Un guion." }, headline: field, primaryText: field, description: field, onScreen: field, cta: "LEARN_MORE" },
     }, "en");
+    expect(ad.plan).toMatchObject({ postCaption: expect.stringContaining("Español"), cta: "Más información" });
     expect(ad).toMatchObject({ language: "es", brief: { source: "ads", ref: "ad-7", format: "feed_square", hook: "Español", script: "Un guion." } });
+  });
+
+  it("keeps Meta rules throughout edits, script generation, approval and Content handoff", async () => {
+    const p = readyProject();
+    p.brief = { ...p.brief, source: "ads", ref: "ad-007" };
+    p.plan = { ...p.plan, postCaption: "A quick review.", script: "Do you have bad credit? Results vary." };
+    p.exports = [exportOf(p)];
+    const issues = blockingVideoIssues(checkVideo(p));
+    expect(issues.map(i => i.rule)).toEqual(expect.arrayContaining(["ad-personal-attribute", "results-vary"]));
+    expect(applyVideoAction([p], { action: "approve", id: p.id }, "owner", NOW)).toMatchObject({ ok: false, code: "blocked" });
+    const edit = applyVideoAction([p], { action: "update", id: p.id, patch: { brief: { ...p.brief, source: "studio", ref: null } } }, "owner", NOW);
+    expect(edit).toMatchObject({ ok: true, project: { brief: { source: "ads", ref: "ad-007" } } });
+    const piece = asContentPiece(p);
+    expect(piece.templateId).toBe("meta-ad-complete");
+    expect(acceptsVideo(p, piece)).toBe(true);
+    expect(acceptsVideo(p, { ...piece, templateId: null })).toBe(false);
+    const draft = await draftVideoPlan({ ...request, brief: { ...request.brief, source: "ads" } },
+      async () => ({ output: { ...templateVideoDraft(request), hook: "For women over 40" }, problem: null }));
+    expect(draft).toMatchObject({ source: "templates", note: "blocked_output" });
   });
 
   it("does not offer a blocked shot list or private input as a usable AI response", async () => {

@@ -42,26 +42,32 @@ export interface VerdictInput {
   signed: number;
   /** Signed clients with verified, unreversed payments. */
   payers?: number;
+  /** Net Complete receipts to date, grouped by acquisition date. */
+  netCents?: number;
+  awaiting?: number;
+  atRisk?: boolean;
+  unavailable?: boolean;
   /** Days in the window on which the ad spent anything. */
   daysWithSpend: number;
 }
 
 export type VerdictReason =
   | { code: "no_spend" }
+  | { code: "unavailable" | "awaiting" | "at_risk" | "cash_gap" | "unverified" }
+  | { code: "payer_expensive"; costCents: number; limitCents: number }
   | { code: "no_result_spent"; spentCents: number; limitCents: number }
   | { code: "testing_days"; day: number; of: number }
   | { code: "too_expensive"; costCents: number; limitCents: number }
   | { code: "testing_results"; have: number; need: number }
   | { code: "paid_winner"; payers: number; costCents: number; limitCents: number }
   | { code: "no_signed" }
-  | { code: "ok"; costCents: number; limitCents: number }
-  | { code: "expensive"; costCents: number; limitCents: number };
+  | { code: "ok"; costCents: number; limitCents: number };
 
 export interface VerdictResult {
   verdict: Verdict;
   /** Which count the cost per result was measured on. */
   basis: "meta" | "credalti" | "payments";
-  /** Results used: Meta's, or Credalti's leads. */
+  /** The denominator used for the recommendation, including payers. */
   results: number;
   /** Cents per result; null with no result. */
   costPerResultCents: number | null;
@@ -77,27 +83,38 @@ export function adVerdict(input: VerdictInput, rules: AdRules = AD_RULES): Verdi
   const cost = per(input.spendCents, results);
   const out = (verdict: Verdict, reason: VerdictReason): VerdictResult => ({ verdict, basis, results, costPerResultCents: cost, reason });
 
+  if (input.unavailable) return out("needs_data", { code: "unavailable" });
   if (input.spendCents <= 0) return out("needs_data", { code: "no_spend" });
   if (results === 0 && input.leads === 0 && input.spendCents >= rules.noResultCutCents) {
     return out("turn_off", { code: "no_result_spent", spentCents: input.spendCents, limitCents: rules.noResultCutCents });
   }
   if (input.daysWithSpend < rules.testDays) return out("testing", { code: "testing_days", day: input.daysWithSpend, of: rules.testDays });
   const payers = Math.min(input.payers ?? 0, input.signed, input.leads);
-  if (payers >= rules.winPaid && input.spendCents <= rules.winPaidCostCents * payers) {
-    return {
-      ...out("winner", { code: "paid_winner", payers, costCents: Math.round(input.spendCents / payers), limitCents: rules.winPaidCostCents }),
-      basis: "payments",
-    };
+  const paid = (verdict: Verdict, reason: VerdictReason): VerdictResult => ({
+    verdict, basis: "payments", results: payers, costPerResultCents: per(input.spendCents, payers), reason,
+  });
+  if (input.atRisk) return paid("needs_data", { code: "at_risk" });
+  const covered = input.netCents !== undefined && input.netCents >= input.spendCents;
+  if (payers >= rules.winPaid && input.spendCents <= rules.winPaidCostCents * payers && covered) {
+    return paid("winner", { code: "paid_winner", payers, costCents: Math.round(input.spendCents / payers), limitCents: rules.winPaidCostCents });
   }
-  const costOrInfinity = cost ?? Number.POSITIVE_INFINITY;
-  if (costOrInfinity > rules.okCostCents && input.spendCents >= rules.judgeAfterCents) {
+  if ((input.awaiting ?? 0) > 0) return paid("testing", { code: "awaiting" });
+  if (payers > 0) {
+    // Once money moved, evaluate acquisition on payers, never on cheap clicks.
+    if (input.spendCents > rules.winPaidCostCents * payers) {
+      return paid("turn_off", { code: "payer_expensive", costCents: Math.round(input.spendCents / payers), limitCents: rules.winPaidCostCents });
+    }
+    if (input.netCents === undefined) return paid("needs_data", { code: "unverified" });
+    if (!covered) return paid("needs_data", { code: "cash_gap" });
+    return paid("good", { code: "ok", costCents: Math.round(input.spendCents / payers), limitCents: rules.winPaidCostCents });
+  }
+  if (input.spendCents > results * rules.okCostCents && input.spendCents >= rules.judgeAfterCents) {
     if (cost === null) return out("turn_off", { code: "no_result_spent", spentCents: input.spendCents, limitCents: rules.judgeAfterCents });
     return out("turn_off", { code: "too_expensive", costCents: cost, limitCents: rules.okCostCents });
   }
   if (results < rules.testResults) return out("testing", { code: "testing_results", have: results, need: rules.testResults });
   if (input.signed === 0) return out("needs_data", { code: "no_signed" });
-  if (costOrInfinity <= rules.okCostCents) return out("good", { code: "ok", costCents: cost!, limitCents: rules.okCostCents });
-  return out("turn_off", { code: "expensive", costCents: cost ?? input.spendCents, limitCents: rules.okCostCents });
+  return paid("needs_data", { code: "unverified" });
 }
 
 /** The order ads are listed in: winners first, then looking good, testing, needs data, turn off. */

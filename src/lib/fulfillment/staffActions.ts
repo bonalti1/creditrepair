@@ -51,8 +51,7 @@ export async function reviewDocument(demo: boolean, clientId: string, input: Rev
     recordDemoReview(clientId, review);
     return { ok: true };
   }
-  const { documentUploadedAt: _ignored, ...rest } = input;
-  return post("/api/staff/documents", { clientId, ...rest });
+  return post("/api/staff/documents", { clientId, ...input });
 }
 
 /** A two-minute link to the file; null in the demo (nothing is stored) or on failure. */

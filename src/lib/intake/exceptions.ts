@@ -8,11 +8,9 @@ import type { IntakeRecord } from "./types";
 //   document_check_needs_person   the newest ID or proof of address of that
 //                                 kind needs a person (a newer accepted one
 //                                 clears it)
-//   bureau_letter_needs_person    a bureau's letter that DID arrive (letters
-//                                 are optional) and asks for more information
-//                                 or calls the dispute "frivolous". A letter
-//                                 that never arrives creates nothing: round
-//                                 results come from the next report.
+//   bureau_letter_needs_person    a response that has not been matched and
+//                                 confirmed. No upload creates no task.
+//                                 A report is never proof of an answer.
 //
 // A credit report is never an exception here: staff are on the import screen
 // when it is read, and the doubtful items are highlighted there.
@@ -60,7 +58,8 @@ export function intakeExceptions(records: readonly IntakeRecord[] | undefined, c
   }
 
   for (const record of records) {
-    if (record.kind !== "bureau_letter" || record.status !== "needs_person") continue;
+    if (record.kind !== "bureau_letter") continue;
+    if (record.status !== "needs_person" && (record.confirmedReplies ?? 0) >= Math.max(1, record.letter?.items.length ?? 0)) continue;
     const bureau = record.letter?.bureau ? BUREAU[record.letter.bureau] : locale === "es" ? "un buró" : "a bureau";
     const date = record.letter?.letterDate ? (locale === "es" ? ` (del ${record.letter.letterDate})` : ` (dated ${record.letter.letterDate})`) : "";
     found.push({

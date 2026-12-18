@@ -22,12 +22,10 @@ import {
   type RowOutcome,
 } from "@/lib/fulfillment/crcImport";
 import { buildDemoPartners } from "@/lib/partners/demo";
-import { buildInvitePath, inviteMessage } from "@/lib/sales/invite";
 import { deniedReason } from "@/lib/staff/permissions";
 import { loadTeamActions, saveTeamActions } from "@/lib/staff/teamStore";
 import { useStaff } from "@/lib/staff/useStaff";
 import { useTx } from "@/lib/staff/i18n/StaffLocale";
-import { whatsappHref } from "@/lib/staff/messages";
 import type { StaffClient } from "@/lib/staff/types";
 import { Chip, DemoNote, EmptyState, NoAccess, pillTab, PRIMARY_BUTTON, ROW_BUTTON, SectionTitle } from "@/components/staff/ui";
 
@@ -277,19 +275,6 @@ export default function ImportarPage() {
     await fetch("/api/staff/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "undo", batchId: batch.id }) }).catch(() => null);
     await loadLog();
     await reload();
-  };
-
-  const markInvited = (person: Person) => {
-    if (!demo) return;
-    const prev = readDemoLog();
-    const next = { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...p, invitedAt: new Date().toISOString() } : p)) };
-    writeDemoLog(next);
-    setLog(next);
-  };
-
-  const inviteLink = (p: Person) => {
-    const path = buildInvitePath({ name: p.firstName, goal: "general", state: p.state, ref: p.salesperson, refName: viewer?.name?.split(" ")[0] ?? null, lang: p.locale });
-    return `${typeof window === "undefined" ? "" : window.location.origin}${path}`;
   };
 
   const fields = FIELDS_BY_KIND[kind];
@@ -557,22 +542,9 @@ export default function ImportarPage() {
                               {rows.find((r) => r.prospectId === p.id)?.shortName ?? p.firstName}
                               {p.invitedAt && <span className="ml-2 text-[12px] text-green-700">{t("invitación enviada", "invite sent")}</span>}
                             </span>
-                            <span className="flex flex-wrap gap-1.5">
-                              <a
-                                href={whatsappHref(p.phone, inviteMessage({ name: p.firstName, refName: viewer?.name?.split(" ")[0] ?? null }, inviteLink(p), p.locale))}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={() => markInvited(p)}
-                                className={ROW_BUTTON}
-                              >
-                                {t("Enviar por WhatsApp", "Send on WhatsApp")}
-                              </a>
-                              {!demo && (
-                                <Link href={`/equipo/invitar?cliente=${p.id}`} className="pressable inline-flex h-11 items-center px-2 text-[14px] font-medium text-blue-700">
-                                  {t("Preparar invitación", "Prepare invite")}
-                                </Link>
-                              )}
-                            </span>
+                            <Link href={`/equipo/invitar?cliente=${p.id}&lang=${p.locale}`} className={ROW_BUTTON}>
+                              {t("Preparar invitación", "Prepare invite")}
+                            </Link>
                           </li>
                         ))}
                       </ul>

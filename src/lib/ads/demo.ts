@@ -138,7 +138,7 @@ export function buildDemoAds(now: Date): { snapshot: AdsSnapshot; leads: AdLead[
           // Sample only. A payment can follow the signing and first service.
           paid: signed && signedAt.getTime() + 5 * 86_400_000 < now.getTime() && noise(`${k}:paid${i}`) < 0.85,
           source: p.via === "ctwa" ? "whatsapp" : p.via === "form" ? "highlevel" : "signup_chat",
-          utm: p.via === "link" ? { source: "facebook", medium: "paid", campaign: adset.campaignId, content: p.id } : p.via === "form" ? { source: "facebook", content: p.name } : null,
+          utm: p.via === "link" ? { source: "facebook", medium: "paid", campaign: adset.campaignId, content: p.id } : p.via === "form" ? { source: "facebook", medium: "paid", content: p.name } : null,
           ad: p.via === "ctwa" ? { adId: p.id, via: "ctwa" } : p.via === "link" ? { adId: p.id, fbclid: true, via: "link" } : { via: "form" },
         });
       }
@@ -151,12 +151,13 @@ export function buildDemoAds(now: Date): { snapshot: AdsSnapshot; leads: AdLead[
   }
   for (let i = 0; i < 5; i++) {
     const at = new Date(now.getTime() - (1 + i * 4.1) * 86_400_000);
-    leads.push({ id: `demo-ad-lead-campaign-${i}`, name: `${FIRST[(i * 5 + 3) % FIRST.length]} ${INITIAL[(i * 5) % INITIAL.length]}.`, createdAt: at.toISOString(), signedAt: null, source: "highlevel", utm: { source: "facebook", campaign: CAMPAIGNS[1]!.name }, ad: null });
+    leads.push({ id: `demo-ad-lead-campaign-${i}`, name: `${FIRST[(i * 5 + 3) % FIRST.length]} ${INITIAL[(i * 5) % INITIAL.length]}.`, createdAt: at.toISOString(), signedAt: null, source: "highlevel", utm: { source: "facebook", medium: "paid", campaign: CAMPAIGNS[1]!.name }, ad: null });
   }
 
   return {
     snapshot: {
       platform: "meta",
+      asOf: now.toISOString(),
       account: { id: "act_1000000000001", name: "Credalti · sample ad account", currency: "USD", timeZone: TZ, status: "active", statusCode: 1 },
       campaigns: CAMPAIGNS,
       adsets: ADSETS,

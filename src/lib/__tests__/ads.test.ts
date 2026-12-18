@@ -12,7 +12,7 @@ import { buildDemoAds } from "../ads/demo";
 import { graphUrl, metaAdsConfig, MetaAdsError, parseAccount, parseAd, parseAdSet, parseCampaign, parseCreative, parseInsight, readAccount, readInsights, readStructure, readVideo, resultOf, resultsOf, unitsToCents } from "../ads/meta";
 import { adsSummary, buildReport, CREDIT_CATEGORIES, spendByMonth, whatToMakeNext } from "../ads/report";
 import type { Ad, AdCampaign, AdLead, AdSet, AdsSnapshot } from "../ads/types";
-import { verifiedPayers } from "../ads/server";
+import { aggregateAcquisition } from "../ads/acquisition";
 import { AD_RULES, adVerdict } from "../ads/verdict";
 import { adWindow, dayInZone } from "../ads/window";
 import { ALTI_HELP_TEXT, altiJobs } from "../staff/altiHelp";
@@ -70,28 +70,28 @@ describe("ads: the verdict, from the rules on the screen", () => {
   it("cheap platform results alone never earn a win", () => {
     const input = { spendCents: 25_000, results: 100, daysWithSpend: 7 };
     expect(v(input).verdict).toBe("needs_data");
-    expect(v({ ...input, leads: 10, signed: 2 }).verdict).toBe("good");
-    expect(v({ ...input, leads: 10, signed: 3, payers: 1 }).verdict).toBe("good");
+    expect(v({ ...input, leads: 10, signed: 2 }).verdict).toBe("needs_data");
+    expect(v({ ...input, leads: 10, signed: 3, payers: 1, netCents: 29_000 }).verdict).toBe("good");
   });
 
   it("requires two signed paying clients and tests cost per payer before rounding", () => {
-    const input = { spendCents: 60_000, results: 5, leads: 5, signed: 3, payers: 2, daysWithSpend: 10 };
+    const input = { spendCents: 60_000, netCents: 65_000, results: 5, leads: 5, signed: 3, payers: 2, daysWithSpend: 10 };
     expect(v(input).verdict).toBe("winner");
     expect(v(input).reason).toEqual({ code: "paid_winner", payers: 2, costCents: 30_000, limitCents: 30_000 });
     expect(v({ ...input, spendCents: 60_001 }).verdict).toBe("turn_off");
     expect(v({ ...input, signed: 1 }).verdict).not.toBe("winner");
   });
 
-  it("counts each payer once with current payment evidence", () => {
-    const charge = { amount_cents: 100, credit_cents: 0, status: "succeeded", gateway: "nmi", charged_at: NOW.toISOString() };
-    const charges = [
-      { id: "1", user_id: "a" }, { id: "2", user_id: "a" }, { id: "3", user_id: "b", gateway: "sandbox" },
-      { id: "4", user_id: "c", credit_cents: 100 }, { id: "5", user_id: "d", gateway: null },
-      { id: "6", user_id: "e" }, { id: "7", user_id: "f" }, { id: "8", user_id: "g", status: "failed" },
-      { id: "9", user_id: "h", charged_at: "2099-01-01" }, { id: "10", user_id: "i" },
-    ].map((c) => ({ ...charge, ...c }));
-    const paid = verifiedPayers(charges, [{ charge_id: "6" }], [{ charge_id: "7", status: "lost" }, { charge_id: "10", status: "won" }], NOW);
-    expect([...paid.keys()]).toEqual(["a", "i"]);
+  it("holds the cost verdict while awaiting service and demands collections for a win", () => {
+    const input = { spendCents: 42_000, results: 2, leads: 2, signed: 2, daysWithSpend: 7 };
+    expect(v({ ...input, awaiting: 2 })).toMatchObject({ verdict: "testing", reason: { code: "awaiting" } });
+    expect(v({ ...input, payers: 2, netCents: 15_800 }).reason.code).toBe("cash_gap");
+    expect(v({ ...input, payers: 2 }).reason.code).toBe("unverified");
+    expect(v({ ...input, payers: 2, netCents: 50_000, atRisk: true }).reason.code).toBe("at_risk");
+    expect(v({ ...input, payers: 2, netCents: 50_000, results: 100 })).toMatchObject({
+      basis: "payments", results: 2, costPerResultCents: 21_000, verdict: "winner",
+    });
+    expect(v({ ...input, payers: 1, netCents: 50_000, results: 100 }).verdict).toBe("turn_off");
   });
 
   it("Meta's results when it has them; Credalti's leads when it has none, or counted none while we have leads", () => {
@@ -122,9 +122,9 @@ describe("ads: which ad a lead came from (first touch)", () => {
 
   it("utm_content: an ad's id, or the name of exactly one ad (never a guess between two)", () => {
     expect(attributeLead(lead({ utm: { content: "920" } }), index)).toMatchObject({ level: "ad", adId: "920", how: "utm_content" });
-    expect(attributeLead(lead({ utm: { content: "  how IT works " } }), index)).toMatchObject({ level: "ad", adId: "920" });
+    expect(attributeLead(lead({ utm: { source: "facebook", medium: "paid", content: "  how IT works " } }), index)).toMatchObject({ level: "ad", adId: "920" });
     // Two ads share the name: one level up only if the ad set is known; here the campaign by its name.
-    expect(attributeLead(lead({ utm: { content: "Twin name", campaign: "Website · Start" } }), index)).toMatchObject({ level: "campaign", adId: null, campaignId: "900", how: "utm_campaign" });
+    expect(attributeLead(lead({ utm: { source: "ig", medium: "paid_social", content: "Twin name", campaign: "Website · Start" } }), index)).toMatchObject({ level: "campaign", adId: null, campaignId: "900", how: "utm_campaign" });
   });
 
   it("the ad set, then the campaign, then only 'from Meta'", () => {
@@ -138,11 +138,23 @@ describe("ads: which ad a lead came from (first touch)", () => {
     expect(attributeLead(lead({}), index).level).toBe("none");
   });
 
+  it("excludes social posts, unknown Meta clicks and cross-channel matches from paid counts", () => {
+    const leads = [
+      lead({ utm: { source: "facebook", medium: "social", content: "How it works" } }),
+      lead({ utm: { source: "google", medium: "cpc", content: "How it works" } }),
+      lead({ utm: { source: "instagram", content: "How it works" }, ad: { fbclid: true } }),
+      lead({ utm: { source: "facebook", medium: "paid", content: "How it works" }, ad: { adId: "999" } }),
+    ].map(l => ({ ...l, paid: true, signedAt: NOW.toISOString() }));
+    const r = creditLeads(leads, index, () => true);
+    expect(r.total).toEqual({ leads: 0, signed: 0, payers: 0 });
+    expect(r.metaUnknown.payers).toBe(2);
+  });
+
   it("credits leads in the window to ads, their ad sets and campaigns; signed ones counted apart", () => {
     const leads = [
       lead({ id: "1", ad: { adId: "920" }, signedAt: NOW.toISOString() }),
       lead({ id: "2", utm: { content: "920" } }),
-      lead({ id: "3", utm: { term: "Texas leads" } }),
+      lead({ id: "3", utm: { source: "facebook", medium: "paid", term: "Texas leads" } }),
       lead({ id: "4", ad: { fbclid: true } }),
       lead({ id: "5", utm: { source: "google" } }),
       lead({ id: "6", ad: { adId: "920" }, createdAt: "2026-01-01T00:00:00.000Z" }),
@@ -152,7 +164,7 @@ describe("ads: which ad a lead came from (first touch)", () => {
     expect(out.adsets.get("910")).toEqual({ leads: 3, signed: 1, payers: 0 });
     expect(out.campaigns.get("900")).toEqual({ leads: 3, signed: 1, payers: 0 });
     expect(out.metaUnknown).toEqual({ leads: 1, signed: 0, payers: 0 });
-    expect(out.total).toEqual({ leads: 4, signed: 1, payers: 0 });
+    expect(out.total).toEqual({ leads: 3, signed: 1, payers: 0 });
   });
 });
 
@@ -288,7 +300,7 @@ describe("ads: the report on the sample account", () => {
     expect(snapshot.account!.name).toMatch(/sample/);
   });
 
-  it("totals are the sum of the ads' days; Credalti's leads include the ones from Meta with no known ad", () => {
+  it("totals are the sum of the ads' days; unverified Meta contacts are shown separately", () => {
     const r = report(30);
     const days = snapshot.days.filter((d) => d.day >= r.window.since && d.day <= r.window.until);
     expect(r.totals.spendCents).toBe(days.reduce((a, d) => a + d.spendCents, 0));
@@ -318,9 +330,27 @@ describe("ads: the report on the sample account", () => {
     expect(clicks.verdict.basis).toBe("credalti");
   });
 
-  it("winners first; an ad marked Turn off that is still on and spending needs a person", () => {
+  it("keeps dated first payments separate from cohort counts and suppresses false spend alerts", () => {
+    const window = adWindow({ preset: 7 }, NOW, "America/Chicago");
+    const customer = lead({ ad: { adId: snapshot.ads[0]!.id }, paid: true, createdAt: "2026-11-01T12:00:00Z", signedAt: "2026-11-02T12:00:00Z" });
+    const result = aggregateAcquisition(snapshot, [{ lead: customer, firstPaidAt: NOW.toISOString(), netCents: 7900, atRisk: false, awaiting: false }], window);
+    expect(result.totals).toMatchObject({ firstPayments: 1, netCents: 0 });
+    expect(result.leads).toHaveLength(0);
+    const days = [{ ...snapshot.days[0]!, day: window.since, spendCents: 15_000, results: 0 }];
+    const quiet = buildReport({ ...snapshot, days }, [], window);
+    expect(quiet.current).toBe(true);
+    expect(quiet.needsYou).toHaveLength(0);
+    for (const bad of [{ disconnected: true }, { syncedAt: "2026-11-21" }, { lastRun: { ...snapshot.lastRun!, ok: false } }]) {
+      const stale = buildReport({ ...snapshot, ...bad }, leads, window);
+      expect(stale.current).toBe(false);
+      expect(stale.needsYou).toHaveLength(0);
+      expect(stale.ads.every(row => row.verdict.verdict === "needs_data")).toBe(true);
+    }
+  });
+
+  it("requires revenue evidence and flags only a current ad still spending", () => {
     const r = report(7);
-    expect(report(90).ads[0]!.verdict.verdict).toBe("winner");
+    expect(report(90).winners).toHaveLength(0);
     expect(r.winners.every((w) => w.verdict.verdict === "winner" && w.metrics.payers >= 2)).toBe(true);
     expect(r.needsYou.map((a) => a.ad.name)).toEqual(["Myth: checking hurts · carousel"]);
     // The paused one that was turned off already is not "still spending".
@@ -334,7 +364,10 @@ describe("ads: the report on the sample account", () => {
   });
 
   it("what to make next: counts from the winners, nothing said with fewer than two", () => {
-    const r = report(30);
+    const window = adWindow({ preset: 30 }, NOW, "America/Chicago");
+    const { totals } = aggregateAcquisition(snapshot, leads.map(l => ({ lead: l, netCents: l.paid ? 30_000 : 0, firstPaidAt: null, awaiting: false, atRisk: false })), window);
+    const r = buildReport({ ...snapshot, acquisition: totals }, leads, window);
+    expect(r.winners[0]!.metrics.costPerPayerCents).toBeLessThan(r.winners[1]!.metrics.costPerPayerCents!);
     const codes = r.next.map((n) => n.code);
     expect(codes).toContain("format");
     expect(codes).toContain("language");
@@ -413,7 +446,7 @@ describe("ads: Alti's ad copy, checked against the claim rules and the credit ad
     expect(picture.cta).toBe("LEARN_MORE");
   });
 
-  it("with a model: a draft that breaks a rule is written again once, with the reasons; a second failure keeps the issues", async () => {
+  it("with a model: a draft that breaks a rule is written again once, with the reasons; a second failure replaces the blocked copy", async () => {
     const clean = templateAdDraft(request);
     const promising = { ...clean, primaryText: { en: "We remove bad items, guaranteed. Free!", es: "Eliminamos todo. ¡Gratis!" } };
     const prompts: string[] = [];
@@ -428,8 +461,9 @@ describe("ads: Alti's ad copy, checked against the claim rules and the credit ad
     expect(out.issues.filter((i) => i.severity === "block")).toEqual([]);
 
     const stubborn = await draftAdCopy(request, async () => ({ output: promising, problem: null }));
-    expect(stubborn.issues.some((i) => i.rule === "no-free")).toBe(true);
-    expect(stubborn.checklist.find((i) => i.key === "no_free")!.ok).toBe(false);
+    expect(stubborn).toMatchObject({ source: "templates", note: "blocked_output" });
+    expect(stubborn.primaryText).toEqual(clean.primaryText);
+    expect(stubborn.checklist.find((i) => i.key === "no_free")!.ok).toBe(true);
   });
 
   it("keeps staff instructions out of templates and strips unselected languages", async () => {
@@ -484,6 +518,7 @@ describe("ads: Alti's ad copy, checked against the claim rules and the credit ad
     const approved = applyContentAction([review], { action: "approve", id: piece.id }, "carmen", NOW);
     if (!approved.ok) throw new Error(approved.code);
     expect(publishGates({ piece: approved.piece, channel: "facebook", settings: DEFAULT_PUBLISH_SETTINGS, connection: null, now: NOW })).toContain("publishing_off");
+    expect(publishGates({ piece: approved.piece, channel: "facebook", settings: { enabled: true, channels: { ...DEFAULT_PUBLISH_SETTINGS.channels, facebook: true } }, connection: null, now: NOW })).toContain("manual_ad");
     const edit = applyContentAction([approved.piece], { action: "update", id: piece.id, patch: { copy: { caption: { en: "Do you have bad credit?", es: "Credalti DIY" } } } }, "marta", NOW);
     if (!edit.ok) throw new Error(edit.code);
     expect(edit.piece.approval).toBeNull();

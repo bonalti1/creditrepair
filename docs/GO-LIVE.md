@@ -1,5 +1,7 @@
 # Go live: what the owner does, in order
 
+Start with the [team playbook](CONTROL-PLAYBOOK.md) for shift coverage, HighLevel checks, live sessions and the January pilot.
+
 **January enrollment is for Credalti Complete only.** The staff console
 cannot enable DIY sales in this release. Existing signed agreements remain
 in force.
@@ -24,7 +26,7 @@ name shown. Never paste a key into a chat or an email.
 
 ## Step 1 — Three messages to send today
 
-### To your sister
+### To the credit lead
 
 > Quick question for the new project. Does Miami Credit have a partner or
 > affiliate account with IdentityIQ (IDIQ)? If yes: who is your account manager
@@ -89,7 +91,7 @@ name shown. Never paste a key into a chat or an email.
 >    arrangements are allowed? What records and waiting periods apply under
 >    the Telemarketing Sales Rule and other federal and Texas requirements?
 > 5. **AI assistant.** The assistant always says it is AI. Anything else you want disclosed?
-> 6. **My sister's company** does traditional credit repair in Florida. How
+> 6. **A related business** does traditional credit repair in Florida. How
 >    should the two businesses be related, if at all?
 > 7. **Texas registration and bond.** We expect to need them as a credit
 >    services organization. Please confirm, and in whose name.

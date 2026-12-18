@@ -7,6 +7,7 @@ import { longDay } from "@/lib/staff/format";
 import { Chip, QUIET_BUTTON } from "@/components/staff/ui";
 import { useStaffLocale, useTx } from "@/lib/staff/i18n/StaffLocale";
 import Icon from "@/components/Icon";
+import ReplyReview from "./ReplyReview";
 
 // On the client page, under "Documentos": what the AI intake recorded
 // (src/lib/intake). The newest check of the ID and the proof of address
@@ -88,7 +89,7 @@ export default function IntakeChecks({ client, demo, canUpload, onChanged }: { c
   const { locale } = useStaffLocale();
   const t = useTx();
   const records = client.intake ?? [];
-  const newest = (kind: "government_id" | "proof_of_address") => records.filter((r) => r.kind === kind).sort((a, b) => b.at.localeCompare(a.at))[0];
+  const newest = (kind: "government_id" | "proof_of_address") => records.filter((r) => r.kind === kind && (!client.documentUploadedAt?.[kind] || r.documentUploadedAt === client.documentUploadedAt[kind])).sort((a, b) => b.at.localeCompare(a.at))[0];
   const checks = (["government_id", "proof_of_address"] as const).map((kind) => [kind, newest(kind)] as const).filter(([, r]) => r);
   const letters = records.filter((r) => r.kind === "bureau_letter").sort((a, b) => b.at.localeCompare(a.at));
   const input = useRef<HTMLInputElement>(null);
@@ -153,7 +154,10 @@ export default function IntakeChecks({ client, demo, canUpload, onChanged }: { c
               `Carta de ${record.letter?.bureau ? BUREAU[record.letter.bureau] : "un buró"}${record.letter?.letterDate ? ` del ${record.letter.letterDate}` : ""}`,
               `Letter from ${record.letter?.bureau ? BUREAU[record.letter.bureau] : "a bureau"}${record.letter?.letterDate ? ` dated ${record.letter.letterDate}` : ""}`,
             ),
-            record.letter && record.letter.items.length > 0 ? <LetterItems letter={record.letter} /> : null,
+            <>
+              {record.letter && record.letter.items.length > 0 ? <LetterItems letter={record.letter} /> : null}
+              {canUpload && !demo && <ReplyReview clientId={client.id} record={record} onChanged={onChanged} />}
+            </>,
           ),
         )}
       </ul>

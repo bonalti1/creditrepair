@@ -7,7 +7,7 @@ import type { Ad, AdCampaign, AdLead, AdSet } from "./types";
 //   1. The ad's id in the first touch: the `ad_id` tag on a link to the
 //      website (Meta's {{ad.id}}), or the ad a click-to-WhatsApp message came
 //      from (Meta's referral on the first message).          → that ad
-//   2. utm_content is an ad's id, or the name of exactly one ad
+//   2. utm_content is an ad’s id, or a paid Meta link names exactly one ad
 //      ({{ad.id}} or {{ad.name}} in the ad's URL parameters). → that ad
 //   3. The ad set's id in the first touch, or utm_term / utm_medium is an ad
 //      set's id or the name of exactly one ad set.            → that ad set only
@@ -75,13 +75,23 @@ export function attributeLead(lead: Pick<AdLead, "utm" | "ad">, index: Attributi
   const toSet = (set: AdSet, how: AttributionHow): Attribution => ({ level: "adset", adId: null, adsetId: set.id, campaignId: set.campaignId, how });
   const toCampaign = (c: AdCampaign, how: AttributionHow): Attribution => ({ level: "campaign", adId: null, adsetId: null, campaignId: c.id, how });
 
-  // 1. The ad's own id.
+  // Organic links from Content carry the same channel tags as Meta Ads.
+  // Names also collide across platforms. Require a known ID or a paid Meta
+  // tag plus a unique name, and never reassign a conflicting source.
+  const source = norm(utm.source);
+  const medium = norm(utm.medium);
+  const meta = META_SOURCES.test(source);
+  if ((source && !meta) || /^(?:organic(?:[_ -]social)?|social(?:[_ -]organic)?|email|partner|referral|owned)$/.test(medium)) return NONE;
+  const paid = meta && (/^(?:paid(?:[_ -]social)?|cpc|ppc|cpm|ads?)$/.test(medium) || source.endsWith("_ads"));
+
+  // 1. An unknown explicit ID must never resolve to another ad by name.
   const direct = touch.adId ? index.ads.get(touch.adId) : undefined;
   if (direct) return toAd(direct, touch.via === "ctwa" ? "ctwa" : "ad_id");
+  if (touch.adId) return { ...NONE, level: "meta", how: touch.via === "ctwa" ? "ctwa" : "ad_id" };
   // 2. utm_content: an ad's id or its (unique) name.
   const content = utm.content?.trim();
   if (content) {
-    const ad = index.ads.get(content) ?? index.adByName.get(norm(content)) ?? null;
+    const ad = index.ads.get(content) ?? (paid ? index.adByName.get(norm(content)) : null);
     if (ad) return toAd(ad, "utm_content");
   }
   // 3. The ad set.
@@ -90,7 +100,7 @@ export function attributeLead(lead: Pick<AdLead, "utm" | "ad">, index: Attributi
   for (const value of [utm.term, utm.medium]) {
     const v = value?.trim();
     if (!v) continue;
-    const found = index.adsets.get(v) ?? index.adsetByName.get(norm(v)) ?? null;
+    const found = index.adsets.get(v) ?? (paid ? index.adsetByName.get(norm(v)) : null);
     if (found) return toSet(found, "utm_term");
   }
   // 4. The campaign.
@@ -98,7 +108,7 @@ export function attributeLead(lead: Pick<AdLead, "utm" | "ad">, index: Attributi
   if (campaign) return toCampaign(campaign, "campaign_id");
   const tag = utm.campaign?.trim();
   if (tag) {
-    const found = index.campaigns.get(tag) ?? index.campaignByName.get(norm(tag)) ?? null;
+    const found = index.campaigns.get(tag) ?? (paid ? index.campaignByName.get(norm(tag)) : null);
     if (found) return toCampaign(found, "utm_campaign");
   }
   // 5. From Meta, but no ad, ad set or campaign we know.
@@ -122,7 +132,7 @@ export interface FunnelByObject {
   campaigns: Map<string, AttributedCounts>;
   /** From Meta (a click id or a Meta utm_source) but no ad we know. */
   metaUnknown: AttributedCounts;
-  /** Every lead from an ad, at any level, plus metaUnknown. */
+  /** Only paid leads attributed at ad, set or campaign level. */
   total: AttributedCounts;
 }
 
@@ -141,8 +151,11 @@ export function creditLeads(leads: readonly AdLead[], index: AttributionIndex, i
         if (lead.paid) row.payers++;
       }
     };
+    if (a.level === "meta") {
+      count(out.metaUnknown);
+      continue;
+    }
     count(out.total);
-    if (a.level === "meta") count(out.metaUnknown);
     if (a.adId) {
       const row = out.ads.get(a.adId) ?? { ...empty(), leadIds: [] };
       count(row);

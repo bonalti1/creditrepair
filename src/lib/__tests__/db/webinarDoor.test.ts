@@ -132,7 +132,7 @@ describe("live classes: the registration's text box", () => {
 });
 
 describe("live classes: the door", () => {
-  it("a registrant enters with name and phone: registered and came; the answer has no phone; the device gets a pass", async () => {
+  it("a registrant enters with name and phone: registered but the lobby is not attendance; the answer has no phone; the device gets a pass", async () => {
     const res = await knock(enter({ followupConsent: true }));
     const out = await json(res);
     expect(out).toMatchObject({ status: 200, body: { ok: true, live: true, firstName: "Rosa", returning: false, phase: "lobby" } });
@@ -144,7 +144,7 @@ describe("live classes: the door", () => {
     const [entry] = await h.sql<Record<string, unknown>>(`select * from public.webinar_room_entries where webinar_id = $1`, [webinarId]);
     expect(entry).toMatchObject({ registration_id: registrationId, first_name: "Rosa", phone_e164: "+17135550142", followup_consent: true, consent_version: FOLLOWUP_CONSENT.version, consent_text_hash: consentHash(FOLLOWUP_CONSENT, "es"), entries: 1 });
     const [reg] = await h.sql<Record<string, unknown>>(`select attended, attendance_source from public.webinar_registrations where id = $1`, [registrationId]);
-    expect(reg).toMatchObject({ attended: true, attendance_source: "room" });
+    expect(reg).toMatchObject({ attended: false, attendance_source: null });
   });
 
   it("a forwarded link: someone else types their own name and phone and is a walk-in, with no consent unless ticked", async () => {

@@ -1,3 +1,5 @@
+import { adContentCaption } from "../ads/copy";
+import { ADS_TEXT } from "../ads/text";
 import type { AdBrief } from "../ads/types";
 import { cleanBrief } from "./rules";
 import { VIDEO_FORMATS, type VideoBrief, type VideoFormat } from "./types";
@@ -16,6 +18,7 @@ import { VIDEO_FORMATS, type VideoBrief, type VideoFormat } from "./types";
 export interface IncomingBrief {
   brief: VideoBrief;
   language: "en" | "es";
+  plan?: { postCaption: string; cta: string; aiDraft: boolean };
 }
 
 const FORMAT_ALIASES: Record<string, VideoFormat> = {
@@ -48,6 +51,7 @@ export function fromAdBrief(ad: AdBrief, preferred: "en" | "es"): IncomingBrief 
   const copy = ad.copy;
   return {
     language,
+    plan: copy ? { postCaption: adContentCaption(copy)[language], cta: ADS_TEXT[language].cta[copy.cta], aiDraft: ad.aiDraft === true } : undefined,
     brief: cleanBrief({
       title: ad.title, goal: ad.goal, format: formatFrom(ad.format), source: "ads", ref: ad.id,
       hook: copy?.hooks[0]?.[language] || copy?.headline[language] || "",

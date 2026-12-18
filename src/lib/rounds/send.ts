@@ -21,7 +21,8 @@ import { verifyRoundAddresses, type Verifier } from "../mail/verifyServer";
 import type { MailClass } from "../mail/types";
 import { loadMonitoringState, monitoringMessageEs } from "../monitoring/subscription";
 import { reportError } from "../observability/errors";
-import { documentHoldMessageEs, rejectedRequiredDocuments } from "../fulfillment/documents";
+import { intakeRecordFromRow } from "../intake/rows";
+import { documentHoldMessageEs, pendingDocumentReview, rejectedRequiredDocuments } from "../fulfillment/documents";
 import { documentReviewFromRow } from "../fulfillment/rows";
 import { REQUIRED_DOCUMENTS, type DocumentKind } from "../staff/types";
 import { letterKey, planNextRound } from "./plan";
@@ -178,16 +179,22 @@ export async function workGate(db: SupabaseClient, userId: string, now: Date): P
  * when nothing is held. A failed review read cannot clear a hold.
  */
 export async function documentHold(db: SupabaseClient, userId: string): Promise<SendRoundResult | null> {
-  const [docs, reviews] = await Promise.all([
-    db.from("identity_documents").select("kind, uploaded_at").eq("user_id", userId),
+  return (await checkedDocuments(db, userId)).hold;
+}
+
+async function checkedDocuments(db: SupabaseClient, userId: string): Promise<{ hold: SendRoundResult | null; docs: Row[] }> {
+  const docs = await rows(db.from("identity_documents").select("kind, storage_path, uploaded_at").eq("user_id", userId), "identity_documents");
+  const hold = await checkUploadVersions(db, userId, docs);
+  return { docs, hold };
+}
+
+async function checkUploadVersions(db: SupabaseClient, userId: string, docRows: Row[]): Promise<SendRoundResult | null> {
+  const [reviews, checks] = await Promise.all([
     db.from("document_reviews").select("*").eq("user_id", userId).is("file_id", null),
+    db.from("intake_documents").select("id, kind, created_at, status, simulated, result").eq("user_id", userId)
+      .in("kind", ["government_id", "proof_of_address"]).order("created_at", { ascending: false }),
   ]);
-  if (docs.error) {
-    await reportError(new Error(docs.error.message), { where: "rounds/send:documents", userId });
-    return refuse(500, "Could not check the client's documents. Nothing was sent.");
-  }
-  if (reviews.error) return refuse(503, "Could not verify the document reviews. Nothing was sent.", "document_review_unavailable");
-  const docRows = (docs.data as Row[] | null) ?? [];
+  if (reviews.error || checks.error) return refuse(503, "Could not verify the document reviews. Nothing was sent.", "document_review_unavailable");
   const documents = docRows.map((r) => String(r.kind) as DocumentKind);
   const documentUploadedAt: Partial<Record<DocumentKind, string>> = {};
   for (const r of docRows) {
@@ -196,8 +203,15 @@ export async function documentHold(db: SupabaseClient, userId: string): Promise<
   }
   const documentReviews = ((reviews.data as Row[] | null) ?? []).map(documentReviewFromRow);
   const rejected = rejectedRequiredDocuments({ documents, documentUploadedAt, documentReviews }, REQUIRED_DOCUMENTS);
-  if (rejected.length === 0) return null;
-  return refuse(409, documentHoldMessageEs(rejected.map((r) => r.kind)), "document_not_accepted", { reason: rejected.map((r) => r.kind).join(",") });
+  if (rejected.length > 0) return refuse(409, documentHoldMessageEs(rejected.map((r) => r.kind)), "document_not_accepted", { reason: rejected.map((r) => r.kind).join(",") });
+  if (!REQUIRED_DOCUMENTS.every((kind) => documents.includes(kind) && documentUploadedAt[kind])) {
+    return refuse(409, "The current ID and proof of address are required before mailing.", "mail_enclosures_missing");
+  }
+  const intake = ((checks.data as Row[] | null) ?? []).flatMap((row) => intakeRecordFromRow(row) ?? []);
+  const pending = (["government_id", "proof_of_address"] as const)
+    .filter((kind) => pendingDocumentReview({ documents, documentUploadedAt, documentReviews, intake }, kind));
+  if (pending.length) return refuse(409, "Review the current ID and proof of address before mailing.", "document_review_pending", { reason: pending.join(",") });
+  return null;
 }
 
 /** The approved versions of these letters, read with the service role. */
@@ -220,7 +234,11 @@ async function linkItems(db: SupabaseClient, letterId: string, items: ReportItem
 
 /** Build a complete provider packet or hold it before any letter is submitted. */
 export async function mailEnclosures(db: SupabaseClient, userId: string, idType: unknown): Promise<EnclosurePage[] | null> {
-  const docs = await rows(db.from("identity_documents").select("kind, storage_path").eq("user_id", userId), "identity_documents");
+  const { docs, hold } = await checkedDocuments(db, userId);
+  return hold ? null : signEnclosures(db, userId, idType, docs);
+}
+
+async function signEnclosures(db: SupabaseClient, userId: string, idType: unknown, docs: Row[]): Promise<EnclosurePage[] | null> {
   if (!REQUIRED_DOCUMENTS.every((kind) => docs.some((doc) => doc.kind === kind))) return null;
   const pages: EnclosurePage[] = [];
   for (const doc of docs) {
@@ -250,8 +268,8 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
     if (blocked) return blocked;
   }
 
-  // 1b. A required document a person did not accept holds the round, whoever sends it.
-  const docHeld = await documentHold(db, userId);
+  // Sign only the exact immutable objects whose versions passed review.
+  const { docs, hold: docHeld } = await checkedDocuments(db, userId);
   if (docHeld) return docHeld;
 
   // 2. The round.
@@ -290,7 +308,7 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
     return refuse(409, "A previous mailing cannot be verified. Reconcile the case before sending.", "mail_review_required");
   }
   const letterItemRows = letterRows.length > 0
-    ? await rows(db.from("letter_items").select("letter_id, item_id, escalation_stage, outcome, outcome_at").in("letter_id", letterRows.map((l) => String(l.id))), "letter_items")
+    ? await rows(db.from("letter_items").select("letter_id, item_id, escalation_stage, outcome, outcome_at, outcome_intake_id, outcome_reviewed_by, outcome_replied_on").in("letter_id", letterRows.map((l) => String(l.id))), "letter_items")
     : [];
   const reportDate = pullRows[0]?.pulled_at ? String(pullRows[0].pulled_at) : null;
   const next = planNextRound({ itemRows, flagRows, roundRows, letterRows, letterItemRows, reportDate });
@@ -338,7 +356,7 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
   if (via === "mail" && !options.deps?.mailLetter && !isLobConfigured()) {
     return refuse(503, "Live mail and tracking are not configured. Nothing was sent.", "mail_unavailable");
   }
-  const enclosurePages = via === "mail" ? await mailEnclosures(db, userId, profileRow.id_type) : [];
+  const enclosurePages = via === "mail" ? await signEnclosures(db, userId, profileRow.id_type, docs) : [];
   if (!enclosurePages) {
     return refuse(409, "Confirm the ID and proof of address. Every enclosure needs a readable JPEG or PNG. Nothing was sent.", "mail_enclosures_missing");
   }
@@ -414,7 +432,6 @@ export async function sendRound(db: SupabaseClient, options: SendRoundOptions): 
   }
   const roundId = String(round.id);
 
-  const docs = via === "mail" ? [] : await rows(db.from("identity_documents").select("kind").eq("user_id", userId), "identity_documents");
   const enclosures =
     via === "mail"
       ? enclosurePages.map((page) => page.label)

@@ -390,3 +390,24 @@ describe("the routes", () => {
     expect(view.body).toMatchObject({ topics: ["complaint", "partner_note"], push: { configured: false, publicKey: null, devices: 1 } });
   });
 });
+
+describe("routing at volume", () => {
+  it("rotates all 2,101 overdue leads between accepted staff and finds the oldest after a new message", async () => {
+    await h.sql("insert into public.staff_invitations (display_name, handle, role, email) values ('Pending Rep','pending-rep','sales','pending@example.test')");
+    await h.sql(`insert into public.leads (phone_e164, source, created_at, salesperson)
+      select '+1714' || lpad(i::text,7,'0'), 'whatsapp', now() - interval '3 years' + i * interval '1 minute',
+        case i % 3 when 1 then 'pending-rep' when 2 then 'departed' end
+      from generate_series(1,2101) i`);
+    expect((await inbound("+17140000001", "Can a person help?", 1)).error).toBeNull();
+    expect(await assignWaitingLeads(h.service, new Date())).toBeGreaterThanOrEqual(2101);
+    expect(await assignWaitingLeads(h.service, new Date())).toBe(0);
+    const people = (await loadLeads(h.service)).filter((l) => l.phone.startsWith("+1714"));
+    expect(people).toHaveLength(2101);
+    expect(new Set(people.map((l) => l.salesperson))).toEqual(new Set(["ana","luis"]));
+    expect([1050,1051]).toContain(people.filter((l) => l.salesperson === "ana").length);
+    expect(people.at(-1)?.lastMessage?.excerpt).toBe("Can a person help?");
+    const since = new Date(Date.now() - 5 * MIN).toISOString();
+    expect((await loadLeads(h.service, { inboundSince: since })).some((l) => l.phone === "+17140000001")).toBe(true);
+    expect((await h.as(ana.userId).rpc("route_waiting_leads", { p_at: new Date().toISOString() })).error).toBeTruthy();
+  }, 30_000);
+});

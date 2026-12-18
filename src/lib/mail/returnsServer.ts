@@ -5,7 +5,7 @@ import { verifyWithLob } from "../integrations/lobVerify";
 import { letterHtml } from "../letters/enclosures";
 import { pickFont } from "../letters/fonts";
 import { reportError } from "../observability/errors";
-import { documentHold, mailEnclosures, workGate } from "../rounds/send";
+import { mailEnclosures, workGate } from "../rounds/send";
 import { resolveFurnisherAddress } from "./furnishers";
 import { decideReturn, type ReturnDecision } from "./returns";
 import { furnisherFromRow } from "./server";
@@ -68,7 +68,6 @@ export async function remailLetter(
 ): Promise<string | null> {
   const userId = text(original.user_id);
   if ((!deps.mailLetter && !isLobConfigured()) || !postedByLob(original)) return null;
-  if (await documentHold(db, userId)) return null;
   const { data: profile, error } = await db.from("profiles").select("id_type").eq("id", userId).single();
   if (error) throw new Error(error.message);
   const pages = await mailEnclosures(db, userId, profile.id_type);

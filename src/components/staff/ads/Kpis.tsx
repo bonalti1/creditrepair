@@ -39,13 +39,13 @@ export default function Kpis({ report }: { report: AdsReport }) {
         <div className="bg-blue-900">
           <div className="flex items-center gap-2 px-4 pt-3.5 md:px-5">
             <SourceTag source="credalti" onNavy />
-            <span className="text-[12px] text-blue-200">{t("prospectos y clientes en nuestros registros", "leads and clients in our own records")}</span>
+            <span className="text-[12px] text-blue-200">{t("prospectos de anuncios de estas fechas", "paid leads acquired in these dates")}</span>
           </div>
           <div className="grid grid-cols-2 gap-px sm:grid-cols-4">
             <Figure
               label={t("Prospectos", "Leads")}
               value={num(m.leads)}
-              hint={m.metaUnknownLeads > 0 ? t(`${m.metaUnknownLeads} sin anuncio conocido`, `${m.metaUnknownLeads} with no known ad`) : undefined}
+              hint={m.metaUnknownLeads > 0 ? t(`Se excluyen ${m.metaUnknownLeads} sin atribución`, `${m.metaUnknownLeads} unverified excluded`) : undefined}
               testId="kpi-leads"
             />
             <Figure label={t("Costo por prospecto", "Cost per lead")} value={moneyShort(m.costPerLeadCents)} />
@@ -54,6 +54,18 @@ export default function Kpis({ report }: { report: AdsReport }) {
           </div>
         </div>
       </div>
+      {report.acquisition && (
+        <div className="border-t border-white/20 px-4 py-3 text-[13px] text-blue-100">
+          <p className="font-semibold text-white">{t(
+            `${report.acquisition.firstPayments} primeros pagos de Complete en estas fechas, incluidos clientes de prospectos anteriores`,
+            `${report.acquisition.firstPayments} first Complete payments in these dates, including older leads`,
+          )}</p>
+          <p className="mt-1">{t(
+            `Del grupo nuevo, ${report.acquisition.awaiting} firmas recientes sin primer pago. Cobros netos hasta hoy de ${moneyShort(report.acquisition.netCents)}, antes de los costos del servicio y la publicidad.`,
+            `Of the new leads, ${report.acquisition.awaiting} recent signers await a first payment. Net collected to date from this group is ${moneyShort(report.acquisition.netCents)} before service and ad costs.`,
+          )}</p>
+        </div>
+      )}
     </section>
   );
 }
